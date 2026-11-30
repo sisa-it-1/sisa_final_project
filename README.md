@@ -6,25 +6,64 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 
 ## 技術スタック
 
-- バックエンド: Java 25, Spring Boot 4.1.x, Spring Data JPA, Lombok
-- フロントエンド: React, Vite, Axios
-- データベース: MySQL
-- インフラ: Docker, Docker Compose, Nginx
+| 分類           | 技術                     | バージョン・備考                |
+| -------------- | ------------------------ | ------------------------------- |
+| バックエンド   | Java（Eclipse Temurin）  | 25.0.5.1+2 LTS                  |
+| バックエンド   | Spring Boot              | 4.1.3                           |
+| バックエンド   | Spring Data JPA / Lombok | Spring Bootの依存関係管理に準拠 |
+| フロントエンド | Node.js                  | 24 LTS                          |
+| フロントエンド | React / Vite / Axios     | `frontend/package.json` 参照    |
+| データベース   | MySQL                    | 8.4 LTS                         |
+| インフラ       | Docker / Docker Compose  | —                               |
+| インフラ       | Nginx                    | `compose.yaml` 参照             |
+
+Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
+
+## セキュリティ・依存関係の管理
+
+本プロジェクトでは、開発環境および実行環境の安全性と安定性を維持するため、JDKやフレームワークのセキュリティ情報・リリース情報を確認し、必要に応じてアップデートを行います。
+
+依存関係の更新は原則としてGitHub Issueで管理し、動作確認を行ったうえでPull Requestを通じて反映します。
+
+### 更新履歴
+
+| 更新日     | 対象            | 更新内容                              | 関連Issue                                                      |
+| ---------- | --------------- | ------------------------------------- | -------------------------------------------------------------- |
+| 2026-11-30 | Eclipse Temurin | 25.0.5.1+2へのセキュリティパッチ適用  | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
+| 2026-11-30 | Spring Boot     | 4.1.2 → 4.1.3へのパッチバージョン更新 | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
+
+今回の更新では、ローカル開発環境に加え、Dockerのビルド用JDKおよび実行用JREイメージも更新しました。
+
+以下の動作確認を実施しました。
+
+- ローカル環境でのGradleビルド・テスト
+- Dockerイメージの再ビルド
+- コンテナ内のJavaバージョン確認
+- Spring Bootの正常起動
+- MySQLとの接続確認
+- ヘルスチェックAPIの正常動作（HTTP 200 / UP）
+
+### セキュリティ情報の確認先
+
+- [Eclipse Adoptium](https://adoptium.net/)
+- [Spring Security Advisories](https://spring.io/security)
 
 ## プロジェクト情報
 
-- Spring Bootプロジェクト名（仮）: finalProject
-- ベースパッケージ: com.sisa
-- データベース名: final_project
+- Spring Bootプロジェクト名（仮）：`finalProject`
+- ベースパッケージ：`com.sisa`
+- データベース名：`final_project`
 
 ## ローカル開発環境
 
 Docker Composeを使用して、以下のサービスを起動します。
 
-- nginx：画面とAPIへのリクエストを振り分け
-- frontend：React / Viteの開発サーバー
-- backend：Spring Bootアプリケーション
-- mysql：MySQLデータベース
+| サービス | 役割                                                |
+| -------- | --------------------------------------------------- |
+| nginx    | 画面とAPIへのリクエストを振り分けるリバースプロキシ |
+| frontend | React / Viteの開発サーバー                          |
+| backend  | Spring Bootアプリケーション                         |
+| mysql    | MySQLデータベース                                   |
 
 本構成はローカル開発用です。
 
@@ -36,7 +75,7 @@ Docker Composeを使用して、以下のサービスを起動します。
 
 Dockerでビルド・実行する場合、ホスト側へのJDK・Node.js・MySQLのインストールは不要です。
 
-IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・Node.js 24を用意してください。
+IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・Node.js 24を用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
 
 以下のコマンドは、macOS・Linuxのターミナル、またはWindowsのGit Bashで実行します。
 
@@ -45,11 +84,11 @@ IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 
 #### 1. リポジトリを取得する
 
 ```bash
-git clone https://github.com/kho903/sisa_final_project.git
+git clone https://github.com/sisa-it-1/sisa_final_project.git
 cd sisa_final_project
 ```
 
-以降のコマンドは、特に指定がない限り、`compose.yaml`があるプロジェクトのルートディレクトリで実行してください。
+以降のコマンドは、特に指定がない限り、`compose.yaml` があるプロジェクトのルートディレクトリで実行してください。
 
 #### 2. 環境変数を設定する
 
@@ -59,12 +98,12 @@ cd sisa_final_project
 cp .env.example .env
 ```
 
-`.env`を開き、次の項目にそれぞれ異なるパスワードを設定してください。
+`.env` を開き、次の項目にそれぞれ異なるパスワードを設定してください。
 
 - `MYSQL_PASSWORD`：アプリケーション用DBユーザーのパスワード
 - `MYSQL_ROOT_PASSWORD`：MySQL管理者のパスワード
 
-`.env`はGit管理対象外です。実際のパスワードは`.env.example`に記載しないでください。
+`.env` はGit管理対象外です。実際のパスワードは `.env.example` に記載しないでください。
 
 #### 3. Dockerを起動して、全サービスを立ち上げる
 
@@ -93,13 +132,11 @@ docker compose ps
 curl -i http://localhost:28080/api/health
 ```
 
-HTTPステータスが`200`で、レスポンスに`"status":"UP"`が含まれていれば正常です。
-
-`groups`などの追加項目が含まれる場合もあります。
+HTTPステータスが `200` で、レスポンスに `"status":"UP"` が含まれていれば正常です。`groups` などの追加項目が含まれる場合もあります。
 
 #### 5. ブラウザで画面を確認する
 
-[http://localhost:28080](http://localhost:28080)を開きます。
+[http://localhost:28080](http://localhost:28080) を開きます。
 
 「バックエンド接続確認」ボタンを押し、以下が表示されることを確認してください。
 
@@ -107,11 +144,11 @@ HTTPステータスが`200`で、レスポンスに`"status":"UP"`が含まれ�
 API・DBの状態：UP
 ```
 
-通常の開発・動作確認には、Nginx経由の`28080`番ポートを使用します。
+通常の開発・動作確認には、Nginx経由の `28080` 番ポートを使用します。
 
 ## 接続先
 
-以下は`.env.example`の初期値です。
+以下は `.env.example` の初期値です。
 
 | 用途                      | 接続先                                 |
 | ------------------------- | -------------------------------------- |
@@ -126,27 +163,25 @@ MySQLの初期設定は以下のとおりです。
 
 - データベース名：`final_project`
 - アプリケーション用ユーザー：`final_user`
-- パスワード：各自の`.env`に設定した`MYSQL_PASSWORD`
+- パスワード：各自の `.env` に設定した `MYSQL_PASSWORD`
 
-`25173`はフロントエンド単体の確認用です。
-画面からのAPI接続確認には`28080`を使用してください。
+`25173` はフロントエンド単体の確認用です。画面からのAPI接続確認には `28080` を使用してください。
 
-ポート番号を`.env`で変更した場合は、アクセス先のポートも変更してください。
+ポート番号を `.env` で変更した場合は、アクセス先のポートも変更してください。
 
 ## リクエストの流れ
 
-| リクエスト                | Nginxの転送先                  |
-| ------------------------- | ------------------------------ |
-| `/`および画面関連ファイル | `frontend:5173`                |
-| `/api/health`             | `backend:8080/actuator/health` |
-| その他の`/api/...`        | `backend:8080/api/...`         |
+| リクエスト                 | Nginxの転送先                  |
+| -------------------------- | ------------------------------ |
+| `/` および画面関連ファイル | `frontend:5173`                |
+| `/api/health`              | `backend:8080/actuator/health` |
+| その他の `/api/...`        | `backend:8080/api/...`         |
 
-Axiosの共通設定は`frontend/src/api/client.js`にあります。
+Axiosの共通設定は `frontend/src/api/client.js` にあります。
 
-`baseURL`には`/api`を指定しています。
-画面とAPIに同じオリジンでアクセスするため、通常の画面操作はNginx経由で行ってください。
+`baseURL` には `/api` を指定しています。画面とAPIに同じオリジンでアクセスするため、通常の画面操作はNginx経由で行ってください。
 
-一般のAPIでは、Nginxは`/api`を削除せず、そのままバックエンドに転送します。
+一般のAPIでは、Nginxは `/api` を削除せず、そのままバックエンドに転送します。
 
 ## 日常の操作
 
@@ -160,8 +195,9 @@ Axiosの共通設定は`frontend/src/api/client.js`にあります。
 | 全サービスのログ確認                 | `docker compose logs --tail=100 -f`         |
 | バックエンドのログ確認               | `docker compose logs --tail=100 -f backend` |
 | Nginxのログ確認                      | `docker compose logs --tail=100 -f nginx`   |
+| コンテナ内のJavaバージョン確認       | `docker compose exec backend java -version` |
 
-ログ表示は`Ctrl + C`で終了できます。ログ表示を終了しても、コンテナは停止しません。
+ログ表示は `Ctrl + C` で終了できます。ログ表示を終了しても、コンテナは停止しません。
 
 ## コード・設定変更の反映
 
@@ -186,6 +222,20 @@ docker compose up -d --build backend
 
 現在のバックエンド構成では、ソース変更は自動反映されません。
 
+### JDK・ベースイメージの更新
+
+JDKのセキュリティパッチなど、バックエンドのベースイメージを更新した場合は、変更を取得したうえで以下を実行してください。
+
+```bash
+docker compose build --pull --no-cache backend
+docker compose up -d
+docker compose ps
+docker compose exec backend java -version
+curl -i http://localhost:28080/api/health
+```
+
+IDEやローカルGradleを使用する場合は、ホスト側のJDK、IDEのProject SDKおよびGradle JVMも更新してください。
+
 ### フロントエンドの依存関係・ビルド設定の変更
 
 `package.json`、`package-lock.json`、Dockerfile、ESLint設定などを変更した場合は、再ビルドしてください。
@@ -196,7 +246,7 @@ docker compose up -d --build frontend
 
 ### Nginx設定の変更
 
-`nginx/default.conf`を変更した場合は、設定を検証してからコンテナを再作成します。
+`nginx/default.conf` を変更した場合は、設定を検証してからコンテナを再作成します。
 
 ```bash
 docker compose run --rm --no-deps nginx nginx -t
@@ -205,15 +255,55 @@ docker compose up -d --force-recreate nginx
 
 ### Compose・環境変数の変更
 
-`compose.yaml`や`.env`を変更した場合は、次のコマンドで設定を反映します。
+`compose.yaml` や `.env` を変更した場合は、次のコマンドで設定を反映します。
 
 ```bash
 docker compose up -d --build
 ```
 
-`docker compose restart`だけでは、Composeの環境変数やポート設定の変更は反映されません。
+`docker compose restart` だけでは、Composeの環境変数やポート設定の変更は反映されません。
 
-## フロントエンドのチェック
+## ビルド・テスト
+
+### バックエンドのチェック（ローカルGradle）
+
+ホスト側にJDK 25がインストールされていることを確認してください。
+
+現在の `contextLoads()` テストでは、Spring BootのApplicationContextの初期化時にDataSourceの設定が必要です。Docker Composeの環境変数は、ホスト上で実行するGradleには自動的に渡されません。
+
+まず、プロジェクトのルートディレクトリでMySQLを起動します。
+
+```bash
+docker compose up -d mysql
+docker compose ps
+```
+
+MySQLが `healthy` になったことを確認してから、次のコマンドを実行してください。以下のURLとユーザー名は初期設定の例です。`.env` で変更している場合は各自の設定に合わせてください。
+
+```bash
+cd backend
+export SPRING_DATASOURCE_URL='jdbc:mysql://127.0.0.1:23306/final_project'
+export SPRING_DATASOURCE_USERNAME='final_user'
+printf 'MySQL password: '
+read -rs SPRING_DATASOURCE_PASSWORD
+printf '\n'
+export SPRING_DATASOURCE_PASSWORD
+
+java -version
+./gradlew --version
+./gradlew clean build
+
+unset SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD
+cd ..
+```
+
+パスワードの入力時は文字が表示されません。`.env` に設定した `MYSQL_PASSWORD` を入力してください。
+
+`BUILD SUCCESSFUL` が表示されれば、ビルドおよびテストは正常に完了しています。
+
+テスト専用環境の構築については、今後、別のIssueで検討します。
+
+### フロントエンドのチェック
 
 frontendコンテナが起動している状態で実行してください。
 
@@ -229,22 +319,23 @@ docker compose exec frontend npm run build
 
 ## DBデータの取り扱い
 
-MySQLのデータは、名前付きボリューム`mysql_data`に保存します。
+MySQLのデータは、名前付きボリューム `mysql_data` に保存します。
 
-通常の`docker compose down`では、このボリュームは削除されません。
+通常の `docker compose down` では、このボリュームは削除されません。
 
-- `docker compose down -v`はDBデータを含むボリュームを削除するため、通常の終了操作では使用しないでください。
+- `docker compose down -v` はDBデータを含むボリュームを削除するため、通常の終了操作では使用しないでください。
 
-DB名・ユーザー・パスワードの初期化は、データがない状態での初回起動時に行われます。
-初期化後に`.env`のパスワードを書き換えても、既存のMySQLユーザーのパスワードは自動変更されません。
+DB名・ユーザー・パスワードの初期化は、データがない状態での初回起動時に行われます。初期化後に `.env` のパスワードを書き換えても、既存のMySQLユーザーのパスワードは自動変更されません。
 
 ## 困ったとき
 
-| 症状                                | 確認すること                                                  |
-| ----------------------------------- | ------------------------------------------------------------- |
-| Dockerに接続できない                | Docker Desktop、またはDocker Engineが起動しているか           |
-| ポートが使用中と表示される          | `.env`の該当ポートを変更し、Composeで再作成する               |
-| 初回起動直後に502が返る             | backend・frontendのログを確認し、起動完了後に再度アクセスする |
-| 画面は表示されるがAPI確認に失敗する | `http://localhost:28080`からアクセスしているか                |
-| DB認証に失敗する                    | 初回起動時に設定した認証情報と、現在の`.env`が一致しているか  |
-| Javaコードの変更が反映されない      | backendイメージを再ビルドしたか                               |
+| 症状                                          | 確認すること                                                                                         |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Dockerに接続できない                          | Docker Desktop、またはDocker Engineが起動しているか                                                  |
+| ポートが使用中と表示される                    | `.env` の該当ポートを変更し、Composeで再作成する                                                     |
+| 初回起動直後に502が返る                       | backend・frontendのログを確認し、起動完了後に再度アクセスする                                        |
+| 画面は表示されるがAPI確認に失敗する           | `http://localhost:28080` からアクセスしているか                                                      |
+| DB認証に失敗する                              | 初回起動時に設定した認証情報と、現在の `.env` が一致しているか                                       |
+| Javaコードの変更が反映されない                | backendイメージを再ビルドしたか                                                                      |
+| Javaの更新が反映されない                      | IDEのProject SDK、Gradle JVM、Docker内のJavaバージョンを確認する                                     |
+| `Failed to determine a suitable driver class` | ローカルGradle実行時にDataSourceの環境変数を設定しているか。JDBCドライバーが依存関係に含まれているか |
