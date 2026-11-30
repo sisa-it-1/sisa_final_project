@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM eclipse-temurin:25-jdk AS build
+FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 
 WORKDIR /workspace
 
@@ -12,7 +12,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon bootJar
 
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25.0.5.1_2-jre-noble
 
 WORKDIR /app
 
