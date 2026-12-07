@@ -1,0 +1,21 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: false
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+
+  data:
+    redis:
+      password: ""
+
+logging:
+  level:
+    org.flywaydb: INFO
+    org.testcontainers: INFO
