@@ -21,6 +21,9 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | テスト             | JUnit / Mockito / AssertJ | 単体テスト・統合テスト          |
 | テスト             | Testcontainers            | MySQL・Redisのテスト環境        |
 | コードカバレッジ   | JaCoCo                    | 0.8.14                          |
+| コードフォーマット | Spotless                  | 8.12.0                          |
+| コーディング規約   | Google Java Format        | 1.36.1                          |
+| エディタ設定       | EditorConfig              | 共通編集設定                    |
 
 Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
 
@@ -440,3 +443,74 @@ HibernateがEntityとデータベーススキーマの整合性を検証しま�
 
 開発環境であっても、既存データを削除する操作や
 マイグレーション履歴の変更は慎重に行ってください。
+
+## コーディング規約
+
+本プロジェクトでは、チーム全体で統一された
+コーディングスタイルを維持するため、
+Google Java Styleを採用しています。
+
+### 使用ツール
+
+| ツール             | 用途                               |
+| ------------------ | ---------------------------------- |
+| Spotless           | コードフォーマットの自動修正・検証 |
+| Google Java Format | Javaコードのフォーマット           |
+| EditorConfig       | エディタ間の基本設定の統一         |
+
+### 基本ルール
+
+- Javaのインデントはスペース2つとする。
+- Gradleのインデントはスペース4つとする。
+- Javaの1行の長さは原則100文字以内とする。
+- ファイルの文字コードはUTF-8とする。
+- 改行コードはLFとする。
+- ファイルの末尾には改行を入れる。
+
+### コードフォーマットの実行
+
+バックエンドディレクトリに移動します。
+
+```bash
+cd backend
+```
+
+コードを自動的にフォーマットする場合：
+
+```bash
+./gradlew spotlessApply
+```
+
+コードフォーマットを検証する場合：
+
+```bash
+./gradlew spotlessCheck
+```
+
+ビルドおよびテストを実行する場合：
+
+```bash
+./gradlew clean build
+```
+
+### IntelliJ IDEAの推奨設定
+
+- EditorConfig supportを有効にする。
+- google-java-formatプラグインを導入する（任意）。
+- 既存ファイルのインデント自動検出を無効にする。
+
+IDEの設定に関係なく、最終的なコードフォーマットの
+判定基準はGradleのSpotlessとします。
+
+### コミット前の確認
+
+コミット前に以下のコマンドを実行してください。
+
+```bash
+./gradlew spotlessApply
+./gradlew spotlessCheck
+./gradlew clean build
+```
+
+コードフォーマットの違反やテストの失敗がある場合は、
+修正してからコミットしてください。
