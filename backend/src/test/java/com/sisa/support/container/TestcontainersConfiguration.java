@@ -10,24 +10,20 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
-	@Bean
-	@ServiceConnection
-	MySQLContainer mysqlContainer() {
-		return new MySQLContainer(
-			DockerImageName.parse("mysql:8.4.11"))
-			.withDatabaseName("final_project_test")
-			.withUsername("test")
-			.withPassword("test")
-			.withCommand(
-				"--character-set-server=utf8mb4",
-				"--collation-server=utf8mb4_0900_ai_ci");
-	}
+  @Bean
+  @ServiceConnection
+  MySQLContainer mysqlContainer() {
+    return new MySQLContainer(DockerImageName.parse("mysql:8.4.11"))
+        .withDatabaseName("final_project_test")
+        .withUsername("test")
+        .withPassword("test")
+        .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci");
+  }
 
-	@Bean
-	@ServiceConnection(name = "redis")
-	GenericContainer<?> redisContainer() {
-		return new GenericContainer<>(
-			DockerImageName.parse("redis:8.4.9-alpine"))
-			.withExposedPorts(6379);
-	}
+  @Bean
+  @ServiceConnection(name = "redis")
+  GenericContainer<?> redisContainer() {
+    return new GenericContainer<>(DockerImageName.parse("redis:8.4.9-alpine"))
+        .withExposedPorts(6379);
+  }
 }
