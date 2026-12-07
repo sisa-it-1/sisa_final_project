@@ -6,16 +6,21 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 
 ## 技術スタック
 
-| 分類           | 技術                     | バージョン・備考                |
-| -------------- | ------------------------ | ------------------------------- |
-| バックエンド   | Java（Eclipse Temurin）  | 25.0.5.1+2 LTS                  |
-| バックエンド   | Spring Boot              | 4.1.3                           |
-| バックエンド   | Spring Data JPA / Lombok | Spring Bootの依存関係管理に準拠 |
-| フロントエンド | Node.js                  | 24 LTS                          |
-| フロントエンド | React / Vite / Axios     | `frontend/package.json` 参照    |
-| データベース   | MySQL                    | 8.4 LTS                         |
-| インフラ       | Docker / Docker Compose  | —                               |
-| インフラ       | Nginx                    | `compose.yaml` 参照             |
+| 分類               | 技術                      | バージョン・備考                |
+| ------------------ | ------------------------- | ------------------------------- |
+| バックエンド       | Java（Eclipse Temurin）   | 25.0.5.1+2 LTS                  |
+| バックエンド       | Spring Boot               | 4.1.3                           |
+| バックエンド       | Spring Data JPA / Lombok  | Spring Bootの依存関係管理に準拠 |
+| フロントエンド     | Node.js                   | 24 LTS                          |
+| フロントエンド     | React / Vite / Axios      | `frontend/package.json` 参照    |
+| データベース       | MySQL                     | 8.4 LTS                         |
+| インフラ           | Docker / Docker Compose   | —                               |
+| インフラ           | Nginx                     | `compose.yaml` 参照             |
+| データベース       | Redis                     | 8.4.x                           |
+| DBマイグレーション | Flyway                    | Spring Bootの依存関係管理に準拠 |
+| テスト             | JUnit / Mockito / AssertJ | 単体テスト・統合テスト          |
+| テスト             | Testcontainers            | MySQL・Redisのテスト環境        |
+| コードカバレッジ   | JaCoCo                    | 0.8.14                          |
 
 Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
 
@@ -58,12 +63,13 @@ Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Boo
 
 Docker Composeを使用して、以下のサービスを起動します。
 
-| サービス | 役割                                                |
-| -------- | --------------------------------------------------- |
-| nginx    | 画面とAPIへのリクエストを振り分けるリバースプロキシ |
-| frontend | React / Viteの開発サーバー                          |
-| backend  | Spring Bootアプリケーション                         |
-| mysql    | MySQLデータベース                                   |
+| サービス | 役割                                                                             |
+| -------- | -------------------------------------------------------------------------------- |
+| nginx    | 画面とAPIへのリクエストを振り分けるリバースプロキシ                              |
+| frontend | React / Viteの開発サーバー                                                       |
+| backend  | Spring Bootアプリケーション                                                      |
+| mysql    | MySQLデータベース                                                                |
+| redis    | メール認証コードや認証セッションなどの一時データを管理するインメモリデータベース |
 
 本構成はローカル開発用です。
 
@@ -102,6 +108,12 @@ cp .env.example .env
 
 - `MYSQL_PASSWORD`：アプリケーション用DBユーザーのパスワード
 - `MYSQL_ROOT_PASSWORD`：MySQL管理者のパスワード
+- `REDIS_PASSWORD`：Redis接続用のパスワード
+
+既存の開発環境を使用している場合は、
+`.env.example` に追加された環境変数を各自の `.env` に反映してください。
+
+既存のMySQLパスワードは変更する必要はありません。
 
 `.env` はGit管理対象外です。実際のパスワードは `.env.example` に記載しないでください。
 
@@ -125,6 +137,7 @@ docker compose ps
 | frontend | healthy                                       |
 | backend  | Up。アプリケーションの準備完了は次のAPIで確認 |
 | nginx    | Up                                            |
+| redis    | healthy                                       |
 
 #### 4. API接続を確認する
 
@@ -150,14 +163,17 @@ API・DBの状態：UP
 
 以下は `.env.example` の初期値です。
 
-| 用途                      | 接続先                                 |
-| ------------------------- | -------------------------------------- |
-| アプリケーション画面      | http://localhost:28080                 |
-| Nginx経由のヘルスチェック | http://localhost:28080/api/health      |
-| バックエンド直接確認      | http://localhost:28081/actuator/health |
-| フロントエンド直接確認    | http://localhost:25173                 |
-| ホスト側からのMySQL接続   | 127.0.0.1:23306                        |
-| コンテナ間のMySQL接続     | mysql:3306                             |
+| 用途                                         | 接続先                                 |
+| -------------------------------------------- | -------------------------------------- |
+| アプリケーション画面                         | http://localhost:28080                 |
+| Nginx経由のヘルスチェック                    | http://localhost:28080/api/health      |
+| バックエンド直接確認                         | http://localhost:28081/actuator/health |
+| フロントエンド直接確認                       | http://localhost:25173                 |
+| ホスト側からのMySQL接続                      | 127.0.0.1:23306                        |
+| コンテナ間のMySQL接続                        | mysql:3306                             |
+| ホスト側からのRedis接続                      | 127.0.0.1:26379                        |
+| コンテナ間のRedis接続                        | redis:6379                             |
+| IntelliJから直接起動した場合のヘルスチェック | http://localhost:8080/actuator/health  |
 
 MySQLの初期設定は以下のとおりです。
 
@@ -267,41 +283,81 @@ docker compose up -d --build
 
 ### バックエンドのチェック（ローカルGradle）
 
-ホスト側にJDK 25がインストールされていることを確認してください。
+## ビルド・テスト
 
-現在の `contextLoads()` テストでは、Spring BootのApplicationContextの初期化時にDataSourceの設定が必要です。Docker Composeの環境変数は、ホスト上で実行するGradleには自動的に渡されません。
+### バックエンドのチェック（ローカルGradle）
 
-まず、プロジェクトのルートディレクトリでMySQLを起動します。
+バックエンドのテスト環境にはTestcontainersを使用しています。
 
-```bash
-docker compose up -d mysql
-docker compose ps
-```
+テスト実行時にMySQLおよびRedisの専用コンテナが
+自動的に起動するため、開発用データベースや
+環境変数に依存せずテストを実行できます。
 
-MySQLが `healthy` になったことを確認してから、次のコマンドを実行してください。以下のURLとユーザー名は初期設定の例です。`.env` で変更している場合は各自の設定に合わせてください。
+#### 必要なもの
+
+- JDK 25
+- Docker Desktop、またはDocker Engine
+- Gradle Wrapper（リポジトリに含まれています）
+
+#### ビルドおよびテストの実行
+
+Dockerが起動していることを確認してから実行してください。
 
 ```bash
 cd backend
-export SPRING_DATASOURCE_URL='jdbc:mysql://127.0.0.1:23306/final_project'
-export SPRING_DATASOURCE_USERNAME='final_user'
-printf 'MySQL password: '
-read -rs SPRING_DATASOURCE_PASSWORD
-printf '\n'
-export SPRING_DATASOURCE_PASSWORD
-
-java -version
-./gradlew --version
 ./gradlew clean build
-
-unset SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD
-cd ..
 ```
 
-パスワードの入力時は文字が表示されません。`.env` に設定した `MYSQL_PASSWORD` を入力してください。
+テストのみを実行する場合：
 
-`BUILD SUCCESSFUL` が表示されれば、ビルドおよびテストは正常に完了しています。
+```bash
+./gradlew test
+```
 
-テスト専用環境の構築については、今後、別のIssueで検討します。
+初回実行時には、テスト用Dockerイメージの
+ダウンロードが行われます。
+
+開発用のMySQL・Redisコンテナを
+事前に起動する必要はありません。
+
+#### テスト環境の構成
+
+- MySQL：Testcontainersによる専用コンテナ
+- Redis：Testcontainersによる専用コンテナ
+- データベース名：`final_project_test`
+- Spring Profile：`test`
+- DBマイグレーション：Flyway
+- 接続情報：`@ServiceConnection` による自動設定
+
+テスト用コンテナには動的にポートが割り当てられるため、
+開発用コンテナとのポート競合を回避できます。
+
+テスト用の共通設定は以下のクラスで管理します。
+
+`com.sisa.support.container.TestcontainersConfiguration`
+
+#### テストレポート
+
+テスト結果は以下のファイルから確認できます。
+
+`backend/build/reports/tests/test/index.html`
+
+#### コードカバレッジ
+
+JaCoCoを使用してコードカバレッジを計測します。
+
+テスト実行後、カバレッジレポートが自動生成されます。
+
+HTMLレポート：
+
+`backend/build/reports/jacoco/test/html/index.html`
+
+XMLレポート：
+
+`backend/build/reports/jacoco/test/jacocoTestReport.xml`
+
+現時点では最低カバレッジ率による
+ビルド制限は設定していません。
 
 ### フロントエンドのチェック
 
@@ -327,6 +383,14 @@ MySQLのデータは、名前付きボリューム `mysql_data` に保存しま�
 
 DB名・ユーザー・パスワードの初期化は、データがない状態での初回起動時に行われます。初期化後に `.env` のパスワードを書き換えても、既存のMySQLユーザーのパスワードは自動変更されません。
 
+Redisのデータは名前付きボリューム `redis_data` に保存します。
+
+AOFによる永続化を有効にしています。
+
+`docker compose down -v` を実行すると、
+MySQLおよびRedisのボリュームが削除されるため、
+通常の終了操作では使用しないでください。
+
 ## 困ったとき
 
 | 症状                                          | 確認すること                                                                                         |
@@ -339,3 +403,40 @@ DB名・ユーザー・パスワードの初期化は、データがない状態
 | Javaコードの変更が反映されない                | backendイメージを再ビルドしたか                                                                      |
 | Javaの更新が反映されない                      | IDEのProject SDK、Gradle JVM、Docker内のJavaバージョンを確認する                                     |
 | `Failed to determine a suitable driver class` | ローカルGradle実行時にDataSourceの環境変数を設定しているか。JDBCドライバーが依存関係に含まれているか |
+
+## データベースマイグレーション
+
+本プロジェクトではFlywayを使用して、
+データベースのスキーマを管理します。
+
+### マイグレーションファイルの配置場所
+
+`backend/src/main/resources/db/migration/`
+
+### ファイル名の例
+
+- `V1__create_auth_tables.sql`
+- `V2__create_tenant_tables.sql`
+- `V3__create_branch_tables.sql`
+
+### 運用ルール
+
+- データベースの変更はFlywayで管理する。
+- 適用済みのマイグレーションファイルは原則として変更しない。
+- テーブルやカラムを変更する場合は、新しいSQLファイルを作成する。
+- マイグレーションのバージョン番号が重複しないようにする。
+- バージョン番号はチーム内で事前に調整する。
+- Entityを変更する場合は、必要に応じてマイグレーションも追加する。
+- Hibernateによるスキーマの自動変更は行わない。
+
+### Hibernateの設定
+
+`spring.jpa.hibernate.ddl-auto=validate`
+
+Flywayによるマイグレーションの実行後、
+HibernateがEntityとデータベーススキーマの整合性を検証します。
+
+### 注意事項
+
+開発環境であっても、既存データを削除する操作や
+マイグレーション履歴の変更は慎重に行ってください。
