@@ -766,3 +766,142 @@ cd backend
 ```
 
 このテストはMySQL、RedisおよびDockerの起動を必要としません。
+
+## 認証・認可基盤
+
+本プロジェクトでは、Spring Securityを利用して
+認証・認可基盤を構築しています。
+
+### 基本方針
+
+- Spring Securityによるアクセス制御を行う。
+- JWT認証を前提としたステートレスな構成を採用する。
+- デフォルトのフォームログインを無効にする。
+- HTTP Basic認証を無効にする。
+- デフォルトの認証ユーザー生成を無効にする。
+- CSRF対策を有効にする。
+- 公開対象以外のAPIには認証を要求する。
+
+### パッケージ構成
+
+```text
+global/security/
+├── SecurityConfig.java
+├── SecurityErrorCode.java
+├── SecurityErrorResponseWriter.java
+├── CustomAuthenticationEntryPoint.java
+└── CustomAccessDeniedHandler.java
+```
+
+| クラス                         | 役割                           |
+| ------------------------------ | ------------------------------ |
+| SecurityConfig                 | 認証・認可に関する共通設定     |
+| SecurityErrorCode              | セキュリティ関連のエラーコード |
+| SecurityErrorResponseWriter    | エラーレスポンスの生成         |
+| CustomAuthenticationEntryPoint | 認証エラーの処理               |
+| CustomAccessDeniedHandler      | アクセス拒否エラーの処理       |
+
+### APIアクセス制御
+
+| 対象                 | アクセス条件 |
+| -------------------- | ------------ |
+| GET /actuator/health | 認証不要     |
+| その他のAPI          | 認証必須     |
+
+会員登録やログインなどの公開APIについては、
+各機能の実装時に個別にアクセスを許可します。
+
+### 認証・認可エラー
+
+既存の共通例外処理と同様に、
+RFC 9457に準拠したエラーレスポンスを返却します。
+
+| HTTPステータス   | エラーコード           |
+| ---------------- | ---------------------- |
+| 401 Unauthorized | SECURITY_UNAUTHORIZED  |
+| 403 Forbidden    | SECURITY_ACCESS_DENIED |
+
+レスポンス例：
+
+```json
+{
+    "type": "about:blank",
+    "title": "Unauthorized",
+    "status": 401,
+    "detail": "Authentication is required.",
+    "instance": "/api/users/me",
+    "code": "SECURITY_UNAUTHORIZED"
+}
+```
+
+### パスワード管理
+
+パスワードのハッシュ化には
+DelegatingPasswordEncoderを使用します。
+
+現時点ではBCryptを使用し、
+パスワードを平文で保存しない方針とします。
+
+- encode()：パスワードのハッシュ化
+- matches()：入力値とハッシュ値の照合
+
+### CSRF対策
+
+CookieCsrfTokenRepositoryを利用し、
+CSRF対策を有効にしています。
+
+POST、PUT、PATCH、DELETEなどのリクエストでは、
+有効なCSRFトークンが必要となります。
+
+フロントエンドとの連携方法については、
+認証機能の実装時に設定します。
+
+### セキュリティテスト
+
+MockMvcおよびSpring Security Testを利用して、
+認証・認可基盤の動作を検証します。
+
+認証済みユーザーを想定したテストでは、
+@WithMockUserを使用できます。
+
+```java
+@Test
+@WithMockUser
+void allowsAuthenticatedRequest() throws Exception {
+  mockMvc
+      .perform(get("/test/security/protected"))
+      .andExpect(status().isOk());
+}
+```
+
+CSRFトークンが必要なリクエストでは、
+csrf()を利用してテストを実行します。
+
+```java
+mockMvc
+    .perform(
+        post("/test/security/protected")
+            .with(csrf().asHeader()))
+    .andExpect(status().isOk());
+```
+
+セキュリティテストのみを実行する場合：
+
+```bash
+cd backend
+./gradlew test --tests "com.sisa.global.security.SecurityConfigTest"
+```
+
+このテストはMySQL、RedisおよびDockerの起動を必要としません。
+
+### 今後の実装予定
+
+- 会員登録およびメール認証
+- メールアドレス・パスワードによるログイン
+- JWT Access Token
+- RedisによるRefresh Token管理
+- Refresh Token Rotation
+- ログアウト
+- Google OAuth2 / OIDC認証
+- Googleアカウント連携
+- テナントおよび店舗単位の権限管理
