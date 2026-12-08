@@ -620,3 +620,149 @@ High以上の脆弱性が検出された場合は、
 
 依存関係の更新後は、既存機能への影響を確認するため、
 ビルドおよびテストを実行します。
+
+## バックエンドのパッケージ構成
+
+本プロジェクトでは、機能単位でコードを管理するため、
+ドメイン単位のパッケージ構成（Package by Feature）を採用しています。
+
+### 基本構成
+
+```text
+com.sisa
+├── global
+│   ├── config
+│   ├── error
+│   ├── security
+│   └── common
+└── domain
+    ├── user
+    ├── auth
+    ├── organization
+    ├── task
+    ├── report
+    ├── notification
+    └── community
+```
+
+※ 上記は将来的なパッケージ構成であり、
+各パッケージは機能の実装時に作成します。
+
+### ドメイン内の基本構成
+
+各ドメインでは、必要に応じて以下のパッケージを作成します。
+
+- controller：HTTPリクエストの受付
+- service：ビジネスロジック
+- repository：データベースへのアクセス
+- entity：JPAエンティティ
+- dto：リクエスト・レスポンスデータ
+- error：ドメイン固有のエラーコード
+
+## APIレスポンス方針
+
+正常時はHTTPステータスコードとレスポンスDTOを利用し、
+エラー時はRFC 9457に準拠したProblemDetailを使用します。
+
+| HTTPステータス            | 用途                 |
+| ------------------------- | -------------------- |
+| 200 OK                    | 取得・更新成功       |
+| 201 Created               | リソース作成成功     |
+| 204 No Content            | 削除成功など         |
+| 400 Bad Request           | リクエスト不正       |
+| 401 Unauthorized          | 認証失敗             |
+| 403 Forbidden             | アクセス権限不足     |
+| 404 Not Found             | リソースが存在しない |
+| 409 Conflict              | データの競合         |
+| 500 Internal Server Error | サーバー内部エラー   |
+
+## 共通例外処理
+
+`global.error`パッケージで共通例外処理を管理します。
+
+| クラス                 | 役割                               |
+| ---------------------- | ---------------------------------- |
+| ErrorCode              | エラーコードの共通インターフェース |
+| CommonErrorCode        | 共通エラーコード                   |
+| BusinessException      | ビジネス例外                       |
+| GlobalExceptionHandler | 例外の一元管理およびレスポンス生成 |
+
+### エラーレスポンス例
+
+Content-Type: application/problem+json
+
+```json
+{
+    "type": "about:blank",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "Resource not found.",
+    "instance": "/api/example",
+    "code": "COMMON_RESOURCE_NOT_FOUND"
+}
+```
+
+フロントエンドでは、原則としてdetailの文字列ではなく、
+codeを使用してエラーの種類を判定してください。
+
+### ドメイン固有のエラーコード
+
+各ドメインでErrorCodeインターフェースを実装した
+Enumクラスを作成してください。
+
+```java
+@Getter
+@RequiredArgsConstructor
+public enum TaskErrorCode implements ErrorCode {
+
+  TASK_NOT_FOUND(
+      HttpStatus.NOT_FOUND,
+      "TASK_NOT_FOUND",
+      "Task not found.");
+
+  private final HttpStatus status;
+  private final String code;
+  private final String message;
+}
+```
+
+Serviceなどでビジネス例外を発生させる場合は、
+BusinessExceptionを使用してください。
+
+```java
+throw new BusinessException(TaskErrorCode.TASK_NOT_FOUND);
+```
+
+GlobalExceptionHandlerが例外を処理し、
+統一されたエラーレスポンスを返却します。
+
+### エラーコードの命名規則
+
+| ドメイン     | プレフィックス |
+| ------------ | -------------- |
+| 共通         | COMMON\_       |
+| 会員         | USER\_         |
+| 認証         | AUTH\_         |
+| 組織         | ORGANIZATION\_ |
+| 業務指示     | TASK\_         |
+| 業務報告     | REPORT\_       |
+| 通知         | NOTIFICATION\_ |
+| コミュニティ | COMMUNITY\_    |
+
+### セキュリティ方針
+
+- スタックトレースをクライアントに公開しない。
+- 内部例外メッセージをそのまま返却しない。
+- パスワードやトークンなどの機密情報を返却しない。
+- バリデーションエラーに入力値そのものを含めない。
+
+### テスト
+
+共通例外処理はMockMvcを利用して検証します。
+
+```bash
+cd backend
+./gradlew test --tests "com.sisa.global.error.GlobalExceptionHandlerTest"
+```
+
+このテストはMySQL、RedisおよびDockerの起動を必要としません。
