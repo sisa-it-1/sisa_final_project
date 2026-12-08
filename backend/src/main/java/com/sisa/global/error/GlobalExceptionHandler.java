@@ -1,11 +1,16 @@
 package com.sisa.global.error;
 
+import com.sisa.global.security.SecurityErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -93,4 +98,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   }
 
   public record FieldValidationError(String field, String message) {}
+
+  @ExceptionHandler(AuthenticationException.class)
+  public ResponseEntity<ProblemDetail> handleAuthenticationException(
+      AuthenticationException exception) {
+
+    return ResponseEntity.status(SecurityErrorCode.UNAUTHORIZED.getStatus())
+        .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+        .body(createProblemDetail(SecurityErrorCode.UNAUTHORIZED));
+  }
+
+  @ExceptionHandler(AccessDeniedException.class)
+  public ResponseEntity<ProblemDetail> handleAccessDeniedException(
+      AccessDeniedException exception) {
+
+    var authentication = SecurityContextHolder.getContext().getAuthentication();
+
+    if (authentication == null
+        || !authentication.isAuthenticated()
+        || authentication instanceof AnonymousAuthenticationToken) {
+
+      return ResponseEntity.status(SecurityErrorCode.UNAUTHORIZED.getStatus())
+          .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+          .body(createProblemDetail(SecurityErrorCode.UNAUTHORIZED));
+    }
+
+    return ResponseEntity.status(SecurityErrorCode.ACCESS_DENIED.getStatus())
+        .body(createProblemDetail(SecurityErrorCode.ACCESS_DENIED));
+  }
 }
