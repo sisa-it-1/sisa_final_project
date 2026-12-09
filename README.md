@@ -20,11 +20,13 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | データベース       | Redis                     | 8.4.x                           |
 | DBマイグレーション | Flyway                    | Spring Bootの依存関係管理に準拠 |
 | テスト             | JUnit / Mockito / AssertJ | 単体テスト・統合テスト          |
-| テスト             | Testcontainers            | MySQL・Redisのテスト環境        |
+| テスト             | Testcontainers            | MySQL・Redis・SMTPのテスト環境  |
 | コードカバレッジ   | JaCoCo                    | 0.8.14                          |
 | コードフォーマット | Spotless                  | 8.12.0                          |
 | コーディング規約   | Google Java Format        | 1.36.1                          |
 | エディタ設定       | EditorConfig              | 共通編集設定                    |
+| バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
+| インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
 Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
 
@@ -74,6 +76,7 @@ Docker Composeを使用して、以下のサービスを起動します。
 | backend  | Spring Bootアプリケーション                                                      |
 | mysql    | MySQLデータベース                                                                |
 | redis    | メール認証コードや認証セッションなどの一時データを管理するインメモリデータベース |
+| mailpit  | 開発用SMTPサーバーおよびメール確認用Web UI                                       |
 
 本構成はローカル開発用です。
 
@@ -142,6 +145,7 @@ docker compose ps
 | backend  | Up。アプリケーションの準備完了は次のAPIで確認 |
 | nginx    | Up                                            |
 | redis    | healthy                                       |
+| mailpit  | Up                                            |
 
 #### 4. API接続を確認する
 
@@ -178,6 +182,9 @@ API・DBの状態：UP
 | ホスト側からのRedis接続                      | 127.0.0.1:26379                        |
 | コンテナ間のRedis接続                        | redis:6379                             |
 | IntelliJから直接起動した場合のヘルスチェック | http://localhost:8080/actuator/health  |
+| Mailpit Web UI                               | http://localhost:28025                 |
+| ホスト側からのSMTP接続                       | 127.0.0.1:21025                        |
+| コンテナ間のSMTP接続                         | mailpit:1025                           |
 
 MySQLの初期設定は以下のとおりです。
 
@@ -324,6 +331,7 @@ cd backend
 
 - MySQL：Testcontainersによる専用コンテナ
 - Redis：Testcontainersによる専用コンテナ
+- SMTP：TestcontainersによるMailpit専用コンテナ
 - データベース名：`final_project_test`
 - Spring Profile：`test`
 - DBマイグレーション：Flyway
@@ -531,6 +539,7 @@ IDEの設定に関係なく、最終的なコードフォーマットの
 - TestcontainersによるMySQL・Redisの統合テスト
 - テストレポートの保存
 - JaCoCoカバレッジレポートの保存
+- TestcontainersによるMailpitを利用したSMTP統合テスト
 
 ### フロントエンドCI
 
@@ -637,6 +646,7 @@ com.sisa
 │   ├── config
 │   ├── error
 │   ├── security
+│   ├── mail
 │   └── common
 └── domain
     ├── user
@@ -667,17 +677,18 @@ com.sisa
 正常時はHTTPステータスコードとレスポンスDTOを利用し、
 エラー時はRFC 9457に準拠したProblemDetailを使用します。
 
-| HTTPステータス            | 用途                 |
-| ------------------------- | -------------------- |
-| 200 OK                    | 取得・更新成功       |
-| 201 Created               | リソース作成成功     |
-| 204 No Content            | 削除成功など         |
-| 400 Bad Request           | リクエスト不正       |
-| 401 Unauthorized          | 認証失敗             |
-| 403 Forbidden             | アクセス権限不足     |
-| 404 Not Found             | リソースが存在しない |
-| 409 Conflict              | データの競合         |
-| 500 Internal Server Error | サーバー内部エラー   |
+| HTTPステータス            | 用途                       |
+| ------------------------- | -------------------------- |
+| 200 OK                    | 取得・更新成功             |
+| 201 Created               | リソース作成成功           |
+| 204 No Content            | 削除成功など               |
+| 400 Bad Request           | リクエスト不正             |
+| 401 Unauthorized          | 認証失敗                   |
+| 403 Forbidden             | アクセス権限不足           |
+| 404 Not Found             | リソースが存在しない       |
+| 409 Conflict              | データの競合               |
+| 500 Internal Server Error | サーバー内部エラー         |
+| 503 Service Unavailable   | 外部サービスの利用不可など |
 
 ## 共通例外処理
 
@@ -751,6 +762,7 @@ GlobalExceptionHandlerが例外を処理し、
 | 業務報告     | REPORT\_       |
 | 通知         | NOTIFICATION\_ |
 | コミュニティ | COMMUNITY\_    |
+| メール送信   | MAIL\_         |
 
 ### セキュリティ方針
 
@@ -919,7 +931,9 @@ cd backend
 
 ### 今後の実装予定
 
-- メール送信およびメール認証
+- Redisによるメール認証コード管理
+- 会員登録APIとメール送信処理の連携
+- メール認証および認証コードの再発行
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
@@ -1081,13 +1095,147 @@ JWTおよびGoogle OAuth2 / OIDC認証については、
 
 ### 注意事項
 
-現時点ではメール送信およびメール認証機能は
-実装対象外となっています。
+共通メール送信基盤の実装は完了していますが、
+現時点では会員登録APIとの連携および
+メール認証機能は実装されていません。
 
-メール認証および不正登録対策が完了するまでは、
+メール認証、未認証アカウントの安全な再登録および
+不正登録対策が完了するまでは、
 開発・テスト環境での利用を前提とします。
 
 ### 関連Issue
 
 - #26 会員・認証関連のデータベース設計および実装
 - #34 メールアドレス・パスワードによる会員登録APIの実装
+
+## メール送信基盤
+
+Spring MailおよびSMTPを利用した
+共通メール送信基盤を実装しています。
+
+開発環境ではMailpitを利用し、
+実際の利用者にメールを送信することなく、
+メール送信処理およびメール内容を確認できます。
+
+### 使用技術
+
+- Spring Mail
+- JavaMailSender
+- Jakarta Mail
+- MimeMessageHelper
+- Mailpit
+- Docker Compose
+- Testcontainers
+
+### パッケージ構成
+
+```text
+global/mail/
+├── config/
+│   ├── MailConfig.java
+│   └── MailProperties.java
+├── error/
+│   └── MailErrorCode.java
+└── service/
+    └── MailService.java
+
+domain/auth/service/
+└── VerificationMailService.java
+```
+
+### クラス構成
+
+| クラス                  | 役割                       |
+| ----------------------- | -------------------------- |
+| MailProperties          | メール送信元の設定管理     |
+| MailConfig              | メール設定Beanの登録       |
+| MailErrorCode           | メール送信関連のエラー定義 |
+| MailService             | 共通メール送信処理         |
+| VerificationMailService | メール認証コード通知処理   |
+
+### 実装内容
+
+- SMTP接続情報の環境変数化
+- ConfigurationPropertiesによる設定管理
+- SMTP認証およびTLS設定
+- 接続・読み取り・書き込みタイムアウトの設定
+- UTF-8による日本語メールへの対応
+- 共通メール送信サービスの実装
+- 6桁の認証コード形式の検証
+- メール送信失敗時の共通例外処理
+- 機密情報および認証コードのログ出力防止
+- 開発環境とテスト環境の分離
+
+### 開発環境でのメール確認
+
+Docker Composeを利用してMailpitを起動します。
+
+```bash
+docker compose up -d mailpit
+```
+
+MailpitのWeb UIは以下のURLから確認できます。
+
+http://localhost:28025
+
+| 接続元                    | SMTP接続先      |
+| ------------------------- | --------------- |
+| Docker Compose内のBackend | mailpit:1025    |
+| ホスト側からの起動        | localhost:21025 |
+
+Mailpitのポートはローカルホストに限定しています。
+
+### エラーコード
+
+| HTTP Status             | Error Code       | 説明           |
+| ----------------------- | ---------------- | -------------- |
+| 503 Service Unavailable | MAIL_SEND_FAILED | メール送信失敗 |
+
+HTTPエラーへの変換は、今後のAPI連携時に利用します。
+
+### テスト
+
+| テストクラス                | 種別           | 追加件数 |
+| --------------------------- | -------------- | -------: |
+| MailServiceTest             | 単体テスト     |        5 |
+| VerificationMailServiceTest | 単体テスト     |       10 |
+| MailServiceIntegrationTest  | SMTP統合テスト |        1 |
+| 合計                        |                |       16 |
+
+単体テストではJUnit、MockitoおよびAssertJを使用します。
+
+SMTP統合テストではTestcontainersを利用して
+独立したMailpitコンテナを起動し、
+実際のメール送受信処理を検証します。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.global.mail.service.*" \
+  --tests "com.sisa.domain.auth.service.VerificationMailServiceTest"
+```
+
+SMTP統合テストを実行する場合はDockerを起動してください。
+
+### 設計・設定ドキュメント
+
+- [メール送信基盤 設定・利用ガイド](docs/auth/mail-setup.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+- [会員・認証データベース設計書](docs/auth/database-design.md)
+
+### 注意事項
+
+現時点ではメール送信基盤のみを実装しています。
+
+認証コードの生成、Redisによる認証コード管理、
+会員登録APIとの連携およびメールアドレス認証は、
+後続Issueで実装します。
+
+開発環境のMailpitを外部に公開しないでください。
+本番環境で利用するSMTPサービスは別途決定します。
+
+### 関連Issue
+
+- #34 メールアドレス・パスワードによる会員登録APIの実装
+- #37 Spring MailおよびSMTPによるメール送信基盤の構築
