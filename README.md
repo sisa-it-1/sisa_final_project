@@ -2,7 +2,8 @@
 
 K-Moveの日本IT就職研修における最終チームプロジェクトです。
 
-現在、チーム共通の開発環境を構築しています。
+現在、チーム共通の開発環境の構築を完了し、
+各ドメインの設計および機能実装を進めています。
 
 ## 技術スタック
 
@@ -286,10 +287,6 @@ docker compose up -d --build
 
 ### バックエンドのチェック（ローカルGradle）
 
-## ビルド・テスト
-
-### バックエンドのチェック（ローカルGradle）
-
 バックエンドのテスト環境にはTestcontainersを使用しています。
 
 テスト実行時にMySQLおよびRedisの専用コンテナが
@@ -416,11 +413,17 @@ MySQLおよびRedisのボリュームが削除されるため、
 
 `backend/src/main/resources/db/migration/`
 
-### ファイル名の例
+### マイグレーション一覧
 
-- `V1__create_auth_tables.sql`
-- `V2__create_tenant_tables.sql`
-- `V3__create_branch_tables.sql`
+| バージョン | ファイル名                   | 内容                         |
+| ---------- | ---------------------------- | ---------------------------- |
+| V1         | `V1__create_user_tables.sql` | 会員・認証関連テーブルの作成 |
+
+今後のマイグレーションについては、
+各ドメインの実装時に追加します。
+
+バージョン番号はチーム内で事前に調整し、
+重複しないように管理します。
 
 ### 運用ルール
 
@@ -905,3 +908,97 @@ cd backend
 - Google OAuth2 / OIDC認証
 - Googleアカウント連携
 - テナントおよび店舗単位の権限管理
+
+## 会員・認証の永続化基盤
+
+会員情報と認証方式固有の情報を分離し、
+複数の認証方式に対応可能なデータベース構成を採用しています。
+
+### テーブル構成
+
+| テーブル名        | 役割                                     |
+| ----------------- | ---------------------------------------- |
+| users             | 会員の共通情報および会員状態の管理       |
+| local_credentials | メールアドレス・パスワード認証情報の管理 |
+| oauth_accounts    | 外部認証サービスとの連携情報の管理       |
+
+### 設計方針
+
+- 会員情報と認証情報を分離する。
+- 会員は共通のuser_idで識別する。
+- メールアドレスを正規化して管理する。
+- パスワードを平文で保存しない。
+- データベース制約によって参照整合性を維持する。
+- 同一メールアドレスによる自動的なアカウント統合は行わない方針とする。
+- 組織および店舗への所属情報は別途管理する。
+
+### 会員ステータス
+
+| ステータス | 説明           |
+| ---------- | -------------- |
+| PENDING    | メール認証待ち |
+| ACTIVE     | 利用可能       |
+| SUSPENDED  | 利用停止       |
+
+### JPAの構成
+
+- User
+- UserStatus
+- UserRepository
+- LocalCredential
+- LocalCredentialRepository
+- OAuthAccount
+- OAuthProvider
+- OAuthAccountRepository
+- BaseTimeEntity
+- JpaAuditingConfig
+
+作成日時および更新日時はJPA Auditingによって
+自動的に管理します。
+
+日時はUTCを基準とし、
+データベースにはDATETIME(6)で保存します。
+
+### 永続化テスト
+
+Testcontainersを利用し、
+実際のMySQL環境でJPAおよびデータベース制約を検証します。
+
+| テストクラス                  | テスト件数 |
+| ----------------------------- | ---------: |
+| UserRepositoryTest            |          7 |
+| LocalCredentialRepositoryTest |          3 |
+| OAuthAccountRepositoryTest    |          4 |
+| 合計                          |         14 |
+
+会員・認証関連のテストのみを実行する場合：
+
+```bash
+cd backend
+./gradlew test --tests "com.sisa.domain.user.repository.UserRepositoryTest" --tests "com.sisa.domain.auth.repository.*"
+```
+
+テストを実行する前にDockerを起動してください。
+
+PR #32において、Backend CIおよびFrontend CIの
+成功を確認しています。
+
+### 設計ドキュメント
+
+詳細なテーブル定義、ER図、制約条件、
+JPAマッピングおよびテスト内容については、
+以下の設計書を参照してください。
+
+- [会員・認証データベース設計書](docs/auth/database-design.md)
+
+### 関連Issue・Pull Request
+
+- Issue #26：会員・認証関連のデータベース設計および実装
+- PR #27：会員・認証関連テーブルおよびJPA永続化基盤の実装
+- PR #32：会員・認証関連の永続化テストの追加
+
+現時点では永続化基盤の実装を完了しています。
+
+会員登録API、メール認証、ログイン、
+JWTおよびGoogle OAuth2 / OIDC認証については、
+後続のIssueで実装します。
