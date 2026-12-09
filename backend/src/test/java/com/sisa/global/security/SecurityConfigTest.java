@@ -214,4 +214,40 @@ class SecurityConfigTest {
       throw new AccessDeniedException("internal-access-denied-error");
     }
   }
+
+  @Test
+  @DisplayName("GETメソッドによる会員登録APIへの未認証アクセスは許可しない")
+  void rejectsGetSignupWithoutAuthentication() throws Exception {
+    mockMvc
+        .perform(get("/api/auth/signup"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("POSTメソッドによるCSRF取得APIへの未認証アクセスは許可しない")
+  void rejectsPostCsrfWithoutAuthentication() throws Exception {
+    mockMvc
+        .perform(post("/api/auth/csrf").with(csrf().asHeader()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("公開対象外の認証APIには認証が必要である")
+  void rejectsOtherAuthEndpoints() throws Exception {
+    mockMvc
+        .perform(get("/api/auth/private"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("有効なCSRFトークンがあっても公開対象外のAPIには認証が必要である")
+  void rejectsProtectedAuthPostWithValidCsrf() throws Exception {
+    mockMvc
+        .perform(post("/api/auth/link/google").with(csrf().asHeader()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
 }
