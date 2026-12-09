@@ -47,6 +47,12 @@ app:
   mail:
     from: ${MAIL_FROM:no-reply@example.com}
 
+  auth:
+    email-verification:
+      ttl: 5m
+      max-attempts: 5
+      hmac-secret: ${EMAIL_VERIFICATION_HMAC_SECRET}
+
 management:
   endpoints:
     web:
