@@ -919,7 +919,7 @@ cd backend
 
 ### 今後の実装予定
 
-- 会員登録およびメール認証
+- メール送信およびメール認証
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
