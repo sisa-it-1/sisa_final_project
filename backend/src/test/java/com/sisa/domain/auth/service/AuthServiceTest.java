@@ -42,6 +42,8 @@ class AuthServiceTest {
 
   @Mock private VerificationMailService verificationMailService;
 
+  @Mock private EmailVerificationTransactionService emailVerificationTransactionService;
+
   @InjectMocks private AuthService authService;
 
   @Test

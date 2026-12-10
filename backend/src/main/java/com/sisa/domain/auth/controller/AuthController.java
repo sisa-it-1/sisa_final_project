@@ -1,7 +1,9 @@
 package com.sisa.domain.auth.controller;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
+import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -25,5 +27,14 @@ public class AuthController {
     SignupResponse response = authService.signup(request);
 
     return ResponseEntity.status(HttpStatus.CREATED).body(response);
+  }
+
+  @PostMapping("/verify-email")
+  public ResponseEntity<VerifyEmailResponse> verifyEmail(
+      @Valid @RequestBody VerifyEmailRequest request) {
+
+    VerifyEmailResponse response = authService.verifyEmail(request);
+
+    return ResponseEntity.ok(response);
   }
 }
