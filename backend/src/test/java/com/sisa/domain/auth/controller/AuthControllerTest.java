@@ -14,6 +14,7 @@ import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -60,11 +62,13 @@ class AuthControllerTest {
 
   @MockitoBean private AuthService authService;
 
-  @Test
-  @DisplayName("正常な会員登録リクエストは201を返す")
-  void returnsCreatedForValidRequest() throws Exception {
+  @ParameterizedTest
+  @EnumSource(VerificationDeliveryStatus.class)
+  @DisplayName("正常な会員登録リクエストはメール送信状態と201を返す")
+  void returnsCreatedForValidRequest(VerificationDeliveryStatus deliveryStatus) throws Exception {
+
     SignupResponse response =
-        new SignupResponse(1L, "user@example.com", "テストユーザー", UserStatus.PENDING);
+        new SignupResponse(1L, "user@example.com", "テストユーザー", UserStatus.PENDING, deliveryStatus);
 
     when(authService.signup(any(SignupRequest.class))).thenReturn(response);
 
@@ -80,8 +84,12 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.email").value("user@example.com"))
         .andExpect(jsonPath("$.displayName").value("テストユーザー"))
         .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value(deliveryStatus.name()))
         .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
-        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath());
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath());
 
     verify(authService)
         .signup(new SignupRequest("user@example.com", "TestPassword123!", "テストユーザー"));
@@ -100,7 +108,13 @@ class AuthControllerTest {
         """;
 
     when(authService.signup(any(SignupRequest.class)))
-        .thenReturn(new SignupResponse(1L, "user@example.com", "テストユーザー", UserStatus.PENDING));
+        .thenReturn(
+            new SignupResponse(
+                1L,
+                "user@example.com",
+                "テストユーザー",
+                UserStatus.PENDING,
+                VerificationDeliveryStatus.NOT_SENT));
 
     mockMvc
         .perform(

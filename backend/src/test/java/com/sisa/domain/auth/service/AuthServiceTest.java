@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import org.junit.jupiter.api.DisplayName;
@@ -31,18 +32,27 @@ class AuthServiceTest {
   @InjectMocks private AuthService authService;
 
   @Test
-  @DisplayName("会員登録処理をトランザクションサービスに委譲する")
-  void delegatesSignupToTransactionService() {
+  @DisplayName("会員登録結果からメール送信状態を含むレスポンスを生成する")
+  void createsSignupResponseFromTransactionResult() {
     SignupRequest request = createSignupRequest();
 
-    SignupResponse expectedResponse =
-        new SignupResponse(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.PENDING);
+    SignupTransactionResult transactionResult =
+        new SignupTransactionResult(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.PENDING);
 
-    when(signupTransactionService.signup(request)).thenReturn(expectedResponse);
+    when(signupTransactionService.signup(request)).thenReturn(transactionResult);
 
     SignupResponse response = authService.signup(request);
 
-    assertThat(response).isSameAs(expectedResponse);
+    assertThat(response.userId()).isEqualTo(USER_ID);
+
+    assertThat(response.email()).isEqualTo(EMAIL);
+
+    assertThat(response.displayName()).isEqualTo(DISPLAY_NAME);
+
+    assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+
+    assertThat(response.verificationDeliveryStatus())
+        .isEqualTo(VerificationDeliveryStatus.NOT_SENT);
 
     verify(signupTransactionService).signup(request);
   }

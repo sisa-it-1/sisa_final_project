@@ -1,7 +1,6 @@
 package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
-import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.entity.LocalCredential;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
@@ -27,7 +26,7 @@ public class SignupTransactionService {
   private final PasswordEncoder passwordEncoder;
 
   @Transactional
-  public SignupResponse signup(SignupRequest request) {
+  public SignupTransactionResult signup(SignupRequest request) {
     String email = User.normalizeEmail(request.email());
 
     validateDuplicateEmail(email);
@@ -42,7 +41,7 @@ public class SignupTransactionService {
 
     localCredentialRepository.saveAndFlush(credential);
 
-    return SignupResponse.from(savedUser);
+    return SignupTransactionResult.from(savedUser);
   }
 
   private void validateDuplicateEmail(String email) {

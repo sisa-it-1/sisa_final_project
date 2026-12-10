@@ -10,7 +10,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
-import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.entity.LocalCredential;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
@@ -59,7 +58,7 @@ class SignupTransactionServiceTest {
 
     mockSuccessfulUserSave();
 
-    SignupResponse response = signupTransactionService.signup(request);
+    SignupTransactionResult response = signupTransactionService.signup(request);
 
     ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
 

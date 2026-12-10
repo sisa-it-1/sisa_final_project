@@ -10,6 +10,7 @@ import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.entity.LocalCredential;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.domain.user.repository.UserRepository;
@@ -99,6 +100,8 @@ class AuthServiceIntegrationTest {
     assertThat(response.email()).isEqualTo(email);
     assertThat(response.displayName()).isEqualTo(DISPLAY_NAME);
     assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+    assertThat(response.verificationDeliveryStatus())
+        .isEqualTo(VerificationDeliveryStatus.NOT_SENT);
 
     assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
     assertThat(user.getEmailVerifiedAt()).isNull();
