@@ -3,9 +3,7 @@ package com.sisa.domain.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
@@ -18,6 +16,7 @@ import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.domain.user.repository.UserRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.ErrorCode;
+import com.sisa.global.mail.error.MailErrorCode;
 import com.sisa.support.container.TestcontainersConfiguration;
 import java.sql.SQLException;
 import java.util.List;
@@ -36,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,6 +43,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
@@ -186,6 +187,10 @@ class AuthServiceIntegrationTest {
     LocalCredential credential = localCredentialRepository.findById(user.getId()).orElseThrow();
 
     assertThat(passwordEncoder.matches(RAW_PASSWORD, credential.getPasswordHash())).isTrue();
+
+    verify(emailVerificationService, times(1)).issueCode(anyLong());
+
+    verify(verificationMailService, times(1)).sendVerificationCode(anyString(), anyString());
   }
 
   @Test
@@ -207,6 +212,8 @@ class AuthServiceIntegrationTest {
 
     assertThat(countUsers()).isZero();
     assertThat(countLocalCredentials()).isZero();
+
+    verifyNoInteractions(emailVerificationService, verificationMailService);
   }
 
   @Test
@@ -265,6 +272,9 @@ class AuthServiceIntegrationTest {
 
       assertThat(passwordEncoder.matches(RAW_PASSWORD, credential.getPasswordHash())).isTrue();
 
+      verify(emailVerificationService, times(1)).issueCode(anyLong());
+
+      verify(verificationMailService, times(1)).sendVerificationCode(anyString(), anyString());
     } finally {
       executor.shutdownNow();
 
@@ -280,6 +290,103 @@ class AuthServiceIntegrationTest {
     assertThat(countUsers()).isEqualTo(1L);
     assertThat(countLocalCredentials()).isEqualTo(1L);
     assertThat(countOAuthAccounts()).isZero();
+  }
+
+  @Test
+  @DisplayName("DBコミット完了後に認証コード発行処理を実行する")
+  void issuesVerificationCodeAfterDatabaseCommit() {
+
+    doAnswer(
+            invocation -> {
+              long issuedUserId = invocation.getArgument(0, Long.class);
+
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+
+              User user = userRepository.findById(issuedUserId).orElseThrow();
+
+              assertThat(user.getEmail()).isEqualTo(email);
+
+              assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+
+              assertThat(countUsers()).isEqualTo(1L);
+
+              assertThat(countLocalCredentials()).isEqualTo(1L);
+
+              return "012345";
+            })
+        .when(emailVerificationService)
+        .issueCode(anyLong());
+
+    SignupResponse response = authService.signup(createSignupRequest());
+
+    assertThat(response.verificationDeliveryStatus()).isEqualTo(VerificationDeliveryStatus.SENT);
+
+    verify(emailVerificationService).issueCode(response.userId());
+
+    verify(verificationMailService).sendVerificationCode(email, "012345");
+  }
+
+  @Test
+  @DisplayName("Redis障害が発生してもPENDING会員情報は維持される")
+  void preservesPendingUserWhenRedisFails() {
+
+    when(emailVerificationService.issueCode(anyLong()))
+        .thenThrow(new RedisConnectionFailureException("Redis connection failed."));
+
+    SignupResponse response = authService.signup(createSignupRequest());
+
+    assertThat(response.verificationDeliveryStatus())
+        .isEqualTo(VerificationDeliveryStatus.NOT_SENT);
+
+    assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+
+    User user = userRepository.findByEmail(email).orElseThrow();
+
+    assertThat(user.getId()).isEqualTo(response.userId());
+
+    assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+
+    assertThat(user.getEmailVerifiedAt()).isNull();
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+
+    verify(emailVerificationService).issueCode(response.userId());
+
+    verifyNoInteractions(verificationMailService);
+  }
+
+  @Test
+  @DisplayName("メール送信障害が発生してもPENDING会員情報は維持される")
+  void preservesPendingUserWhenEmailDeliveryFails() {
+
+    doThrow(new BusinessException(MailErrorCode.MAIL_SEND_FAILED))
+        .when(verificationMailService)
+        .sendVerificationCode(email, "012345");
+
+    SignupResponse response = authService.signup(createSignupRequest());
+
+    assertThat(response.verificationDeliveryStatus())
+        .isEqualTo(VerificationDeliveryStatus.NOT_CONFIRMED);
+
+    assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+
+    User user = userRepository.findByEmail(email).orElseThrow();
+
+    assertThat(user.getId()).isEqualTo(response.userId());
+
+    assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+
+    assertThat(user.getEmailVerifiedAt()).isNull();
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+
+    verify(emailVerificationService).issueCode(response.userId());
+
+    verify(verificationMailService).sendVerificationCode(email, "012345");
   }
 
   private SignupRequest createSignupRequest() {
@@ -344,5 +451,7 @@ class AuthServiceIntegrationTest {
     assertThat(countUsers()).isZero();
 
     assertThat(countLocalCredentials()).isZero();
+
+    verifyNoInteractions(emailVerificationService, verificationMailService);
   }
 }

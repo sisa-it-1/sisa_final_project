@@ -185,6 +185,33 @@ class AuthControllerTest {
     verifyNoInteractions(authService);
   }
 
+  @Test
+  @DisplayName("予期しない内部エラーが発生した場合は500を返す")
+  void returnsInternalServerErrorForUnexpectedFailure() throws Exception {
+
+    when(authService.signup(any(SignupRequest.class)))
+        .thenThrow(new IllegalStateException("Unexpected internal implementation failure."));
+
+    mockMvc
+        .perform(
+            post(SIGNUP_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REQUEST))
+        .andExpect(status().isInternalServerError())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(500))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"))
+        .andExpect(jsonPath("$.detail").value("An unexpected server error occurred."))
+        .andExpect(jsonPath("$.instance").value(SIGNUP_URL))
+        .andExpect(jsonPath("$.trace").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.exception").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath());
+  }
+
   private static Stream<Arguments> invalidRequests() {
     return Stream.of(
         Arguments.of(
