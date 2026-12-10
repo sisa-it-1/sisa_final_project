@@ -1,0 +1,463 @@
+package com.sisa.domain.auth.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import com.sisa.domain.auth.entity.LocalCredential;
+import com.sisa.domain.auth.repository.LocalCredentialRepository;
+import com.sisa.domain.auth.verification.VerificationCodeHasher;
+import com.sisa.domain.user.entity.User;
+import com.sisa.domain.user.entity.UserStatus;
+import com.sisa.domain.user.repository.UserRepository;
+import com.sisa.support.container.TestcontainersConfiguration;
+import jakarta.mail.internet.MimeMessage;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import({TestcontainersConfiguration.class, SignupIntegrationTest.MailpitConfiguration.class})
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@DisplayName("会員登録・メール認証連携統合テスト")
+class SignupIntegrationTest {
+
+  private static final String SIGNUP_URL = "/api/auth/signup";
+
+  private static final String MAILPIT_IMAGE = "ghcr.io/axllent/mailpit:v1.33.1";
+
+  private static final int SMTP_PORT = 1025;
+  private static final int HTTP_PORT = 8025;
+
+  private static final String RAW_PASSWORD = "TestPassword123!";
+  private static final String DISPLAY_NAME = "テストユーザー";
+  private static final String MAIL_FROM = "no-reply@example.com";
+
+  private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
+
+  private static final String MAIL_SUBJECT = "【Tsunagu-Work】メールアドレス認証コード";
+
+  private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("認証コード：([0-9]{6})");
+
+  private final String email = "signup-integration-" + UUID.randomUUID() + "@example.com";
+
+  private final HttpClient httpClient =
+      HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+  @Autowired private MockMvc mockMvc;
+
+  @Autowired private UserRepository userRepository;
+
+  @Autowired private LocalCredentialRepository localCredentialRepository;
+
+  @Autowired private StringRedisTemplate redisTemplate;
+
+  @Autowired private VerificationCodeHasher codeHasher;
+
+  @Autowired private JdbcTemplate jdbcTemplate;
+
+  @Autowired
+  @Qualifier("signupMailpit") private GenericContainer<?> mailpit;
+
+  @MockitoSpyBean private PasswordEncoder passwordEncoder;
+
+  @MockitoSpyBean private JavaMailSender javaMailSender;
+
+  @AfterEach
+  void cleanUp() {
+
+    try {
+      userRepository
+          .findByEmail(email)
+          .ifPresent(
+              user -> {
+                Long userId = user.getId();
+
+                redisTemplate.delete(createRedisKey(userId));
+
+                jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
+
+                jdbcTemplate.update("DELETE FROM local_credentials WHERE user_id = ?", userId);
+
+                jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
+              });
+
+    } finally {
+      httpClient.close();
+    }
+  }
+
+  @Test
+  @DisplayName("会員登録後に認証情報がRedisに保存され認証メールが送信される")
+  void signsUpAndSendsActualVerificationEmail() throws Exception {
+
+    String responseJson =
+        performSignup(email.toUpperCase(Locale.ROOT))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.email").value(email))
+            .andExpect(jsonPath("$.displayName").value(DISPLAY_NAME))
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"))
+            .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    Number responseUserId = JsonPath.read(responseJson, "$.userId");
+
+    long userId = responseUserId.longValue();
+
+    assertPendingUserAndCredential(userId);
+
+    String key = createRedisKey(userId);
+
+    Map<Object, Object> verificationData = redisTemplate.opsForHash().entries(key);
+
+    assertThat(verificationData).hasSize(2).containsEntry("attempts", "0");
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(280_000L, 300_000L);
+
+    List<ReceivedMail> receivedMails = awaitReceivedMails();
+
+    assertThat(receivedMails).hasSize(1);
+
+    ReceivedMail receivedMail = receivedMails.getFirst();
+
+    assertThat(receivedMail.from()).isEqualTo(MAIL_FROM);
+
+    assertThat(receivedMail.recipients()).containsExactly(email);
+
+    assertThat(receivedMail.subject()).isEqualTo(MAIL_SUBJECT);
+
+    assertThat(receivedMail.body())
+        .contains("Tsunagu-Work")
+        .contains("有効期限：発行から5分間")
+        .contains("認証コードは第三者に共有しないでください。");
+
+    String verificationCode = extractVerificationCode(receivedMail.body());
+
+    assertThat(verificationCode).matches("[0-9]{6}");
+
+    String expectedHash = codeHasher.hash(userId, verificationCode);
+
+    assertThat(verificationData).containsEntry("codeHash", expectedHash);
+
+    assertThat(verificationData.values()).doesNotContain(verificationCode);
+  }
+
+  @Test
+  @DisplayName("重複会員登録時に認証コードの再発行およびメールの再送信を行わない")
+  void doesNotSendDuplicateVerificationEmail() throws Exception {
+
+    performSignup(email)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"));
+
+    User user = userRepository.findByEmail(email).orElseThrow();
+
+    String key = createRedisKey(user.getId());
+
+    Map<Object, Object> originalVerificationData = redisTemplate.opsForHash().entries(key);
+
+    Long originalTtl = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+
+    List<ReceivedMail> originalMails = awaitReceivedMails();
+
+    assertThat(originalMails).hasSize(1);
+
+    performSignup(email.toUpperCase(Locale.ROOT))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("AUTH_EMAIL_ALREADY_EXISTS"));
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+
+    assertThat(redisTemplate.opsForHash().entries(key)).isEqualTo(originalVerificationData);
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(originalTtl);
+
+    List<ReceivedMail> currentMails = findReceivedMails();
+
+    assertThat(currentMails)
+        .extracting(ReceivedMail::id)
+        .containsExactly(originalMails.getFirst().id());
+  }
+
+  @Test
+  @DisplayName("DB保存に失敗した場合は認証コード発行とメール送信を行わない")
+  void doesNotIssueCodeOrSendEmailWhenDatabaseRollsBack() throws Exception {
+
+    Set<String> originalKeys = redisTemplate.keys(REDIS_KEY_PREFIX + "*");
+
+    // password_hashのVARCHAR(255)制約に意図的に違反する。
+    doReturn("x".repeat(256)).when(passwordEncoder).encode(RAW_PASSWORD);
+
+    performSignup(email)
+        .andExpect(status().isInternalServerError())
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"));
+
+    assertThat(userRepository.existsByEmail(email)).isFalse();
+
+    assertThat(countUsers()).isZero();
+
+    assertThat(countLocalCredentials()).isZero();
+
+    assertThat(redisTemplate.keys(REDIS_KEY_PREFIX + "*")).isEqualTo(originalKeys);
+
+    assertThat(findReceivedMails()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("メール送信障害が発生しても会員情報とRedis認証情報は維持される")
+  void preservesUserAndVerificationCodeWhenMailSendingFails() throws Exception {
+
+    doThrow(new MailSendException("Simulated SMTP failure."))
+        .when(javaMailSender)
+        .send(any(MimeMessage.class));
+
+    performSignup(email)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("NOT_CONFIRMED"))
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath());
+
+    User user = userRepository.findByEmail(email).orElseThrow();
+
+    assertPendingUserAndCredential(user.getId());
+
+    String key = createRedisKey(user.getId());
+
+    Map<Object, Object> verificationData = redisTemplate.opsForHash().entries(key);
+
+    assertThat(verificationData).hasSize(2).containsEntry("attempts", "0");
+
+    assertThat(verificationData.get("codeHash"))
+        .isInstanceOfSatisfying(String.class, hash -> assertThat(hash).matches("[0-9a-f]{64}"));
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(1L, 300_000L);
+
+    assertThat(findReceivedMails()).isEmpty();
+  }
+
+  private ResultActions performSignup(String requestedEmail) throws Exception {
+
+    String request =
+        """
+        {
+          "email": "%s",
+          "password": "%s",
+          "displayName": "%s"
+        }
+        """
+            .formatted(requestedEmail, RAW_PASSWORD, DISPLAY_NAME);
+
+    return mockMvc.perform(
+        post(SIGNUP_URL)
+            .with(csrf().asHeader())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(request));
+  }
+
+  private void assertPendingUserAndCredential(long userId) {
+
+    User user = userRepository.findById(userId).orElseThrow();
+
+    assertThat(user.getEmail()).isEqualTo(email);
+
+    assertThat(user.getDisplayName()).isEqualTo(DISPLAY_NAME);
+
+    assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+
+    assertThat(user.getEmailVerifiedAt()).isNull();
+
+    LocalCredential credential = localCredentialRepository.findById(userId).orElseThrow();
+
+    assertThat(credential.getUserId()).isEqualTo(userId);
+
+    assertThat(credential.getPasswordHash()).startsWith("{bcrypt}").isNotEqualTo(RAW_PASSWORD);
+
+    assertThat(passwordEncoder.matches(RAW_PASSWORD, credential.getPasswordHash())).isTrue();
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+  }
+
+  private List<ReceivedMail> awaitReceivedMails() throws Exception {
+
+    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+
+    while (System.nanoTime() < deadline) {
+
+      List<ReceivedMail> receivedMails = findReceivedMails();
+
+      if (!receivedMails.isEmpty()) {
+        return receivedMails;
+      }
+
+      Thread.sleep(200);
+    }
+
+    throw new AssertionError("No verification email was received by Mailpit.");
+  }
+
+  private List<ReceivedMail> findReceivedMails() throws Exception {
+
+    String response = getMailpitResponse("/api/v1/messages");
+
+    List<String> messageIds = JsonPath.read(response, "$.messages[*].ID");
+
+    List<ReceivedMail> receivedMails = new ArrayList<>();
+
+    for (String messageId : messageIds) {
+
+      String messageJson = getMailpitResponse("/api/v1/message/" + messageId);
+
+      List<String> recipients = JsonPath.read(messageJson, "$.To[*].Address");
+
+      if (!recipients.contains(email)) {
+        continue;
+      }
+
+      String from = JsonPath.read(messageJson, "$.From.Address");
+
+      String subject = JsonPath.read(messageJson, "$.Subject");
+
+      String body = JsonPath.read(messageJson, "$.Text");
+
+      receivedMails.add(new ReceivedMail(messageId, from, recipients, subject, body));
+    }
+
+    return receivedMails;
+  }
+
+  private String getMailpitResponse(String path) throws Exception {
+
+    URI uri =
+        new URI(
+            "http", null, mailpit.getHost(), mailpit.getMappedPort(HTTP_PORT), path, null, null);
+
+    HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).GET().build();
+
+    HttpResponse<String> response =
+        httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
+    assertThat(response.statusCode()).isEqualTo(200);
+
+    return response.body();
+  }
+
+  private String extractVerificationCode(String body) {
+
+    Matcher matcher = VERIFICATION_CODE_PATTERN.matcher(body);
+
+    if (!matcher.find()) {
+      throw new AssertionError("Verification code was not found in the email.");
+    }
+
+    return matcher.group(1);
+  }
+
+  private static String createRedisKey(long userId) {
+    return REDIS_KEY_PREFIX + userId;
+  }
+
+  private long countUsers() {
+
+    return jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM users WHERE email = ?", Long.class, email);
+  }
+
+  private long countLocalCredentials() {
+
+    return jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*)
+        FROM local_credentials lc
+        INNER JOIN users u ON lc.user_id = u.id
+        WHERE u.email = ?
+        """,
+        Long.class,
+        email);
+  }
+
+  private record ReceivedMail(
+      String id, String from, List<String> recipients, String subject, String body) {}
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class MailpitConfiguration {
+
+    @Bean
+    GenericContainer<?> signupMailpit() {
+
+      return new GenericContainer<>(DockerImageName.parse(MAILPIT_IMAGE))
+          .withExposedPorts(SMTP_PORT, HTTP_PORT)
+          .waitingFor(Wait.forHttp("/readyz").forPort(HTTP_PORT).forStatusCode(200))
+          .withStartupTimeout(Duration.ofSeconds(60));
+    }
+
+    @Bean
+    DynamicPropertyRegistrar mailpitProperties(
+        @Qualifier("signupMailpit") GenericContainer<?> mailpit) {
+
+      return registry -> {
+        registry.add("spring.mail.host", mailpit::getHost);
+
+        registry.add("spring.mail.port", () -> mailpit.getMappedPort(SMTP_PORT));
+      };
+    }
+  }
+}

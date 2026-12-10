@@ -1,0 +1,69 @@
+package com.sisa.domain.auth.service;
+
+import com.sisa.domain.auth.dto.request.SignupRequest;
+import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
+import com.sisa.global.error.BusinessException;
+import com.sisa.global.mail.error.MailErrorCode;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+  private final SignupTransactionService signupTransactionService;
+  private final EmailVerificationService emailVerificationService;
+  private final VerificationMailService verificationMailService;
+
+  @Transactional(propagation = Propagation.NEVER)
+  public SignupResponse signup(SignupRequest request) {
+
+    SignupTransactionResult result = signupTransactionService.signup(request);
+
+    VerificationDeliveryStatus deliveryStatus =
+        sendVerificationEmail(result.userId(), result.email());
+
+    return new SignupResponse(
+        result.userId(), result.email(), result.displayName(), result.status(), deliveryStatus);
+  }
+
+  private VerificationDeliveryStatus sendVerificationEmail(long userId, String email) {
+
+    String code;
+
+    try {
+      code = emailVerificationService.issueCode(userId);
+
+    } catch (RedisConnectionFailureException | QueryTimeoutException exception) {
+
+      log.warn(
+          "Email verification code issuance failed. Exception type: {}",
+          exception.getClass().getSimpleName());
+
+      return VerificationDeliveryStatus.NOT_SENT;
+    }
+
+    try {
+      verificationMailService.sendVerificationCode(email, code);
+
+      return VerificationDeliveryStatus.SENT;
+
+    } catch (BusinessException exception) {
+
+      if (exception.getErrorCode() != MailErrorCode.MAIL_SEND_FAILED) {
+        throw exception;
+      }
+
+      log.warn("Verification email delivery could not be confirmed.");
+
+      return VerificationDeliveryStatus.NOT_CONFIRMED;
+    }
+  }
+}
