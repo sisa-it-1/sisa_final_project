@@ -2,8 +2,10 @@ package com.sisa.domain.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
@@ -27,6 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +39,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -63,6 +67,16 @@ class AuthServiceIntegrationTest {
   @Autowired private PlatformTransactionManager transactionManager;
 
   @MockitoSpyBean private PasswordEncoder passwordEncoder;
+
+  @MockitoBean private EmailVerificationService emailVerificationService;
+
+  @MockitoBean private VerificationMailService verificationMailService;
+
+  @BeforeEach
+  void setUpVerificationServices() {
+
+    when(emailVerificationService.issueCode(anyLong())).thenReturn("012345");
+  }
 
   @AfterEach
   void cleanUp() {
@@ -100,8 +114,7 @@ class AuthServiceIntegrationTest {
     assertThat(response.email()).isEqualTo(email);
     assertThat(response.displayName()).isEqualTo(DISPLAY_NAME);
     assertThat(response.status()).isEqualTo(UserStatus.PENDING);
-    assertThat(response.verificationDeliveryStatus())
-        .isEqualTo(VerificationDeliveryStatus.NOT_SENT);
+    assertThat(response.verificationDeliveryStatus()).isEqualTo(VerificationDeliveryStatus.SENT);
 
     assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
     assertThat(user.getEmailVerifiedAt()).isNull();
