@@ -18,6 +18,7 @@ import com.sisa.domain.auth.controller.AuthController;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.GlobalExceptionHandler;
 import jakarta.servlet.http.Cookie;
@@ -86,7 +87,13 @@ class CsrfControllerTest {
     CsrfPair csrfPair = issueCsrfToken();
 
     when(authService.signup(any(SignupRequest.class)))
-        .thenReturn(new SignupResponse(1L, "user@example.com", "テストユーザー", UserStatus.PENDING));
+        .thenReturn(
+            new SignupResponse(
+                1L,
+                "user@example.com",
+                "テストユーザー",
+                UserStatus.PENDING,
+                VerificationDeliveryStatus.NOT_SENT));
 
     mockMvc
         .perform(
@@ -97,7 +104,8 @@ class CsrfControllerTest {
                 .content(VALID_REQUEST))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.userId").value(1))
-        .andExpect(jsonPath("$.status").value("PENDING"));
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("NOT_SENT"));
 
     verify(authService)
         .signup(new SignupRequest("user@example.com", "TestPassword123!", "テストユーザー"));

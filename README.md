@@ -1012,11 +1012,12 @@ cd backend
 
 ### 今後の実装予定
 
-- 会員登録APIとメール認証コード発行・メール送信処理の連携
 - メールアドレス認証API
+- PENDING会員の安全な有効化
 - 認証コード再発行・再送信API
 - 認証コード発行・再送信・検証のレート制限
-- PENDING会員の安全な有効化
+- 未認証アカウントの安全な復旧および再登録
+- アカウント列挙への対策
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
@@ -1116,21 +1117,31 @@ JPAマッピングおよびテスト内容については、
 
 現時点では永続化基盤の実装を完了しています。
 
-会員登録API、メール認証、ログイン、
-JWTおよびGoogle OAuth2 / OIDC認証については、
-後続のIssueで実装します。
+会員・認証関連の永続化基盤に加え、
+メールアドレス・パスワードによる会員登録API、
+Redisによる認証コード管理および認証メール送信処理を
+実装しています。
+
+メールアドレス認証API、会員ステータスの有効化、
+ログイン、JWTおよびGoogle OAuth2 / OIDC認証については、
+後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
 メールアドレスおよびパスワードを利用した
 会員登録APIを実装しています。
 
+会員登録時にはMySQLに会員情報および認証情報を保存し、
+トランザクションのコミット完了後に
+Redisによるメール認証コード発行および
+SMTPによる認証メール送信を行います。
+
 ### API一覧
 
-| Method | Endpoint           | 説明               |
-| ------ | ------------------ | ------------------ |
-| GET    | `/api/auth/csrf`   | CSRFトークンの取得 |
-| POST   | `/api/auth/signup` | 会員登録           |
+| Method | Endpoint           | 説明                         |
+| ------ | ------------------ | ---------------------------- |
+| GET    | `/api/auth/csrf`   | CSRFトークンの取得           |
+| POST   | `/api/auth/signup` | 会員登録および認証メール送信 |
 
 ### 実装内容
 
@@ -1141,60 +1152,219 @@ JWTおよびGoogle OAuth2 / OIDC認証については、
 - BCryptによるパスワードのハッシュ化
 - PENDING状態の会員作成
 - 会員情報と認証情報のトランザクション管理
+- DBトランザクションと外部システム処理の分離
+- DBコミット完了後の認証コード発行
+- Redisによる認証情報の保存
+- SMTPによる認証メール送信
+- メール送信状態を含むAPIレスポンス
+- RedisおよびSMTP障害時の例外処理
+- 外部システム障害時のPENDING会員情報の維持
 - RFC 9457に準拠したエラーレスポンス
 - Spring SecurityおよびCSRF対策との連携
 
-### 会員登録時のデータベース処理
+### 会員登録処理の構成
 
-会員登録時にはusersおよびlocal_credentialsに
-データを登録します。
+```mermaid
+flowchart TD
+    A["AuthController"] --> B["AuthService"]
+    B --> C["SignupTransactionService"]
 
-両方の登録処理は同一トランザクション内で実行し、
-いずれかの処理が失敗した場合はロールバックします。
+    subgraph TX["MySQL Transaction"]
+        C --> D["UserRepository"]
+        C --> E["LocalCredentialRepository"]
+        D --> F[("MySQL")]
+        E --> F
+    end
+
+    C --> G["DB Commit"]
+    G --> H["EmailVerificationService"]
+    H --> I[("Redis")]
+    H --> J["VerificationMailService"]
+    J --> K["MailService"]
+    K --> L["SMTP / Mailpit"]
+    L --> M["SignupResponse"]
+```
+
+AuthServiceは会員登録処理全体を管理します。
+
+SignupTransactionServiceは、
+会員情報および認証情報のデータベース保存を担当します。
+
+DBトランザクションが正常にコミットされた後、
+EmailVerificationServiceによる認証コード発行と
+VerificationMailServiceによる認証メール送信を行います。
+
+### トランザクション管理
+
+usersおよびlocal_credentialsへの登録は
+同一トランザクション内で実行します。
+
+いずれかの保存処理が失敗した場合はロールバックし、
+認証コードの発行およびメール送信を行いません。
+
+AuthServiceにはPropagation.NEVERを設定し、
+既存のトランザクションへの参加を禁止しています。
+
+RedisおよびSMTPへのアクセスは
+MySQLトランザクションの外部で実行します。
+
+### 会員登録リクエスト
+
+POST `/api/auth/signup`
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!",
+    "displayName": "テストユーザー"
+}
+```
+
+事前にGET `/api/auth/csrf`を呼び出し、
+取得したCSRFトークンおよびCookieを送信してください。
+
+### 会員登録レスポンス
+
+HTTP 201 Created
+
+```json
+{
+    "userId": 42,
+    "email": "user@example.com",
+    "displayName": "テストユーザー",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
+}
+```
+
+### メール送信状態
+
+| 状態          | 説明                                                        |
+| ------------- | ----------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                    |
+| NOT_SENT      | Redis接続障害やタイムアウトによりメール送信を実施していない |
+| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない              |
+
+SENTは受信者のメールボックスへの到達を
+保証するものではありません。
+
+メール送信状態と会員ステータスは
+それぞれ独立して管理します。
 
 メール認証が完了するまで、
 会員ステータスはPENDINGとなります。
 
+### 障害発生時の処理方針
+
+| 発生箇所                    | 処理方針                                                                |
+| --------------------------- | ----------------------------------------------------------------------- |
+| メールアドレス重複          | 409 Conflictを返却し、認証コード発行およびメール送信を行わない          |
+| DB保存失敗                  | トランザクションをロールバックし、外部システムにアクセスしない          |
+| Redis接続障害・タイムアウト | PENDING会員を維持し、201 CreatedとNOT_SENTを返却する                    |
+| SMTP送信障害                | PENDING会員および認証情報を維持し、201 CreatedとNOT_CONFIRMEDを返却する |
+| 想定外の内部エラー          | 正常レスポンスへ変換せず、既存の例外処理へ委譲する                      |
+
+DBコミット後に外部システム障害が発生しても、
+登録済み会員の自動削除は行いません。
+
+想定外のエラーがDBコミット後に発生した場合も、
+コミット済みの会員情報は残る可能性があります。
+
+### 開発環境での動作確認
+
+Docker Composeを起動します。
+
+```bash
+docker compose up -d --build
+```
+
+CSRFトークンを取得した後、
+会員登録APIを実行してください。
+
+正常にメール送信処理が完了した場合は、
+レスポンスのverificationDeliveryStatusが
+SENTとなります。
+
+MailpitのWeb UIから認証メールを確認できます。
+
+http://localhost:28025
+
 ### テスト
 
-| テストクラス               | 今回の追加件数 |
-| -------------------------- | -------------: |
-| PasswordValidatorTest      |             11 |
-| AuthServiceTest            |              8 |
-| AuthControllerTest         |             15 |
-| CsrfControllerTest         |              6 |
-| SecurityConfigTest         |              4 |
-| AuthServiceIntegrationTest |              7 |
-| 合計                       |             51 |
+| テストクラス                 | 種別               | 件数 |
+| ---------------------------- | ------------------ | ---: |
+| SignupTransactionServiceTest | 単体テスト         |    8 |
+| AuthServiceTest              | 単体テスト         |    9 |
+| AuthControllerTest           | APIテスト          |   18 |
+| AuthServiceIntegrationTest   | MySQL統合テスト    |   11 |
+| SignupIntegrationTest        | 全体連携統合テスト |    4 |
+| 合計                         |                    |   50 |
 
-単体テスト、MockMvcおよびTestcontainersを利用して、
-入力値検証、ビジネスロジック、セキュリティ、
-データベース操作およびトランザクションを検証します。
+上記は会員登録処理に直接関連する5クラスの
+テストケース数です。
+
+PasswordValidatorTest、CsrfControllerTest、
+SecurityConfigTestおよび既存のメール送信・
+認証コード管理テストは上記集計に含みません。
+
+最終的な実行件数および実行結果は
+Gradleのテストレポートを参照してください。
+
+全体連携統合テストではTestcontainersを利用し、
+MySQL、RedisおよびMailpitを起動します。
+
+実際に送信された認証メールとRedisのHMAC値の一致、
+有効期限、重複登録、ロールバックおよび
+メール送信障害時の処理を検証します。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.domain.auth.service.SignupTransactionServiceTest" \
+  --tests "com.sisa.domain.auth.service.AuthServiceTest" \
+  --tests "com.sisa.domain.auth.service.AuthServiceIntegrationTest" \
+  --tests "com.sisa.domain.auth.service.SignupIntegrationTest" \
+  --tests "com.sisa.domain.auth.controller.AuthControllerTest" \
+  --tests "com.sisa.global.security.CsrfControllerTest"
+```
+
+統合テストを実行する場合はDockerが必要です。
+
+開発用Docker Composeを事前に起動する必要はありません。
 
 ### 設計ドキュメント
 
 - [会員・認証データベース設計書](docs/auth/database-design.md)
 - [会員・認証API設計書](docs/auth/api-design.md)
+- [会員登録・メール認証連携設計書](docs/auth/signup-flow.md)
+- [メール送信基盤 設定・利用ガイド](docs/auth/mail-setup.md)
+- [メール認証コード管理基盤 設計・実装ガイド](docs/auth/email-verification.md)
 
 ### 注意事項
 
-共通メール送信基盤およびRedisによる
-メール認証コード管理基盤の実装は完了しています。
+会員登録APIとメール認証コード発行および
+メール送信処理の連携は実装済みです。
 
-現時点では、会員登録APIと認証コード発行・メール送信処理の
-連携は行っていません。
+以下の機能は後続Issueで実装します。
 
-メール認証API、認証コード再送信API、
-未認証アカウントの安全な再登録および
-不正登録対策については後続Issueで実装します。
+- メールアドレス認証API
+- PENDINGからACTIVEへの安全な状態変更
+- 認証コード再送信API
+- 認証コード発行・再送信・検証のレート制限
+- 未認証アカウントの安全な復旧
+- アカウント列挙への対策
 
-これらの機能が完成するまでは、
+上記のセキュリティ対策が完了するまでは、
 開発・テスト環境での利用を前提とします。
 
 ### 関連Issue
 
 - #26 会員・認証関連のデータベース設計および実装
 - #34 メールアドレス・パスワードによる会員登録APIの実装
+- #37 Spring MailおよびSMTPによるメール送信基盤の構築
+- #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
 
 ## メール送信基盤
 
@@ -1279,7 +1449,16 @@ Mailpitのポートはローカルホストに限定しています。
 | ----------------------- | ---------------- | -------------- |
 | 503 Service Unavailable | MAIL_SEND_FAILED | メール送信失敗 |
 
-HTTPエラーへの変換は、今後のAPI連携時に利用します。
+MailServiceはSMTP送信処理に失敗した場合、
+MAIL_SEND_FAILEDを持つBusinessExceptionを送出します。
+
+会員登録APIではDBコミット後に発生した
+MAIL_SEND_FAILEDをAuthServiceで処理し、
+HTTP 201 Createdと
+verificationDeliveryStatus: NOT_CONFIRMEDを返却します。
+
+したがって、会員登録時のメール送信障害は、
+通常、HTTP 503として直接返却されません。
 
 ### テスト
 
@@ -1317,11 +1496,14 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 共通メール送信基盤およびRedisによる
 メール認証コード管理基盤を実装しています。
 
-認証コード発行処理とメール送信処理は、
-それぞれ独立したサービスとして管理しています。
+認証コード発行処理とメール送信処理は
+独立したサービスとして管理し、
+AuthServiceから順番に呼び出します。
 
-会員登録APIとの連携、メールアドレス認証、
-認証コードの再送信およびレート制限は、
+会員登録APIとの連携はIssue #43で実装済みです。
+
+メールアドレス認証API、認証コード再送信API、
+レート制限および安全なアカウント復旧については、
 後続Issueで実装します。
 
 開発環境のMailpitを外部に公開しないでください。
@@ -1331,6 +1513,8 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 
 - #34 メールアドレス・パスワードによる会員登録APIの実装
 - #37 Spring MailおよびSMTPによるメール送信基盤の構築
+- #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
 
 ## メール認証コード管理基盤
 
@@ -1451,15 +1635,28 @@ cd backend
 
 ### 注意事項
 
-本機能はメール認証コード管理の内部基盤です。
+メール認証コード管理基盤と会員登録APIの連携は
+Issue #43で実装済みです。
 
-現時点では、会員登録APIとの連携、
-メール認証API、認証コード再送信APIおよび
-会員ステータスの変更は実装していません。
+会員登録時にDBコミットが完了した後、
+認証コードを発行し、Redisに認証情報を保存します。
 
-認証コード発行・再送信・検証のレート制限、
-DB・Redis・SMTP間の整合性管理についても、
-後続Issueで実装します。
+Redisへの保存が正常に完了した場合のみ、
+SMTPによる認証メール送信を実行します。
+
+認証コードの検証処理および再発行処理は
+内部サービスとして実装していますが、
+公開HTTP APIとしては提供していません。
+
+以下の機能は後続Issueで実装します。
+
+- メールアドレス認証API
+- 認証コード再送信API
+- PENDINGからACTIVEへの状態変更
+- 発行・再送信・検証のレート制限
+- DBとRedis間の認証完了時の整合性管理
+- メール送信失敗時の安全な復旧
+- 同時再送信およびメール送信順序への対策
 
 ### 関連Issue
 
