@@ -12,7 +12,7 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | バックエンド       | Java（Eclipse Temurin）   | 25.0.5.1+2 LTS                  |
 | バックエンド       | Spring Boot               | 4.1.3                           |
 | バックエンド       | Spring Data JPA / Lombok  | Spring Bootの依存関係管理に準拠 |
-| フロントエンド     | Node.js                   | 24 LTS                          |
+| フロントエンド     | Node.js                   | 26.15.0 LTS                     |
 | フロントエンド     | React / Vite / Axios      | `frontend/package.json` 参照    |
 | データベース       | MySQL                     | 8.4 LTS                         |
 | インフラ           | Docker / Docker Compose   | —                               |
@@ -88,7 +88,10 @@ Docker Composeを使用して、以下のサービスを起動します。
 
 Dockerでビルド・実行する場合、ホスト側へのJDK・Node.js・MySQLのインストールは不要です。
 
-IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・Node.js 24を用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・26.15.0 LTSを用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+
+Node.jsのバージョンは、プロジェクトルートの
+`.nvmrc`で管理します。
 
 以下のコマンドは、macOS・Linuxのターミナル、またはWindowsのGit Bashで実行します。
 
@@ -629,6 +632,7 @@ IDEの設定に関係なく、最終的なコードフォーマットの
 - npm auditによる脆弱性チェック
 - ESLintによるコードチェック
 - Viteによるビルド
+- `.nvmrc`に基づくNode.js実行環境の構築
 
 ### CIの実行タイミング
 
