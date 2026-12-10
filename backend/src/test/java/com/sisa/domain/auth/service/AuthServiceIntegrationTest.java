@@ -36,6 +36,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -55,6 +58,8 @@ class AuthServiceIntegrationTest {
   @Autowired private LocalCredentialRepository localCredentialRepository;
 
   @Autowired private JdbcTemplate jdbcTemplate;
+
+  @Autowired private PlatformTransactionManager transactionManager;
 
   @MockitoSpyBean private PasswordEncoder passwordEncoder;
 
@@ -306,4 +311,22 @@ class AuthServiceIntegrationTest {
   }
 
   private record SignupAttempt(SignupResponse response, ErrorCode errorCode) {}
+
+  @Test
+  @DisplayName("既存のトランザクション内では会員登録サービスを実行できない")
+  void rejectsSignupInsideExistingTransaction() {
+    TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
+
+    assertThatThrownBy(
+            () ->
+                transactionTemplate.executeWithoutResult(
+                    status -> authService.signup(createSignupRequest())))
+        .isInstanceOf(IllegalTransactionStateException.class);
+
+    assertThat(userRepository.existsByEmail(email)).isFalse();
+
+    assertThat(countUsers()).isZero();
+
+    assertThat(countLocalCredentials()).isZero();
+  }
 }
