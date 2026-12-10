@@ -12,7 +12,8 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | バックエンド       | Java（Eclipse Temurin）   | 25.0.5.1+2 LTS                  |
 | バックエンド       | Spring Boot               | 4.1.3                           |
 | バックエンド       | Spring Data JPA / Lombok  | Spring Bootの依存関係管理に準拠 |
-| フロントエンド     | Node.js                   | 24 LTS                          |
+| バックエンド       | Gradle Wrapper            | 9.9.3                           |
+| フロントエンド     | Node.js                   | 26.15.0 LTS                     |
 | フロントエンド     | React / Vite / Axios      | `frontend/package.json` 参照    |
 | データベース       | MySQL                     | 8.4 LTS                         |
 | インフラ           | Docker / Docker Compose   | —                               |
@@ -28,7 +29,25 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
 | インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
-Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
+Javaのビルド用・実行用イメージは
+`backend/Dockerfile`で管理します。
+
+Spring Bootのバージョンは`backend/build.gradle`、
+Gradleのバージョンは
+`backend/gradle/wrapper/gradle-wrapper.properties`で管理します。
+
+Node.jsのバージョンはプロジェクトルートの`.nvmrc`、
+Docker環境では`frontend/Dockerfile`で管理します。
+
+GitHub Actionsでは`.nvmrc`を参照し、
+ローカル開発環境とCI環境のバージョンを統一します。
+
+フロントエンドの依存関係については、
+`frontend/package.json`および
+`frontend/package-lock.json`を参照してください。
+
+Docker Composeで使用する各サービスのバージョンは、
+`compose.yaml`で管理します。
 
 ## セキュリティ・依存関係の管理
 
@@ -38,21 +57,47 @@ Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Boo
 
 ### 更新履歴
 
-| 更新日     | 対象            | 更新内容                              | 関連Issue                                                      |
-| ---------- | --------------- | ------------------------------------- | -------------------------------------------------------------- |
-| 2026-11-30 | Eclipse Temurin | 25.0.5.1+2へのセキュリティパッチ適用  | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
-| 2026-11-30 | Spring Boot     | 4.1.2 → 4.1.3へのパッチバージョン更新 | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
+| 更新日     | 対象                        | 更新内容                                         | 関連Issue・PR |
+| ---------- | --------------------------- | ------------------------------------------------ | ------------- |
+| 2026-11-30 | Eclipse Temurin             | 25.0.5.1+2へのセキュリティパッチ適用             | #2            |
+| 2026-11-30 | Spring Boot                 | 4.1.2 → 4.1.3                                    | #2            |
+| 2026-12-10 | Gradle Wrapper              | 9.8.2 → 9.9.3                                    | #18、#46      |
+| 2026-12-10 | Nginx                       | 1.30.6-alpine → 1.31.0-alpine                    | #14、#46      |
+| 2026-12-10 | ESLint                      | 10.15.0 → 10.16.0                                | #17、#46      |
+| 2026-12-10 | @vitejs/plugin-react        | 6.3.0 → 6.3.1                                    | #19、#46      |
+| 2026-12-10 | eslint-plugin-react-refresh | 0.5.7 → 0.5.8                                    | #21、#46      |
+| 2026-12-10 | Node.js                     | 24 LTS → 26.15.0 LTS                             | #46           |
+| 2026-12-10 | Docker Compose              | Backend Health Checkおよびサービス起動順序の改善 | #46           |
 
-今回の更新では、ローカル開発環境に加え、Dockerのビルド用JDKおよび実行用JREイメージも更新しました。
+### 2026-11-30の更新
 
-以下の動作確認を実施しました。
+ローカル開発環境に加え、
+Dockerのビルド用JDKおよび実行用JREイメージを更新しました。
 
-- ローカル環境でのGradleビルド・テスト
-- Dockerイメージの再ビルド
-- コンテナ内のJavaバージョン確認
-- Spring Bootの正常起動
-- MySQLとの接続確認
-- ヘルスチェックAPIの正常動作（HTTP 200 / UP）
+Gradleビルド、テスト、Dockerイメージの再ビルド、
+MySQL接続およびHealth Checkを確認しました。
+
+### 2026-12-10の更新
+
+Dependabotによる複数の依存関係更新を反映しました。
+
+また、以下の開発環境改善を行いました。
+
+- Node.jsのバージョンを26.15.0 LTSに統一
+- .nvmrcによるNode.jsバージョン管理
+- GitHub Actionsでの.nvmrc参照
+- Backend Runtimeイメージへのcurl追加
+- Spring Boot Actuatorを利用したBackend Health Check
+- Nginxの起動条件の改善
+- Docker Compose環境の動作検証
+- 既存の会員登録・メール認証連携機能の動作検証
+
+Spring BootおよびRedisのバージョン更新については、
+既存機能への影響を考慮し、今回は保留しています。
+
+詳細については以下のドキュメントを参照してください。
+
+- [依存関係更新・開発環境検証報告書（2026-12-10）](docs/maintenance/dependency-update-2026-12-10.md)
 
 ### セキュリティ情報の確認先
 
@@ -88,7 +133,10 @@ Docker Composeを使用して、以下のサービスを起動します。
 
 Dockerでビルド・実行する場合、ホスト側へのJDK・Node.js・MySQLのインストールは不要です。
 
-IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・Node.js 24を用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・26.15.0 LTSを用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+
+Node.jsのバージョンは、プロジェクトルートの
+`.nvmrc`で管理します。
 
 以下のコマンドは、macOS・Linuxのターミナル、またはWindowsのGit Bashで実行します。
 
@@ -207,26 +255,52 @@ Backendコンテナへ渡されるため、追加設定は不要です。
 
 #### 3. Dockerを起動して、全サービスを立ち上げる
 
-Docker Desktopを使用する場合は、先にアプリを起動してください。
+Docker Desktopを使用する場合は、
+先にアプリを起動してください。
 
 ```bash
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
 ```
 
-初回はイメージと依存ライブラリのダウンロードに時間がかかります。
+初回はイメージと依存ライブラリのダウンロードに
+時間がかかる場合があります。
+
+`--wait`オプションを使用することで、
+各サービスが起動し、Health Checkが設定されている
+サービスが正常状態になるまで待機します。
 
 起動後、以下の状態を確認してください。
 
-| サービス | 確認する状態                                  |
-| -------- | --------------------------------------------- |
-| mysql    | healthy                                       |
-| frontend | healthy                                       |
-| backend  | Up。アプリケーションの準備完了は次のAPIで確認 |
-| nginx    | Up                                            |
-| redis    | healthy                                       |
-| mailpit  | Up                                            |
+| サービス | 確認する状態      |
+| -------- | ----------------- |
+| mysql    | healthy           |
+| redis    | healthy           |
+| backend  | healthy           |
+| frontend | healthy           |
+| mailpit  | running / healthy |
+| nginx    | running           |
+
+BackendはMySQLおよびRedisのHealth Checkが
+正常になった後に起動します。
+
+NginxはBackendおよびFrontendのHealth Checkが
+正常になった後に起動します。
+
+正常に起動しない場合は、
+以下のコマンドでコンテナの状態およびログを確認してください。
+
+```bash
+docker compose ps -a
+docker compose logs --tail=100 backend
+docker compose logs --tail=100 frontend
+docker compose logs --tail=100 nginx
+```
+
+既存のMySQLおよびRedisのデータを維持するため、
+通常の再起動や再ビルドでは
+`docker compose down -v`を実行しないでください。
 
 #### 4. API接続を確認する
 
@@ -247,6 +321,67 @@ API・DBの状態：UP
 ```
 
 通常の開発・動作確認には、Nginx経由の `28080` 番ポートを使用します。
+
+### サービス起動順序
+
+Docker Composeのdepends_onおよびHealth Checkによって、
+各サービスの起動条件を管理しています。
+
+```mermaid
+flowchart TD
+    M["MySQL"] -->|healthy| B["Backend"]
+    R["Redis"] -->|healthy| B
+
+    B -->|healthy| N["Nginx"]
+    F["Frontend"] -->|healthy| N
+
+    P["Mailpit"]
+
+    N --> U["Client"]
+```
+
+Mailpitは独立したサービスとして起動します。
+
+BackendはSMTP障害が発生した場合でも、
+会員情報の登録および障害処理を行う設計であるため、
+Mailpitを必須の起動依存関係には含めていません。
+
+### Health Check
+
+| サービス | 確認方法                     |
+| -------- | ---------------------------- |
+| MySQL    | SELECT 1                     |
+| Redis    | 認証付きPING                 |
+| Backend  | Spring Boot Actuator         |
+| Frontend | Node.js fetchによるHTTP接続  |
+| Mailpit  | HTTP Ready Endpoint          |
+| Nginx    | nginx -tおよび実際のHTTP接続 |
+
+BackendのHealth Checkでは、
+コンテナ内部から以下のエンドポイントにアクセスします。
+
+```text
+http://127.0.0.1:8080/actuator/health
+```
+
+Spring Boot ActuatorのHTTP応答を利用して、
+アプリケーションの状態を確認します。
+
+Backend Runtimeイメージには、
+HTTP Health Checkを実行するためのcurlを追加しています。
+
+アプリケーションは引き続き
+非rootユーザー（UID/GID: 10001）で実行します。
+
+なお、depends_onによる起動順序制御は、
+サービスの起動時に適用されます。
+
+実行中にBackendがunhealthyになった場合に、
+Nginxが自動停止することを保証するものではありません。
+
+Health Checkの失敗だけでコンテナが
+自動再起動するわけではないため、
+障害時にはログやコンテナの状態を確認してください。
 
 ## 接続先
 
@@ -293,17 +428,24 @@ Axiosの共通設定は `frontend/src/api/client.js` にあります。
 
 ## 日常の操作
 
-| 操作                                 | コマンド                                    |
-| ------------------------------------ | ------------------------------------------- |
-| 起動                                 | `docker compose up -d`                      |
-| ビルドして起動                       | `docker compose up -d --build`              |
-| 状態確認                             | `docker compose ps`                         |
-| 一時停止                             | `docker compose stop`                       |
-| コンテナとネットワークを削除して終了 | `docker compose down`                       |
-| 全サービスのログ確認                 | `docker compose logs --tail=100 -f`         |
-| バックエンドのログ確認               | `docker compose logs --tail=100 -f backend` |
-| Nginxのログ確認                      | `docker compose logs --tail=100 -f nginx`   |
-| コンテナ内のJavaバージョン確認       | `docker compose exec backend java -version` |
+| 操作                                 | コマンド                                           |
+| ------------------------------------ | -------------------------------------------------- |
+| 起動                                 | `docker compose up -d`                             |
+| ビルドして起動                       | `docker compose up -d --build`                     |
+| 状態確認                             | `docker compose ps`                                |
+| 一時停止                             | `docker compose stop`                              |
+| コンテナとネットワークを削除して終了 | `docker compose down`                              |
+| 全サービスのログ確認                 | `docker compose logs --tail=100 -f`                |
+| バックエンドのログ確認               | `docker compose logs --tail=100 -f backend`        |
+| Nginxのログ確認                      | `docker compose logs --tail=100 -f nginx`          |
+| コンテナ内のJavaバージョン確認       | `docker compose exec backend java -version`        |
+| 全サービスの起動および正常状態の待機 | `docker compose up -d --wait --wait-timeout 180`   |
+| Backend Health Check                 | `curl -i http://localhost:28081/actuator/health`   |
+| Nginx経由のHealth Check              | `curl -i http://localhost:28080/api/health`        |
+| Node.jsバージョン確認                | `docker compose exec frontend node --version`      |
+| Nginxバージョン確認                  | `docker compose exec nginx nginx -v`               |
+| Nginx設定確認                        | `docker compose exec nginx nginx -t`               |
+| Redisバージョン確認                  | `docker compose exec redis redis-server --version` |
 
 ログ表示は `Ctrl + C` で終了できます。ログ表示を終了しても、コンテナは停止しません。
 
@@ -624,11 +766,12 @@ IDEの設定に関係なく、最終的なコードフォーマットの
 
 ### フロントエンドCI
 
-- Node.js 24による実行環境の構築
+- Node.js 26による実行環境の構築
 - npm ciによる依存関係のインストール
 - npm auditによる脆弱性チェック
 - ESLintによるコードチェック
 - Viteによるビルド
+- `.nvmrc`に基づくNode.js実行環境の構築
 
 ### CIの実行タイミング
 
@@ -696,6 +839,12 @@ GitHub Rulesetsを利用してブランチ保護ルールを設定していま�
 - 通常のライブラリ更新ではメジャーバージョンの更新を除外する。
 - 更新内容およびCIの実行結果を確認してからマージする。
 - Pull Requestの自動マージは行わない。
+- 複数の依存関係を更新した場合は、更新後のシステム全体の動作を確認する。
+- Dockerイメージの更新時には、CIに加えて実際のコンテナ起動を確認する。
+- データベースおよびRedisの更新時には、開発環境とTestcontainersのバージョンを可能な限り統一する。
+- Node.jsの更新時には、.nvmrc、DockerfileおよびREADMEの整合性を維持する。
+- フレームワークやミドルウェアの大規模な更新は、別途Issueを作成して対応する。
+- 更新内容および検証結果を関連ドキュメントに記録する。
 
 ### Gradle Dependency Submission
 
