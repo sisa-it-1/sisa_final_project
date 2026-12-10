@@ -20,11 +20,13 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | データベース       | Redis                     | 8.4.x                           |
 | DBマイグレーション | Flyway                    | Spring Bootの依存関係管理に準拠 |
 | テスト             | JUnit / Mockito / AssertJ | 単体テスト・統合テスト          |
-| テスト             | Testcontainers            | MySQL・Redisのテスト環境        |
+| テスト             | Testcontainers            | MySQL・Redis・SMTPのテスト環境  |
 | コードカバレッジ   | JaCoCo                    | 0.8.14                          |
 | コードフォーマット | Spotless                  | 8.12.0                          |
 | コーディング規約   | Google Java Format        | 1.36.1                          |
 | エディタ設定       | EditorConfig              | 共通編集設定                    |
+| バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
+| インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
 Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
 
@@ -74,6 +76,7 @@ Docker Composeを使用して、以下のサービスを起動します。
 | backend  | Spring Bootアプリケーション                                                      |
 | mysql    | MySQLデータベース                                                                |
 | redis    | メール認証コードや認証セッションなどの一時データを管理するインメモリデータベース |
+| mailpit  | 開発用SMTPサーバーおよびメール確認用Web UI                                       |
 
 本構成はローカル開発用です。
 
@@ -102,11 +105,20 @@ cd sisa_final_project
 
 #### 2. 環境変数を設定する
 
+##### 2-1. 環境変数ファイルの作成
+
 初回のみ、設定ファイルのひな形をコピーします。
 
 ```bash
 cp .env.example .env
 ```
+
+既に `.env` ファイルが存在する場合は、
+上記のコマンドを実行する必要はありません。
+
+既存の設定を上書きしないように注意してください。
+
+##### 2-2. MySQL・Redisのパスワード設定
 
 `.env` を開き、次の項目にそれぞれ異なるパスワードを設定してください。
 
@@ -115,11 +127,83 @@ cp .env.example .env
 - `REDIS_PASSWORD`：Redis接続用のパスワード
 
 既存の開発環境を使用している場合は、
-`.env.example` に追加された環境変数を各自の `.env` に反映してください。
+設定済みのMySQL・Redisのパスワードを変更する必要はありません。
 
-既存のMySQLパスワードは変更する必要はありません。
+##### 2-3. メール認証用HMAC秘密鍵の設定
 
-`.env` はGit管理対象外です。実際のパスワードは `.env.example` に記載しないでください。
+メール認証コードの安全性を確保するため、
+HMAC-SHA256による認証コードの保護を行います。
+
+以下のコマンドで32バイトのランダムな秘密鍵を生成してください。
+
+```bash
+openssl rand -base64 32
+```
+
+生成した値をプロジェクトルートの `.env` に設定します。
+
+```dotenv
+EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
+```
+
+秘密鍵は各自の独立した開発環境で生成してください。
+
+- 秘密鍵はBase64形式とする。
+- デコード後の鍵長は32バイト以上とする。
+- 実際の秘密鍵をGitHubにコミットしない。
+- 秘密鍵をチャットやログなどに公開しない。
+- 設定済みの秘密鍵を起動のたびに再生成する必要はない。
+
+秘密鍵を変更した場合、
+変更前に発行されたメール認証コードは検証できなくなります。
+
+##### 2-4. 既存の開発環境を使用している場合
+
+既存の開発環境を使用しているメンバーは、
+`.env.example` に追加された環境変数を
+各自の `.env` に反映してください。
+
+Issue #39の変更を取得した後は、
+以下の環境変数を追加する必要があります。
+
+| 環境変数                       | 説明                               | 必須 |
+| ------------------------------ | ---------------------------------- | ---- |
+| EMAIL_VERIFICATION_HMAC_SECRET | メール認証コード保護用のHMAC秘密鍵 | 必須 |
+
+既存の `.env` を `.env.example` で上書きせず、
+不足している環境変数のみを追加してください。
+
+設定後、以下のコマンドでComposeの設定を確認できます。
+
+```bash
+docker compose config --quiet
+```
+
+##### 2-5. IntelliJ IDEAから直接起動する場合
+
+IntelliJ IDEAからSpring Bootを直接起動する場合は、
+既存のDataSource・Redis・SMTPの設定に加え、
+実行構成の環境変数にも以下の項目を追加してください。
+
+```dotenv
+EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
+```
+
+Docker ComposeとIntelliJ IDEAで同じRedisを使用する場合は、
+同一のHMAC秘密鍵を設定してください。
+
+Docker Composeを利用する場合は、
+プロジェクトルートの `.env` に設定した値が
+Backendコンテナへ渡されるため、追加設定は不要です。
+
+##### 2-6. 注意事項
+
+- `.env` はGit管理対象外です。
+- 実際のパスワードや秘密鍵を `.env.example` に記載しないでください。
+- `.env.example` はチーム共通の環境変数のひな形として管理します。
+- 必須の環境変数が設定されていない場合、Docker ComposeまたはSpring Bootの起動に失敗します。
+- 同一の実行環境で複数のBackendインスタンスを稼働させる場合は、同一のHMAC秘密鍵を使用してください。
+- テスト専用の固定秘密鍵を通常の開発環境や本番環境で使用しないでください。
 
 #### 3. Dockerを起動して、全サービスを立ち上げる
 
@@ -142,6 +226,7 @@ docker compose ps
 | backend  | Up。アプリケーションの準備完了は次のAPIで確認 |
 | nginx    | Up                                            |
 | redis    | healthy                                       |
+| mailpit  | Up                                            |
 
 #### 4. API接続を確認する
 
@@ -178,6 +263,9 @@ API・DBの状態：UP
 | ホスト側からのRedis接続                      | 127.0.0.1:26379                        |
 | コンテナ間のRedis接続                        | redis:6379                             |
 | IntelliJから直接起動した場合のヘルスチェック | http://localhost:8080/actuator/health  |
+| Mailpit Web UI                               | http://localhost:28025                 |
+| ホスト側からのSMTP接続                       | 127.0.0.1:21025                        |
+| コンテナ間のSMTP接続                         | mailpit:1025                           |
 
 MySQLの初期設定は以下のとおりです。
 
@@ -324,6 +412,7 @@ cd backend
 
 - MySQL：Testcontainersによる専用コンテナ
 - Redis：Testcontainersによる専用コンテナ
+- SMTP：TestcontainersによるMailpit専用コンテナ
 - データベース名：`final_project_test`
 - Spring Profile：`test`
 - DBマイグレーション：Flyway
@@ -531,6 +620,7 @@ IDEの設定に関係なく、最終的なコードフォーマットの
 - TestcontainersによるMySQL・Redisの統合テスト
 - テストレポートの保存
 - JaCoCoカバレッジレポートの保存
+- TestcontainersによるMailpitを利用したSMTP統合テスト
 
 ### フロントエンドCI
 
@@ -637,6 +727,7 @@ com.sisa
 │   ├── config
 │   ├── error
 │   ├── security
+│   ├── mail
 │   └── common
 └── domain
     ├── user
@@ -667,17 +758,18 @@ com.sisa
 正常時はHTTPステータスコードとレスポンスDTOを利用し、
 エラー時はRFC 9457に準拠したProblemDetailを使用します。
 
-| HTTPステータス            | 用途                 |
-| ------------------------- | -------------------- |
-| 200 OK                    | 取得・更新成功       |
-| 201 Created               | リソース作成成功     |
-| 204 No Content            | 削除成功など         |
-| 400 Bad Request           | リクエスト不正       |
-| 401 Unauthorized          | 認証失敗             |
-| 403 Forbidden             | アクセス権限不足     |
-| 404 Not Found             | リソースが存在しない |
-| 409 Conflict              | データの競合         |
-| 500 Internal Server Error | サーバー内部エラー   |
+| HTTPステータス            | 用途                       |
+| ------------------------- | -------------------------- |
+| 200 OK                    | 取得・更新成功             |
+| 201 Created               | リソース作成成功           |
+| 204 No Content            | 削除成功など               |
+| 400 Bad Request           | リクエスト不正             |
+| 401 Unauthorized          | 認証失敗                   |
+| 403 Forbidden             | アクセス権限不足           |
+| 404 Not Found             | リソースが存在しない       |
+| 409 Conflict              | データの競合               |
+| 500 Internal Server Error | サーバー内部エラー         |
+| 503 Service Unavailable   | 外部サービスの利用不可など |
 
 ## 共通例外処理
 
@@ -751,6 +843,7 @@ GlobalExceptionHandlerが例外を処理し、
 | 業務報告     | REPORT\_       |
 | 通知         | NOTIFICATION\_ |
 | コミュニティ | COMMUNITY\_    |
+| メール送信   | MAIL\_         |
 
 ### セキュリティ方針
 
@@ -806,13 +899,18 @@ global/security/
 
 ### APIアクセス制御
 
-| 対象                 | アクセス条件 |
-| -------------------- | ------------ |
-| GET /actuator/health | 認証不要     |
-| その他のAPI          | 認証必須     |
+| Method | Endpoint           | 認証 | CSRF                     |
+| ------ | ------------------ | ---- | ------------------------ |
+| GET    | `/actuator/health` | 不要 | 不要                     |
+| GET    | `/api/auth/csrf`   | 不要 | 不要                     |
+| POST   | `/api/auth/signup` | 不要 | 必要                     |
+| その他 | その他のAPI        | 必要 | HTTPメソッドに応じて必要 |
 
-会員登録やログインなどの公開APIについては、
-各機能の実装時に個別にアクセスを許可します。
+公開APIについては、HTTPメソッドおよびパスを
+個別に指定してアクセスを許可します。
+
+会員登録APIは未認証ユーザーでも利用できますが、
+有効なCSRFトークンが必要となります。
 
 ### 認証・認可エラー
 
@@ -856,8 +954,23 @@ CSRF対策を有効にしています。
 POST、PUT、PATCH、DELETEなどのリクエストでは、
 有効なCSRFトークンが必要となります。
 
-フロントエンドとの連携方法については、
-認証機能の実装時に設定します。
+クライアントは以下の手順でリクエストを送信します。
+
+1. GET /api/auth/csrf を呼び出す。
+2. レスポンスのCookieを保持する。
+3. JSONレスポンスからtokenを取得する。
+4. X-XSRF-TOKENヘッダーにtokenを設定する。
+5. Cookieとともに対象APIへリクエストを送信する。
+
+CSRF CookieのHttpOnly属性は有効とします。
+
+JavaScriptからCookieを直接読み取る必要はありません。
+
+Spring Securityのトークン処理により、
+Cookieの値とレスポンス内のtokenが
+異なる場合があります。
+
+詳細については認証API設計書を参照してください。
 
 ### セキュリティテスト
 
@@ -899,7 +1012,11 @@ cd backend
 
 ### 今後の実装予定
 
-- 会員登録およびメール認証
+- 会員登録APIとメール認証コード発行・メール送信処理の連携
+- メールアドレス認証API
+- 認証コード再発行・再送信API
+- 認証コード発行・再送信・検証のレート制限
+- PENDING会員の安全な有効化
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
@@ -1002,3 +1119,350 @@ JPAマッピングおよびテスト内容については、
 会員登録API、メール認証、ログイン、
 JWTおよびGoogle OAuth2 / OIDC認証については、
 後続のIssueで実装します。
+
+## メールアドレス・パスワードによる会員登録
+
+メールアドレスおよびパスワードを利用した
+会員登録APIを実装しています。
+
+### API一覧
+
+| Method | Endpoint           | 説明               |
+| ------ | ------------------ | ------------------ |
+| GET    | `/api/auth/csrf`   | CSRFトークンの取得 |
+| POST   | `/api/auth/signup` | 会員登録           |
+
+### 実装内容
+
+- リクエストDTOによる入力値検証
+- メールアドレスおよび表示名の正規化
+- メールアドレスの重複登録防止
+- 並行登録時のデータベース制約違反への対応
+- BCryptによるパスワードのハッシュ化
+- PENDING状態の会員作成
+- 会員情報と認証情報のトランザクション管理
+- RFC 9457に準拠したエラーレスポンス
+- Spring SecurityおよびCSRF対策との連携
+
+### 会員登録時のデータベース処理
+
+会員登録時にはusersおよびlocal_credentialsに
+データを登録します。
+
+両方の登録処理は同一トランザクション内で実行し、
+いずれかの処理が失敗した場合はロールバックします。
+
+メール認証が完了するまで、
+会員ステータスはPENDINGとなります。
+
+### テスト
+
+| テストクラス               | 今回の追加件数 |
+| -------------------------- | -------------: |
+| PasswordValidatorTest      |             11 |
+| AuthServiceTest            |              8 |
+| AuthControllerTest         |             15 |
+| CsrfControllerTest         |              6 |
+| SecurityConfigTest         |              4 |
+| AuthServiceIntegrationTest |              7 |
+| 合計                       |             51 |
+
+単体テスト、MockMvcおよびTestcontainersを利用して、
+入力値検証、ビジネスロジック、セキュリティ、
+データベース操作およびトランザクションを検証します。
+
+### 設計ドキュメント
+
+- [会員・認証データベース設計書](docs/auth/database-design.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+
+### 注意事項
+
+共通メール送信基盤およびRedisによる
+メール認証コード管理基盤の実装は完了しています。
+
+現時点では、会員登録APIと認証コード発行・メール送信処理の
+連携は行っていません。
+
+メール認証API、認証コード再送信API、
+未認証アカウントの安全な再登録および
+不正登録対策については後続Issueで実装します。
+
+これらの機能が完成するまでは、
+開発・テスト環境での利用を前提とします。
+
+### 関連Issue
+
+- #26 会員・認証関連のデータベース設計および実装
+- #34 メールアドレス・パスワードによる会員登録APIの実装
+
+## メール送信基盤
+
+Spring MailおよびSMTPを利用した
+共通メール送信基盤を実装しています。
+
+開発環境ではMailpitを利用し、
+実際の利用者にメールを送信することなく、
+メール送信処理およびメール内容を確認できます。
+
+### 使用技術
+
+- Spring Mail
+- JavaMailSender
+- Jakarta Mail
+- MimeMessageHelper
+- Mailpit
+- Docker Compose
+- Testcontainers
+
+### パッケージ構成
+
+```text
+global/mail/
+├── config/
+│   ├── MailConfig.java
+│   └── MailProperties.java
+├── error/
+│   └── MailErrorCode.java
+└── service/
+    └── MailService.java
+
+domain/auth/service/
+└── VerificationMailService.java
+```
+
+### クラス構成
+
+| クラス                  | 役割                       |
+| ----------------------- | -------------------------- |
+| MailProperties          | メール送信元の設定管理     |
+| MailConfig              | メール設定Beanの登録       |
+| MailErrorCode           | メール送信関連のエラー定義 |
+| MailService             | 共通メール送信処理         |
+| VerificationMailService | メール認証コード通知処理   |
+
+### 実装内容
+
+- SMTP接続情報の環境変数化
+- ConfigurationPropertiesによる設定管理
+- SMTP認証およびTLS設定
+- 接続・読み取り・書き込みタイムアウトの設定
+- UTF-8による日本語メールへの対応
+- 共通メール送信サービスの実装
+- 6桁の認証コード形式の検証
+- メール送信失敗時の共通例外処理
+- 機密情報および認証コードのログ出力防止
+- 開発環境とテスト環境の分離
+
+### 開発環境でのメール確認
+
+Docker Composeを利用してMailpitを起動します。
+
+```bash
+docker compose up -d mailpit
+```
+
+MailpitのWeb UIは以下のURLから確認できます。
+
+http://localhost:28025
+
+| 接続元                    | SMTP接続先      |
+| ------------------------- | --------------- |
+| Docker Compose内のBackend | mailpit:1025    |
+| ホスト側からの起動        | localhost:21025 |
+
+Mailpitのポートはローカルホストに限定しています。
+
+### エラーコード
+
+| HTTP Status             | Error Code       | 説明           |
+| ----------------------- | ---------------- | -------------- |
+| 503 Service Unavailable | MAIL_SEND_FAILED | メール送信失敗 |
+
+HTTPエラーへの変換は、今後のAPI連携時に利用します。
+
+### テスト
+
+| テストクラス                | 種別           | 追加件数 |
+| --------------------------- | -------------- | -------: |
+| MailServiceTest             | 単体テスト     |        5 |
+| VerificationMailServiceTest | 単体テスト     |       10 |
+| MailServiceIntegrationTest  | SMTP統合テスト |        1 |
+| 合計                        |                |       16 |
+
+単体テストではJUnit、MockitoおよびAssertJを使用します。
+
+SMTP統合テストではTestcontainersを利用して
+独立したMailpitコンテナを起動し、
+実際のメール送受信処理を検証します。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.global.mail.service.*" \
+  --tests "com.sisa.domain.auth.service.VerificationMailServiceTest"
+```
+
+SMTP統合テストを実行する場合はDockerを起動してください。
+
+### 設計・設定ドキュメント
+
+- [メール送信基盤 設定・利用ガイド](docs/auth/mail-setup.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+- [会員・認証データベース設計書](docs/auth/database-design.md)
+
+### 注意事項
+
+共通メール送信基盤およびRedisによる
+メール認証コード管理基盤を実装しています。
+
+認証コード発行処理とメール送信処理は、
+それぞれ独立したサービスとして管理しています。
+
+会員登録APIとの連携、メールアドレス認証、
+認証コードの再送信およびレート制限は、
+後続Issueで実装します。
+
+開発環境のMailpitを外部に公開しないでください。
+本番環境で利用するSMTPサービスは別途決定します。
+
+### 関連Issue
+
+- #34 メールアドレス・パスワードによる会員登録APIの実装
+- #37 Spring MailおよびSMTPによるメール送信基盤の構築
+
+## メール認証コード管理基盤
+
+Redisを利用したメール認証コード管理基盤を実装しています。
+
+認証コードの生成、HMACによる保護、保存、検証、
+有効期限および認証失敗回数の管理を行います。
+
+### 使用技術
+
+- SecureRandom
+- HMAC-SHA256
+- Spring Data Redis
+- StringRedisTemplate
+- Redis Hash
+- Redis Lua Script
+- JUnit
+- Mockito
+- AssertJ
+- Testcontainers
+
+### 認証コードの仕様
+
+| 項目               | 内容               |
+| ------------------ | ------------------ |
+| 認証コード         | ASCII数字6桁       |
+| 生成方式           | SecureRandom       |
+| 保護方式           | HMAC-SHA256        |
+| 保存先             | Redis              |
+| データ構造         | Redis Hash         |
+| 有効期限           | 5分（300秒）       |
+| 最大認証失敗回数   | 5回                |
+| 同時実行制御       | Redis Lua Script   |
+| 認証成功時         | 認証情報を即時削除 |
+| 認証失敗時         | 失敗回数を加算     |
+| 再発行時           | 既存コードの無効化 |
+| 同一コードの再発行 | 拒否して再生成     |
+
+### パッケージ構成
+
+```text
+domain/auth/
+├── config/
+│   ├── EmailVerificationConfig.java
+│   └── EmailVerificationProperties.java
+├── verification/
+│   ├── VerificationCodeGenerator.java
+│   ├── VerificationCodeHasher.java
+│   └── VerificationResult.java
+├── repository/
+│   └── EmailVerificationRepository.java
+└── service/
+    └── EmailVerificationService.java
+
+resources/redis/
+├── issue-verification-code.lua
+└── verify-email-code.lua
+```
+
+### 実装内容
+
+- SecureRandomによる6桁認証コードの生成
+- 認証コードの先頭ゼロの保持
+- HMAC-SHA256による認証コードの保護
+- ユーザーIDを含めたHMACの計算
+- HMAC秘密鍵の環境変数管理
+- Redis Hashによる認証情報の保存
+- TTLによる認証情報の自動失効
+- 認証失敗回数の管理
+- 認証成功時の認証情報の削除
+- 同一コードの連続再発行防止
+- 再発行時の既存コードの無効化
+- Lua Scriptによる原子的な発行・検証処理
+- 同時リクエストによる認証コードの重複使用防止
+
+### 認証結果
+
+| 結果                 | 説明                           |
+| -------------------- | ------------------------------ |
+| SUCCESS              | 認証成功                       |
+| INVALID_CODE         | 認証コード不一致               |
+| EXPIRED_OR_NOT_FOUND | 有効期限切れまたは認証情報なし |
+| ATTEMPTS_EXCEEDED    | 認証失敗回数の上限到達         |
+
+### テスト
+
+| テストクラス                            | 種別            | テスト件数 |
+| --------------------------------------- | --------------- | ---------: |
+| VerificationCodeGeneratorTest           | 単体テスト      |          8 |
+| VerificationCodeHasherTest              | 単体テスト      |         17 |
+| EmailVerificationServiceTest            | 単体テスト      |         13 |
+| EmailVerificationServiceIntegrationTest | Redis統合テスト |         12 |
+| 合計                                    |                 |         50 |
+
+Redis統合テストではTestcontainersを利用して、
+実際のRedisコンテナで動作を検証します。
+
+メール認証コード関連のテストのみを実行する場合：
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.domain.auth.verification.*" \
+  --tests "com.sisa.domain.auth.service.EmailVerificationServiceTest" \
+  --tests "com.sisa.domain.auth.service.EmailVerificationServiceIntegrationTest"
+```
+
+統合テストを実行する前にDockerを起動してください。
+
+開発用Redisコンテナの事前起動は不要です。
+
+### 設計ドキュメント
+
+- [メール認証コード管理基盤 設計・実装ガイド](docs/auth/email-verification.md)
+- [メール送信基盤 設定・利用ガイド](docs/auth/mail-setup.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+
+### 注意事項
+
+本機能はメール認証コード管理の内部基盤です。
+
+現時点では、会員登録APIとの連携、
+メール認証API、認証コード再送信APIおよび
+会員ステータスの変更は実装していません。
+
+認証コード発行・再送信・検証のレート制限、
+DB・Redis・SMTP間の整合性管理についても、
+後続Issueで実装します。
+
+### 関連Issue
+
+- #34 メールアドレス・パスワードによる会員登録APIの実装
+- #37 Spring MailおよびSMTPによるメール送信基盤の構築
+- #39 Redisを利用したメール認証コード管理機能の実装
