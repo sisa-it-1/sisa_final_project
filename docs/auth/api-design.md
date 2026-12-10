@@ -1,15 +1,30 @@
 # 会員・認証API設計書
 
-- 関連Issue: #34（メールアドレス・パスワードによる会員登録APIの実装）
+- プロジェクト: Tsunagu-Work
+- 関連Issue: #34、#37、#39、#43
 - 関連設計: [会員・認証データベース設計書](database-design.md)
-- 対象: CSRFトークン取得、メールアドレス・パスワードによる会員登録
+- 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
+- 対象: CSRFトークン取得、会員登録、認証コード発行および認証メール送信
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
 
-会員情報とローカル認証情報を分離し、メール未認証状態（PENDING）の会員を登録する。既存の共通例外処理、Spring Security、Flyway V1、JPA永続化基盤を利用する。
+会員情報とローカル認証情報を分離し、
+メール未認証状態（PENDING）の会員を登録する。
 
-本Issueではメール送信、メール認証コードの発行・再送・検証、ログイン、JWT、Refresh Token、Google OAuth2 / OIDC、フロントエンド画面の実装は行わない。メール認証および不正登録対策が完了するまで開発・テスト環境での利用に限定する。
+既存の共通例外処理、Spring Security、
+Flyway V1およびJPA永続化基盤を利用する。
+
+会員登録時にはMySQLトランザクションの
+コミット完了後にRedisによる認証コード発行と
+SMTPによる認証メール送信を行う。
+
+メールアドレス認証API、認証コード再送信API、
+会員の有効化、ログイン、JWT、Refresh Token、
+Google OAuth2 / OIDCについては後続Issueで実装する。
+
+メール認証および不正登録対策が完了するまでは、
+開発・テスト環境での利用に限定する。
 
 ## 2. 共通仕様
 
@@ -102,18 +117,91 @@ HTTP 201 Created
     "userId": 1,
     "email": "user@example.com",
     "displayName": "テストユーザー",
-    "status": "PENDING"
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
 }
 ```
 
-| フィールド  | 型     | 説明                     |
-| ----------- | ------ | ------------------------ |
-| userId      | Long   | 自動生成された会員ID     |
-| email       | String | 正規化済みメールアドレス |
-| displayName | String | 正規化済み表示名         |
-| status      | String | PENDING                  |
+| フィールド                 | 型     | 説明                                |
+| -------------------------- | ------ | ----------------------------------- |
+| userId                     | Long   | 自動生成された会員ID                |
+| email                      | String | 正規化済みメールアドレス            |
+| displayName                | String | 正規化済み表示名                    |
+| status                     | String | 会員ステータス。会員登録時はPENDING |
+| verificationDeliveryStatus | String | 認証メール送信状態                  |
 
-パスワード、パスワードハッシュ、トークンは返却しない。メール送信の成功を示す項目は含めない。
+パスワード、パスワードハッシュ、認証コード、
+認証コードのHMACおよびトークンは返却しない。
+
+### 5.3 メール送信状態
+
+| 値            | 説明                                                                            |
+| ------------- | ------------------------------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                                        |
+| NOT_SENT      | 認証コード発行時のRedis接続障害またはタイムアウトによりメール送信を行っていない |
+| NOT_CONFIRMED | メール送信処理の結果を確認できない                                              |
+
+SENTは受信者のメールボックスへの到達を
+保証するものではない。
+
+NOT_SENTの場合、Redisに認証情報が存在しないとは限らない。
+タイムアウト時にはRedisコマンドが実行済みである可能性がある。
+
+NOT_CONFIRMEDの場合、SMTPサーバーがメールを
+受理している可能性があるため、発行済み認証情報は削除しない。
+
+### 5.4 外部システム障害時の応答例
+
+Redis接続障害またはタイムアウトの場合：
+
+HTTP 201 Created
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "displayName": "テストユーザー",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "NOT_SENT"
+}
+```
+
+SMTP送信障害の場合：
+
+HTTP 201 Created
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "displayName": "テストユーザー",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "NOT_CONFIRMED"
+}
+```
+
+### 5.5 フロントエンド側の処理方針
+
+HTTP 201は会員情報の作成が完了したことを示す。
+
+認証メール送信の成否は、
+verificationDeliveryStatusを基準に判定する。
+
+| 状態          | 推奨する画面処理                             |
+| ------------- | -------------------------------------------- |
+| SENT          | メール送信完了を案内する                     |
+| NOT_SENT      | 会員登録完了とメール未送信を案内する         |
+| NOT_CONFIRMED | 会員登録完了とメール送信結果未確認を案内する |
+
+メール送信障害を理由として、
+会員登録APIを自動的に再実行しない。
+
+登録済みメールアドレスで再登録を行うと、
+409 Conflictが返却される。
+
+認証コード入力画面、認証APIとの連携および
+認証コード再送信操作については、
+後続Issueの実装に合わせて対応する。
 
 ## 6. 処理フローとトランザクション
 
@@ -123,36 +211,108 @@ sequenceDiagram
     participant S as Spring Security
     participant A as AuthController
     participant B as AuthService
+    participant T as SignupTransactionService
     participant D as MySQL
+    participant V as EmailVerificationService
+    participant R as Redis
+    participant M as VerificationMailService
+    participant P as SMTP
+
     C->>S: GET /api/auth/csrf
     S-->>C: Cookie and JSON token
-    C->>S: POST /api/auth/signup (Cookie + header)
+
+    C->>S: POST /api/auth/signup
     S->>A: CSRF verification OK
     A->>A: Bean Validation
     A->>B: signup(request)
-    B->>D: existsByEmail
-    alt Email already exists
-        B-->>A: BusinessException
-        A-->>C: 409 Conflict
-    else Email not found
-        B->>B: PasswordEncoder.encode
-        B->>D: INSERT users (PENDING)
-        B->>D: INSERT local_credentials
-        alt Both writes succeed
-            B->>D: COMMIT
-            B-->>A: SignupResponse
-            A-->>C: 201 Created
-        else Database error
-            B->>D: ROLLBACK
-            B-->>A: Exception
-            A-->>C: 409 or 500
+
+    B->>T: signup(request)
+    T->>D: Begin transaction
+    T->>D: Check duplicate email
+
+    alt Duplicate or database failure
+        T->>D: Rollback
+        T-->>B: Exception
+        B-->>A: Exception
+        A-->>C: 409 or 500
+
+    else Database registration succeeds
+        T->>T: Encode password
+        T->>D: Insert users
+        T->>D: Insert local_credentials
+        T->>D: Commit
+        T-->>B: SignupTransactionResult
+
+        B->>V: issueCode(userId)
+        V->>R: Save HMAC and TTL
+
+        alt Redis connection failure or timeout
+            V-->>B: Exception
+            B->>B: NOT_SENT
+
+        else Code issued
+            R-->>V: Success
+            V-->>B: Verification code
+
+            B->>M: sendVerificationCode(email, code)
+            M->>P: SMTP send
+
+            alt Mail delivery failure
+                M-->>B: MAIL_SEND_FAILED
+                B->>B: NOT_CONFIRMED
+
+            else SMTP send succeeds
+                M-->>B: Success
+                B->>B: SENT
+            end
         end
+
+        B-->>A: SignupResponse
+        A-->>C: 201 Created
     end
 ```
 
-AuthService.signup()の同一トランザクション内でusersとlocal_credentialsを保存する。認証情報の保存が失敗した場合は会員情報もロールバックする。メールの存在確認だけでは並行登録を防止できないため、最終的な一意性は `uk_users_email` が保証する。
+### 6.1 トランザクション境界
 
-MySQLの重複キーエラー1062かつHibernateから取得した制約名が `uk_users_email` または `users.uk_users_email` の場合は、`AUTH_EMAIL_ALREADY_EXISTS` に変換する。それ以外のデータ整合性エラーは元の例外を伝播する。実DBでの例外変換は統合テストで検証する。
+SignupTransactionService.signup()の
+同一トランザクション内でusersとlocal_credentialsを保存する。
+
+認証情報の保存に失敗した場合は、
+会員情報もロールバックする。
+
+AuthService.signup()にはPropagation.NEVERを設定し、
+既存のトランザクション内での実行を禁止する。
+
+SignupTransactionService.signup()が正常に返却された後、
+RedisおよびSMTPへのアクセスを実行する。
+
+### 6.2 メールアドレスの一意性
+
+メールアドレスの事前存在確認に加え、
+MySQLのuk_users_emailによって一意性を保証する。
+
+MySQLの重複キーエラー1062かつ
+Hibernateから取得した制約名がuk_users_emailまたは
+users.uk_users_emailの場合は、
+AUTH_EMAIL_ALREADY_EXISTSに変換する。
+
+それ以外のデータ整合性エラーは元の例外を伝播する。
+
+### 6.3 外部システム障害
+
+RedisConnectionFailureExceptionおよび
+QueryTimeoutExceptionはNOT_SENTに変換する。
+
+MAIL_SEND_FAILEDを持つBusinessExceptionは
+NOT_CONFIRMEDに変換する。
+
+想定外の例外を一律に正常レスポンスへ変換しない。
+
+MySQLのコミット後に外部システム障害が発生しても、
+コミット済みの会員情報はロールバックされない。
+
+詳細については
+[会員登録・メール認証連携設計書](signup-flow.md)を参照する。
 
 ## 7. エラーレスポンス
 
@@ -179,43 +339,71 @@ MySQLの重複キーエラー1062かつHibernateから取得した制約名が `
 
 入力値検証エラーの場合は `errors` に `field` と `message` を含む。フィールドの順序と件数は固定しない。フロントエンドは `code` を基準にエラーを判定し、入力値や内部例外の詳細を表示しない。
 
+会員登録時にDBコミット後のRedis接続障害、
+RedisタイムアウトまたはMAIL_SEND_FAILEDが発生した場合は、
+定義されたメール送信状態とHTTP 201を返却する。
+
+想定外の内部エラーではHTTP 500が返却される場合がある。
+
+HTTP 500や通信切断が発生しても、
+会員情報が未登録であるとは限らない。
+DBコミット後のエラーでは会員情報が既に登録されている
+可能性があるため、会員登録APIの自動再試行は行わない。
+
 ## 8. データベースへの反映
 
-| テーブル          | 正常登録時                                      |
+| 保存先            | 正常登録時                                      |
 | ----------------- | ----------------------------------------------- |
 | users             | 1件追加。status=PENDING、email_verified_at=NULL |
-| local_credentials | 1件追加。user_idを共有し、BCryptハッシュを保存  |
+| local_credentials | 1件追加。BCryptハッシュを保存                   |
 | oauth_accounts    | 追加なし                                        |
-| Redis             | 本Issueでは認証コード、トークンを登録しない     |
+| Redis             | auth:email-verification:{userId}を追加          |
+| SMTP              | 登録されたメールアドレスへの認証メール送信      |
 
-既存のV1スキーマを利用し、新しいマイグレーションは追加しない。
+Redisには認証コードのHMACと認証失敗回数を保存する。
+
+認証情報のTTLは発行時から5分間とする。
+認証コードの平文はRedisに保存しない。
+
+既存のV1スキーマを利用し、
+新しいFlyway Migrationは追加しない。
 
 ## 9. クラス構成
 
-| クラス                            | 役割                                          |
-| --------------------------------- | --------------------------------------------- |
-| AuthController                    | HTTP受付、@Valid、201レスポンス               |
-| AuthService                       | 会員登録、重複処理、トランザクション          |
-| SignupRequest                     | 入力DTO、正規化、検証、toStringの機密情報保護 |
-| SignupResponse                    | 応答DTO                                       |
-| AuthErrorCode                     | 認証ドメイン固有エラー                        |
-| ValidPassword / PasswordValidator | パスワード検証                                |
-| CsrfController                    | CSRFトークン取得API                           |
-| SecurityConfig                    | HTTPメソッド単位の公開経路設定、CSRF維持      |
+| クラス                            | 役割                                           |
+| --------------------------------- | ---------------------------------------------- |
+| AuthController                    | HTTPリクエスト受付、入力値検証、レスポンス返却 |
+| AuthService                       | 会員登録全体の処理順序および障害処理の管理     |
+| SignupTransactionService          | 会員情報とローカル認証情報のDB保存             |
+| SignupTransactionResult           | DB保存処理の内部結果                           |
+| SignupRequest                     | 会員登録リクエストDTO                          |
+| SignupResponse                    | メール送信状態を含むAPIレスポンスDTO           |
+| AuthErrorCode                     | 認証ドメイン固有エラー                         |
+| EmailVerificationService          | 認証コードの発行および検証                     |
+| VerificationMailService           | 認証メールの構成および送信                     |
+| VerificationDeliveryStatus        | 認証メール送信状態の定義                       |
+| ValidPassword / PasswordValidator | パスワード検証                                 |
+| CsrfController                    | CSRFトークン取得API                            |
+| SecurityConfig                    | アクセス制御およびCSRF対策                     |
 
 ## 10. テスト仕様
 
-| クラス                     | 今回の追加件数 | 主な検証対象                                   |
-| -------------------------- | -------------: | ---------------------------------------------- |
-| PasswordValidatorTest      |             11 | 文字数、UTF-8バイト境界、空白、Unicode         |
-| AuthServiceTest            |              8 | ビジネスロジック、重複制約変換、例外伝播       |
-| AuthControllerTest         |             15 | HTTP応答、Bean Validation、正規化              |
-| CsrfControllerTest         |              6 | Cookie発行、実トークンによる検証、欠落、不一致 |
-| SecurityConfigTest         |              4 | 公開対象外の経路へのアクセス制御（追加分）     |
-| AuthServiceIntegrationTest |              7 | 実MySQL保存、BCrypt、ロールバック、並行登録    |
-| 合計                       |             51 | 既存テストを除く追加予定件数                   |
+| テストクラス                 | 件数 | 主な検証対象                                    |
+| ---------------------------- | ---: | ----------------------------------------------- |
+| SignupTransactionServiceTest |    8 | DB保存処理、重複制約、例外変換                  |
+| AuthServiceTest              |    9 | 処理順序、Redis・SMTP障害、例外伝播             |
+| AuthControllerTest           |   18 | HTTP応答、入力値検証、メール送信状態            |
+| AuthServiceIntegrationTest   |   11 | MySQL保存、ロールバック、コミット時点、並行登録 |
+| SignupIntegrationTest        |    4 | MySQL・Redis・Mailpitの全体連携                 |
+| 合計                         |   50 | 会員登録処理に直接関連するテスト                |
 
-テストコードの最終件数および実行結果はPRで確認する。統合テストにはDockerが必要。開発用MySQL・Redisの事前起動は不要。
+既存のパスワード検証、CSRF、Security、
+メール送信および認証コード管理のテストも維持する。
+
+最終的なテスト件数および実行結果は、
+Gradleのテストレポートを参照する。
+
+統合テストにはDockerが必要である。
 
 ```bash
 cd backend
@@ -225,14 +413,76 @@ cd backend
 
 ## 11. セキュリティおよび後続課題
 
-- メール認証が完了するまでPENDINGのままとする。PENDING会員のログインは後続実装で拒否する。
-- メール送信、Redis認証コード（6桁・5分・誤入力上限5回）、再発行、失効、試行回数制限は後続Issueで設計・実装する。
-- メールアドレスの存在を409で公開する仕様は開発段階の方針であり、公開前にアカウント列挙対策を検討する。
-- 第三者による先行登録を防ぐため、メール所有権の確認と本人によるパスワード設定を安全に結び付ける。未認証アカウントの再登録・回復方針を定義する。
-- リクエスト数制限、未認証アカウントの有効期限、HTTPS、Cookie属性、機密情報のログ抑制等を公開前に検証する。
-- Googleアカウントは同一メールのみで自動統合しない。Googleのみで登録した会員にはローカルパスワードがない。
+- メール認証が完了するまで会員をPENDING状態に維持する。
+- PENDING会員のログインは後続実装で拒否する。
+- 認証コードはSecureRandomによって生成する。
+- 認証コードの平文をRedisに保存しない。
+- 認証コードの有効期限は5分間とする。
+- 認証コードの最大失敗回数は5回とする。
+- パスワード、認証コード、秘密鍵をAPIレスポンスに含めない。
+- 外部システム障害のログに認証コードや機密情報を出力しない。
+- 認証コードの再送信およびAPI単位のレート制限は後続Issueで実装する。
+- メールアドレスの存在を409で公開する仕様について、公開前にアカウント列挙対策を行う。
+- 第三者による先行登録を防止するため、メール所有権確認と安全なパスワード設定を結び付ける。
+- 未認証アカウントの再登録・復旧方針を定義する。
+- 認証成功時のRedisとMySQL間の整合性管理を設計する。
+- HTTPS、Cookie属性およびログの機密情報保護を公開前に確認する。
+- Googleアカウントは同一メールアドレスのみで自動統合しない。
+- Googleのみで登録した会員にはローカルパスワードを作成しない。
 
-## 12. 関連ソース
+現時点では開発・テスト環境での利用を前提とする。
+
+## 12. 後続Issueによる実装状況
+
+### Issue #37
+
+Spring MailおよびSMTPによる
+共通メール送信基盤の実装が完了した。
+
+詳細については以下を参照する。
+
+- [メール送信基盤 設定・利用ガイド](mail-setup.md)
+
+### Issue #39
+
+Redisによるメール認証コード管理基盤の実装が完了した。
+
+以下の機能を内部サービスとして提供する。
+
+- SecureRandomによる認証コード生成
+- HMAC-SHA256による認証コードの保護
+- Redisによる認証情報管理
+- 有効期限および失敗回数管理
+- Lua Scriptによる原子的な認証処理
+- 認証コードの再発行
+
+詳細については以下を参照する。
+
+- [メール認証コード管理基盤 設計・実装ガイド](email-verification.md)
+
+### Issue #43
+
+会員登録APIとメール認証コード発行・送信処理を連携した。
+
+以下の機能を実装した。
+
+- 会員登録トランザクションの分離
+- AuthServiceによる全体処理の管理
+- DBコミット完了後の認証コード発行
+- SMTPによる認証メール送信
+- verificationDeliveryStatusのAPIレスポンスへの追加
+- RedisおよびSMTP障害時の処理
+- MySQL・Redis・Mailpitによる全体連携統合テスト
+
+詳細については以下を参照する。
+
+- [会員登録・メール認証連携設計書](signup-flow.md)
+
+メールアドレス認証API、認証コード再送信API、
+会員ステータスの変更および不正登録対策については、
+後続Issueで実装する。
+
+## 13. 関連ソース
 
 - [Authドメイン](../../backend/src/main/java/com/sisa/domain/auth/)
 - [セキュリティ設定](../../backend/src/main/java/com/sisa/global/security/)

@@ -2,84 +2,68 @@ package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
-import com.sisa.domain.auth.entity.LocalCredential;
-import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.LocalCredentialRepository;
-import com.sisa.domain.user.entity.User;
-import com.sisa.domain.user.repository.UserRepository;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.mail.error.MailErrorCode;
 import lombok.RequiredArgsConstructor;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class AuthService {
 
-  private static final String EMAIL_UNIQUE_CONSTRAINT = "uk_users_email";
-  private static final int MYSQL_DUPLICATE_KEY_ERROR = 1062;
+  private final SignupTransactionService signupTransactionService;
+  private final EmailVerificationService emailVerificationService;
+  private final VerificationMailService verificationMailService;
 
-  private final UserRepository userRepository;
-  private final LocalCredentialRepository localCredentialRepository;
-  private final PasswordEncoder passwordEncoder;
-
-  @Transactional
+  @Transactional(propagation = Propagation.NEVER)
   public SignupResponse signup(SignupRequest request) {
-    String email = User.normalizeEmail(request.email());
 
-    validateDuplicateEmail(email);
+    SignupTransactionResult result = signupTransactionService.signup(request);
 
-    String passwordHash = passwordEncoder.encode(request.password());
+    VerificationDeliveryStatus deliveryStatus =
+        sendVerificationEmail(result.userId(), result.email());
 
-    User user = User.createPending(email, request.displayName());
-
-    User savedUser = saveUser(user);
-
-    LocalCredential credential = LocalCredential.create(savedUser, passwordHash);
-
-    localCredentialRepository.saveAndFlush(credential);
-
-    return SignupResponse.from(savedUser);
+    return new SignupResponse(
+        result.userId(), result.email(), result.displayName(), result.status(), deliveryStatus);
   }
 
-  private void validateDuplicateEmail(String email) {
-    if (userRepository.existsByEmail(email)) {
-      throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
-    }
-  }
+  private VerificationDeliveryStatus sendVerificationEmail(long userId, String email) {
 
-  private User saveUser(User user) {
+    String code;
+
     try {
-      return userRepository.saveAndFlush(user);
-    } catch (DataIntegrityViolationException exception) {
-      if (isDuplicateEmailException(exception)) {
-        throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
-      }
+      code = emailVerificationService.issueCode(userId);
 
-      throw exception;
-    }
-  }
+    } catch (RedisConnectionFailureException | QueryTimeoutException exception) {
 
-  private boolean isDuplicateEmailException(Throwable exception) {
-    Throwable cause = exception;
+      log.warn(
+          "Email verification code issuance failed. Exception type: {}",
+          exception.getClass().getSimpleName());
 
-    while (cause != null) {
-      if (cause instanceof ConstraintViolationException violation) {
-        String constraintName = violation.getConstraintName();
-
-        return violation.getErrorCode() == MYSQL_DUPLICATE_KEY_ERROR
-            && constraintName != null
-            && (EMAIL_UNIQUE_CONSTRAINT.equalsIgnoreCase(constraintName)
-                || ("users." + EMAIL_UNIQUE_CONSTRAINT).equalsIgnoreCase(constraintName));
-      }
-
-      cause = cause.getCause();
+      return VerificationDeliveryStatus.NOT_SENT;
     }
 
-    return false;
+    try {
+      verificationMailService.sendVerificationCode(email, code);
+
+      return VerificationDeliveryStatus.SENT;
+
+    } catch (BusinessException exception) {
+
+      if (exception.getErrorCode() != MailErrorCode.MAIL_SEND_FAILED) {
+        throw exception;
+      }
+
+      log.warn("Verification email delivery could not be confirmed.");
+
+      return VerificationDeliveryStatus.NOT_CONFIRMED;
+    }
   }
 }

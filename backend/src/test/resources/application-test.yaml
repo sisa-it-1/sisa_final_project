@@ -35,6 +35,12 @@ app:
   mail:
     from: no-reply@example.com
 
+  auth:
+    email-verification:
+      ttl: 5m
+      max-attempts: 5
+      hmac-secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
 logging:
   level:
     org.flywaydb: INFO

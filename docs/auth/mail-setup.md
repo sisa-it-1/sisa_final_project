@@ -6,11 +6,24 @@
 
 ## 1. 目的と対象範囲
 
-Spring MailおよびSMTPを利用した共通メール送信基盤を提供する。
-開発環境ではMailpitを利用し、外部の利用者に実際のメールを送信せずに、宛先・件名・本文・文字コードを確認できるようにする。
+Spring MailおよびSMTPを利用した
+共通メール送信基盤を提供する。
 
-本Issueの対象はSMTP設定、共通メール送信処理、メール認証コード通知用の日本語メール、単体テストおよびSMTP統合テストである。
-認証コードの生成・Redisへの保存・検証・再発行・会員登録APIとの連携は後続Issueの対象とする。
+開発環境ではMailpitを利用し、
+外部の利用者に実際のメールを送信せずに、
+宛先・件名・本文・文字コードを確認できるようにする。
+
+Issue #37ではSMTP設定、共通メール送信処理、
+メール認証コード通知用の日本語メール、
+単体テストおよびSMTP統合テストを実装した。
+
+Issue #39ではRedisによる認証コード管理基盤を実装した。
+
+Issue #43では会員登録APIから認証コード発行処理および
+認証メール送信処理を呼び出す機能を実装した。
+
+メールアドレス認証API、認証コード再送信APIおよび
+安全なアカウント復旧については後続Issueで実装する。
 
 ## 2. 構成
 
@@ -23,15 +36,15 @@ flowchart TD
     S -->|開発環境| W[Mailpit Web UI]
 ```
 
-| コンポーネント | 役割 |
-| --- | --- |
-| `spring-boot-starter-mail` | Spring Mailの依存関係 |
-| `MailProperties` | `app.mail.from` の設定管理と入力値検証 |
-| `MailConfig` | ConfigurationPropertiesのBean登録 |
-| `MailErrorCode` | メール送信失敗時の共通エラー定義 |
-| `MailService` | MIMEメッセージの構成とSMTP送信 |
-| `VerificationMailService` | 認証コード通知メールの内容構成 |
-| Mailpit | 開発用SMTPサーバーおよびメール閲覧UI |
+| コンポーネント             | 役割                                   |
+| -------------------------- | -------------------------------------- |
+| `spring-boot-starter-mail` | Spring Mailの依存関係                  |
+| `MailProperties`           | `app.mail.from` の設定管理と入力値検証 |
+| `MailConfig`               | ConfigurationPropertiesのBean登録      |
+| `MailErrorCode`            | メール送信失敗時の共通エラー定義       |
+| `MailService`              | MIMEメッセージの構成とSMTP送信         |
+| `VerificationMailService`  | 認証コード通知メールの内容構成         |
+| Mailpit                    | 開発用SMTPサーバーおよびメール閲覧UI   |
 
 ## 3. 開発環境のセットアップ
 
@@ -64,19 +77,19 @@ SMTP_SSL=false
 MAIL_FROM=no-reply@example.com
 ```
 
-| 環境変数 | 開発用初期値 | 説明 |
-| --- | --- | --- |
-| `MAILPIT_SMTP_PORT` | `21025` | ホスト側SMTPポート |
-| `MAILPIT_WEB_PORT` | `28025` | ホスト側Web UIポート |
-| `SMTP_HOST` | `mailpit` | SMTP接続先（Compose内） |
-| `SMTP_PORT` | `1025` | SMTP接続先ポート（Compose内） |
-| `SMTP_USERNAME` | 空 | SMTP認証ユーザー |
-| `SMTP_PASSWORD` | 空 | SMTP認証パスワード |
-| `SMTP_AUTH` | `false` | SMTP認証の有効化 |
-| `SMTP_STARTTLS` | `false` | STARTTLSの有効化 |
-| `SMTP_STARTTLS_REQUIRED` | `false` | STARTTLSの必須化 |
-| `SMTP_SSL` | `false` | 暗黙的TLSの有効化 |
-| `MAIL_FROM` | `no-reply@example.com` | メール送信元アドレス |
+| 環境変数                 | 開発用初期値           | 説明                          |
+| ------------------------ | ---------------------- | ----------------------------- |
+| `MAILPIT_SMTP_PORT`      | `21025`                | ホスト側SMTPポート            |
+| `MAILPIT_WEB_PORT`       | `28025`                | ホスト側Web UIポート          |
+| `SMTP_HOST`              | `mailpit`              | SMTP接続先（Compose内）       |
+| `SMTP_PORT`              | `1025`                 | SMTP接続先ポート（Compose内） |
+| `SMTP_USERNAME`          | 空                     | SMTP認証ユーザー              |
+| `SMTP_PASSWORD`          | 空                     | SMTP認証パスワード            |
+| `SMTP_AUTH`              | `false`                | SMTP認証の有効化              |
+| `SMTP_STARTTLS`          | `false`                | STARTTLSの有効化              |
+| `SMTP_STARTTLS_REQUIRED` | `false`                | STARTTLSの必須化              |
+| `SMTP_SSL`               | `false`                | 暗黙的TLSの有効化             |
+| `MAIL_FROM`              | `no-reply@example.com` | メール送信元アドレス          |
 
 `.env` はGit管理対象外とする。`.env.example` には実際のパスワードを記載しない。
 
@@ -97,11 +110,11 @@ Mailpitのみ起動する場合：
 docker compose up -d mailpit
 ```
 
-| 接続元・用途 | 接続先 |
-| --- | --- |
-| BackendコンテナからのSMTP接続 | `mailpit:1025` |
-| IntelliJ等のホスト側からのSMTP接続 | `127.0.0.1:21025` |
-| Mailpit Web UI | http://localhost:28025 |
+| 接続元・用途                       | 接続先                 |
+| ---------------------------------- | ---------------------- |
+| BackendコンテナからのSMTP接続      | `mailpit:1025`         |
+| IntelliJ等のホスト側からのSMTP接続 | `127.0.0.1:21025`      |
+| Mailpit Web UI                     | http://localhost:28025 |
 
 Mailpitのホスト側ポートは127.0.0.1に限定する。Web UIをインターネットに公開しない。開発用メールに永続化用の名前付きボリュームは追加していないため、データの長期保持は前提としない。
 
@@ -166,19 +179,44 @@ Tsunagu-Workをご利用いただき、ありがとうございます。
 Tsunagu-Work
 ```
 
-5分という記載は認証ポリシーに基づく。実際の有効期限・試行回数・一回限りの使用は後続の認証コード管理機能で実装する。
+認証コードの有効期限はIssue #39で実装した
+RedisのTTLによって管理する。
+
+デフォルトの有効期限は発行時から5分間とする。
+
+認証失敗回数の上限および認証成功時の
+一回限りの使用についてもRedisで管理する。
+
+メール本文に記載される有効期限とRedisのTTLは
+整合性を維持する必要がある。
+
+メール本文の有効期限は現在5分間の固定表記であるため、
+TTL設定を変更する場合はメール本文も変更すること。
 
 ### 5.3 例外処理
 
-| 項目 | 値 |
-| --- | --- |
-| エラーコード | `MAIL_SEND_FAILED` |
-| HTTPステータス（将来のAPI連携時） | 503 Service Unavailable |
-| メッセージ | `Failed to send the email.` |
+| 項目           | 値                          |
+| -------------- | --------------------------- |
+| エラーコード   | `MAIL_SEND_FAILED`          |
+| HTTPステータス | 503 Service Unavailable     |
+| メッセージ     | `Failed to send the email.` |
 
 `MessagingException` または `MailException` を `BusinessException` に変換する。SMTPの生のエラー内容はクライアントに返却しない。
 送信失敗時は例外クラス名のみを警告ログに記録し、本文・認証コード・宛先・SMTP認証情報や元の例外の内容をログ出力しない方針とする。
 本Issueではメール送信用の公開HTTP APIを追加しない。
+
+会員登録APIにおいてDBコミット後に
+MAIL_SEND_FAILEDが発生した場合は、
+AuthServiceでNOT_CONFIRMEDに変換する。
+
+会員情報の作成自体は完了しているため、
+HTTP 201 Createdを返却する。
+
+発行済みのRedis認証情報は削除せず、
+有効期限まで維持する。
+
+メール送信のための独立した公開HTTP APIは
+追加していない。
 
 ## 6. 動作確認
 
@@ -210,12 +248,12 @@ docker compose exec backend printenv SMTP_HOST SMTP_PORT SMTP_AUTH SMTP_STARTTLS
 
 ## 7. テスト
 
-| テストクラス | 種別 | 追加件数 |
-| --- | --- | ---: |
-| MailServiceTest | 単体 | 5 |
-| VerificationMailServiceTest | 単体（パラメータ化を含む） | 10 |
-| MailServiceIntegrationTest | SMTP統合 | 1 |
-| 合計 | | 16 |
+| テストクラス                | 種別                       | 追加件数 |
+| --------------------------- | -------------------------- | -------: |
+| MailServiceTest             | 単体                       |        5 |
+| VerificationMailServiceTest | 単体（パラメータ化を含む） |       10 |
+| MailServiceIntegrationTest  | SMTP統合                   |        1 |
+| 合計                        |                            |       16 |
 
 単体テストではMockを使用し、MIMEの構成、UTF-8、認証コード形式および例外変換を検証する。
 SMTP統合テストではTestcontainersで独立したMailpitを起動し、動的に割り当てられたポートを使用して実際にメールを送受信する。Mailpit REST APIにより宛先・送信元・件名・本文を検証する。SMTPクライアントはテスト内で構成されるため、Spring Bootの自動設定やCompose内の通信とは別の検証となる。
@@ -234,13 +272,13 @@ SMTP統合テストおよび全体ビルドにはDockerが必要である。開�
 
 ## 8. トラブルシューティング
 
-| 症状 | 確認事項 |
-| --- | --- |
-| Web UIに接続できない | `docker compose ps mailpit`、ポート、起動ログ |
-| SMTPに接続できない | ホスト起動とコンテナ起動の接続先の違い |
-| 設定変更が反映されない | `docker compose up -d --build` で再作成 |
-| SMTP認証エラー | SMTP認証方式、接続先、資格情報、TLS設定 |
-| メールが受信されない | 送信処理を実行したか、正しいMailpitを確認しているか |
+| 症状                             | 確認事項                                                |
+| -------------------------------- | ------------------------------------------------------- |
+| Web UIに接続できない             | `docker compose ps mailpit`、ポート、起動ログ           |
+| SMTPに接続できない               | ホスト起動とコンテナ起動の接続先の違い                  |
+| 設定変更が反映されない           | `docker compose up -d --build` で再作成                 |
+| SMTP認証エラー                   | SMTP認証方式、接続先、資格情報、TLS設定                 |
+| メールが受信されない             | 送信処理を実行したか、正しいMailpitを確認しているか     |
 | HealthがUPだがメール送信できない | Mail Health Indicatorは無効のため別途SMTP疎通を確認する |
 
 ```bash
@@ -254,14 +292,83 @@ docker compose logs --tail=100 backend
 
 STARTTLS方式（587番ポート）の例では `SMTP_AUTH=true`、`SMTP_STARTTLS=true`、`SMTP_STARTTLS_REQUIRED=true`、`SMTP_SSL=false` を設定する。暗黙的TLS方式の場合は提供者の指定に従う。資格情報は環境変数または適切なシークレット管理機構から与える。
 
-## 10. 後続課題
+## 10. 会員登録APIとの連携
 
-- SecureRandomによる6桁コードの生成
-- Redisによる検証情報、有効期限、失敗回数の管理
-- 原子的な検証とコードの一回限りの使用
-- 発行・再発行・検証のレート制限
-- メール所有権確認と安全なPENDING会員の有効化
-- DB・Redis・SMTP間の失敗時の整合性と再試行方針
-- 本番環境のSMTP提供者および監視方法の決定
+Issue #43では、会員登録完了後に
+認証メールを自動送信する機能を実装した。
 
-メール認証と不正登録対策が完了するまで、会員登録機能は開発・テスト環境での利用を前提とする。
+### 10.1 処理順序
+
+1. MySQLに会員情報および認証情報を保存する。
+2. トランザクションをコミットする。
+3. Redisによる認証コード発行処理を実行する。
+4. 認証コードのHMACおよびTTLを保存する。
+5. SMTPによる認証メール送信を実行する。
+6. メール送信状態をAPIレスポンスに含める。
+
+### 10.2 開発環境での確認
+
+```bash
+docker compose up -d --build
+```
+
+CSRFトークンを取得した後、
+POST `/api/auth/signup`を実行する。
+
+レスポンスのverificationDeliveryStatusが
+SENTとなったことを確認する。
+
+Mailpit Web UI：
+
+http://localhost:28025
+
+以下の内容を確認する。
+
+- 登録されたメールアドレスへの送信
+- メール送信元
+- 日本語の件名および本文
+- 6桁の認証コード
+- 有効期限の記載
+
+### 10.3 統合テスト
+
+SignupIntegrationTestでは、
+Spring Boot Application Context内で
+MySQL、RedisおよびMailpitを連携する。
+
+実際のSMTP送信とMailpit HTTP APIを利用して、
+認証メールの内容を検証する。
+
+受信した認証コードからHMACを計算し、
+Redisに保存された認証情報との一致を確認する。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.domain.auth.service.SignupIntegrationTest"
+```
+
+SMTP障害についてはJavaMailSenderのSpyを利用し、
+MailSendExceptionを発生させて検証する。
+
+## 11. 後続課題
+
+- メールアドレス認証API
+- 認証コード再送信API
+- 発行・再送信・検証のレート制限
+- PENDING会員の安全な有効化
+- メール送信失敗時の安全な復旧
+- 同時再送信時のメール送信順序への対策
+- 永続的なメール再送信機構の検討
+- 本番環境のSMTP提供者の決定
+- 本番環境の送信上限および配信状況の監視
+
+メール認証および不正登録対策が完了するまでは、
+開発・テスト環境での利用を前提とする。
+
+## 12. 関連ドキュメント
+
+- [会員・認証API設計書](api-design.md)
+- [メール認証コード管理基盤 設計・実装ガイド](email-verification.md)
+- [会員登録・メール認証連携設計書](signup-flow.md)
