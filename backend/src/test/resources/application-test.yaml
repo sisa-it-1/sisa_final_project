@@ -15,6 +15,32 @@ spring:
     redis:
       password: ""
 
+  mail:
+    host: 127.0.0.1
+    port: 1
+    username: ""
+    password: ""
+    test-connection: false
+
+    properties:
+      "[mail.smtp.auth]": false
+      "[mail.smtp.starttls.enable]": false
+      "[mail.smtp.starttls.required]": false
+      "[mail.smtp.ssl.enable]": false
+      "[mail.smtp.connectiontimeout]": 1000
+      "[mail.smtp.timeout]": 1000
+      "[mail.smtp.writetimeout]": 1000
+
+app:
+  mail:
+    from: no-reply@example.com
+
+  auth:
+    email-verification:
+      ttl: 5m
+      max-attempts: 5
+      hmac-secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
 logging:
   level:
     org.flywaydb: INFO
