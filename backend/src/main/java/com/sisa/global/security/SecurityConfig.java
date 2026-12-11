@@ -2,6 +2,7 @@ package com.sisa.global.security;
 
 import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -13,6 +14,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -23,7 +25,8 @@ public class SecurityConfig {
   private final CustomAccessDeniedHandler accessDeniedHandler;
 
   @Bean
-  public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+  public SecurityFilterChain securityFilterChain(
+      HttpSecurity http, AuthRateLimitFilter authRateLimitFilter) throws Exception {
 
     http.csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository()))
         .formLogin(AbstractHttpConfigurer::disable)
@@ -37,6 +40,7 @@ public class SecurityConfig {
                 exception
                     .authenticationEntryPoint(authenticationEntryPoint)
                     .accessDeniedHandler(accessDeniedHandler))
+        .addFilterBefore(authRateLimitFilter, CsrfFilter.class)
         .authorizeHttpRequests(
             authorize ->
                 authorize
@@ -56,6 +60,18 @@ public class SecurityConfig {
                     .authenticated());
 
     return http.build();
+  }
+
+  @Bean
+  public FilterRegistrationBean<AuthRateLimitFilter> authRateLimitFilterRegistration(
+      AuthRateLimitFilter authRateLimitFilter) {
+
+    FilterRegistrationBean<AuthRateLimitFilter> registration =
+        new FilterRegistrationBean<>(authRateLimitFilter);
+
+    registration.setEnabled(false);
+
+    return registration;
   }
 
   @Bean

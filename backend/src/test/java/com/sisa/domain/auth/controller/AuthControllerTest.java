@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
@@ -19,15 +20,13 @@ import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
-import com.sisa.global.security.CustomAccessDeniedHandler;
-import com.sisa.global.security.CustomAuthenticationEntryPoint;
-import com.sisa.global.security.SecurityConfig;
-import com.sisa.global.security.SecurityErrorResponseWriter;
+import com.sisa.global.security.*;
 import java.time.LocalDateTime;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -41,16 +40,21 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
-  GlobalExceptionHandler.class
+  GlobalExceptionHandler.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class
 })
 @DisplayName("会員・認証APIテスト")
 class AuthControllerTest {
@@ -86,6 +90,8 @@ class AuthControllerTest {
   @Autowired private MockMvc mockMvc;
 
   @MockitoBean private AuthService authService;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
 
   @ParameterizedTest
   @EnumSource(VerificationDeliveryStatus.class)
