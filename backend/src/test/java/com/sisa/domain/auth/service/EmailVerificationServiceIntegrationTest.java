@@ -7,6 +7,7 @@ import com.sisa.domain.auth.config.EmailVerificationProperties;
 import com.sisa.domain.auth.repository.EmailVerificationRepository;
 import com.sisa.domain.auth.verification.VerificationCodeGenerator;
 import com.sisa.domain.auth.verification.VerificationCodeHasher;
+import com.sisa.domain.auth.verification.VerificationResendResult;
 import com.sisa.domain.auth.verification.VerificationResult;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -37,7 +38,9 @@ class EmailVerificationServiceIntegrationTest {
   private static final int REDIS_PORT = 6379;
 
   private static final String KEY_PREFIX = "auth:email-verification:";
+  private static final String COOLDOWN_KEY_PREFIX = "auth:email-verification:cooldown:";
 
+  private static final String RESEND_COUNT_KEY_PREFIX = "auth:email-verification:resend-count:";
   private static final String SECRET = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
   private static final Duration TTL = Duration.ofMinutes(5);
@@ -91,7 +94,7 @@ class EmailVerificationServiceIntegrationTest {
 
   @AfterEach
   void cleanUp() {
-    redisTemplate.delete(createKey(userId));
+    deleteVerificationKeys(userId);
   }
 
   @AfterAll
@@ -244,6 +247,7 @@ class EmailVerificationServiceIntegrationTest {
   @Test
   @DisplayName("認証コードの再発行により旧コードが無効化される")
   void invalidatesOldCodeWhenReissued() {
+
     String oldCode = verificationService.issueCode(userId);
 
     verificationService.verifyCode(userId, differentCode(oldCode));
@@ -252,9 +256,14 @@ class EmailVerificationServiceIntegrationTest {
 
     redisTemplate.expire(key, Duration.ofSeconds(30));
 
-    String newCode = verificationService.issueCode(userId);
+    redisTemplate.delete(createCooldownKey(userId));
 
-    assertThat(newCode).isNotEqualTo(oldCode);
+    String newCode = differentCode(oldCode);
+
+    VerificationResendResult result =
+        verificationRepository.resend(userId, codeHasher.hash(userId, newCode));
+
+    assertThat(result).isEqualTo(VerificationResendResult.SUCCESS);
 
     assertThat(redisTemplate.opsForHash().get(key, "codeHash"))
         .isEqualTo(codeHasher.hash(userId, newCode));
@@ -271,8 +280,9 @@ class EmailVerificationServiceIntegrationTest {
   }
 
   @Test
-  @DisplayName("同じ認証コードの再発行では失敗回数と有効期限が初期化されない")
+  @DisplayName("同じ認証コードの再発行では認証情報が変更されない")
   void rejectsReissuingIdenticalCode() {
+
     String code = verificationService.issueCode(userId);
 
     verificationService.verifyCode(userId, differentCode(code));
@@ -281,15 +291,22 @@ class EmailVerificationServiceIntegrationTest {
 
     redisTemplate.expire(key, Duration.ofSeconds(30));
 
+    redisTemplate.delete(createCooldownKey(userId));
+
     String codeHash = codeHasher.hash(userId, code);
 
-    assertThat(verificationRepository.save(userId, codeHash)).isFalse();
+    assertThat(verificationRepository.resend(userId, codeHash))
+        .isEqualTo(VerificationResendResult.DUPLICATE_CODE);
 
     assertThat(redisTemplate.opsForHash().get(key, "codeHash")).isEqualTo(codeHash);
 
     assertThat(redisTemplate.opsForHash().get(key, "attempts")).isEqualTo("1");
 
     assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(1L, 30_000L);
+
+    assertThat(redisTemplate.hasKey(createCooldownKey(userId))).isFalse();
+
+    assertThat(redisTemplate.hasKey(createResendCountKey(userId))).isFalse();
   }
 
   @Test
@@ -368,6 +385,249 @@ class EmailVerificationServiceIntegrationTest {
         .isEqualTo(VerificationResult.ATTEMPTS_EXCEEDED);
   }
 
+  @Test
+  @DisplayName("初回発行時に再発行間隔が設定される")
+  void setsCooldownOnInitialIssue() {
+
+    verificationService.issueCode(userId);
+
+    String cooldownKey = createCooldownKey(userId);
+
+    assertThat(redisTemplate.opsForValue().get(cooldownKey)).isEqualTo("1");
+
+    assertThat(redisTemplate.getExpire(cooldownKey, TimeUnit.MILLISECONDS))
+        .isBetween(55_000L, 60_000L);
+
+    assertThat(redisTemplate.hasKey(createResendCountKey(userId))).isFalse();
+  }
+
+  @Test
+  @DisplayName("初回発行処理は既存の認証情報を上書きしない")
+  void preventsInitialIssueFromOverwritingCode() {
+
+    String code = verificationService.issueCode(userId);
+
+    String anotherCode = differentCode(code);
+
+    String key = createKey(userId);
+
+    assertThat(verificationRepository.save(userId, codeHasher.hash(userId, anotherCode))).isFalse();
+
+    assertThat(redisTemplate.opsForHash().get(key, "codeHash"))
+        .isEqualTo(codeHasher.hash(userId, code));
+  }
+
+  @Test
+  @DisplayName("再発行間隔の制限中は再発行できない")
+  void rejectsResendDuringCooldown() {
+
+    String code = verificationService.issueCode(userId);
+
+    String anotherCode = differentCode(code);
+
+    String key = createKey(userId);
+
+    verificationService.verifyCode(userId, anotherCode);
+
+    Map<Object, Object> before = redisTemplate.opsForHash().entries(key);
+
+    Long ttlBefore = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+
+    String cooldownKey = createCooldownKey(userId);
+
+    Long cooldownBefore = redisTemplate.getExpire(cooldownKey, TimeUnit.MILLISECONDS);
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, anotherCode)))
+        .isEqualTo(VerificationResendResult.COOLDOWN);
+
+    assertThat(redisTemplate.opsForHash().entries(key)).isEqualTo(before);
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(ttlBefore);
+
+    assertThat(redisTemplate.getExpire(cooldownKey, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(cooldownBefore);
+
+    assertThat(redisTemplate.hasKey(createResendCountKey(userId))).isFalse();
+  }
+
+  @Test
+  @DisplayName("初回再発行時に再発行回数と制限期間が設定される")
+  void createsResendCountOnFirstResend() {
+
+    String code = verificationService.issueCode(userId);
+
+    redisTemplate.delete(createCooldownKey(userId));
+
+    String anotherCode = differentCode(code);
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, anotherCode)))
+        .isEqualTo(VerificationResendResult.SUCCESS);
+
+    String countKey = createResendCountKey(userId);
+
+    assertThat(redisTemplate.opsForValue().get(countKey)).isEqualTo("1");
+
+    assertThat(redisTemplate.getExpire(countKey, TimeUnit.MILLISECONDS))
+        .isBetween(3_590_000L, 3_600_000L);
+
+    assertThat(redisTemplate.getExpire(createCooldownKey(userId), TimeUnit.MILLISECONDS))
+        .isBetween(55_000L, 60_000L);
+  }
+
+  @Test
+  @DisplayName("最大再発行回数に達した場合は再発行できない")
+  void rejectsResendAfterMaximumCount() {
+
+    String code = verificationService.issueCode(userId);
+
+    for (int i = 0; i < 3; i++) {
+
+      redisTemplate.delete(createCooldownKey(userId));
+
+      code = differentCode(code);
+
+      assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, code)))
+          .isEqualTo(VerificationResendResult.SUCCESS);
+    }
+
+    redisTemplate.delete(createCooldownKey(userId));
+
+    String countKey = createResendCountKey(userId);
+
+    Map<Object, Object> before = redisTemplate.opsForHash().entries(createKey(userId));
+
+    String rejectedCode = differentCode(code);
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, rejectedCode)))
+        .isEqualTo(VerificationResendResult.LIMIT_EXCEEDED);
+
+    assertThat(redisTemplate.opsForValue().get(countKey)).isEqualTo("3");
+
+    assertThat(redisTemplate.opsForHash().entries(createKey(userId))).isEqualTo(before);
+
+    assertThat(redisTemplate.hasKey(createCooldownKey(userId))).isFalse();
+  }
+
+  @Test
+  @DisplayName("再発行によって回数制限の有効期限は延長されない")
+  void doesNotExtendResendWindow() {
+
+    String firstCode = verificationService.issueCode(userId);
+
+    redisTemplate.delete(createCooldownKey(userId));
+
+    String secondCode = differentCode(firstCode);
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, secondCode)))
+        .isEqualTo(VerificationResendResult.SUCCESS);
+
+    String countKey = createResendCountKey(userId);
+
+    redisTemplate.expire(countKey, Duration.ofMinutes(30));
+
+    redisTemplate.delete(createCooldownKey(userId));
+
+    String thirdCode = differentCode(secondCode);
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, thirdCode)))
+        .isEqualTo(VerificationResendResult.SUCCESS);
+
+    assertThat(redisTemplate.opsForValue().get(countKey)).isEqualTo("2");
+
+    assertThat(redisTemplate.getExpire(countKey, TimeUnit.MILLISECONDS)).isBetween(1L, 1_800_000L);
+  }
+
+  @Test
+  @DisplayName("認証情報が削除されても再発行回数制限は維持される")
+  void keepsResendCountAfterVerificationDataDeletion() {
+
+    String code = verificationService.issueCode(userId);
+
+    for (int i = 0; i < 3; i++) {
+
+      redisTemplate.delete(createCooldownKey(userId));
+
+      code = differentCode(code);
+
+      assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, code)))
+          .isEqualTo(VerificationResendResult.SUCCESS);
+    }
+
+    redisTemplate.delete(createKey(userId));
+    redisTemplate.delete(createCooldownKey(userId));
+
+    assertThat(redisTemplate.hasKey(createKey(userId))).isFalse();
+
+    assertThat(verificationRepository.resend(userId, codeHasher.hash(userId, "123456")))
+        .isEqualTo(VerificationResendResult.LIMIT_EXCEEDED);
+
+    assertThat(redisTemplate.opsForValue().get(createResendCountKey(userId))).isEqualTo("3");
+
+    assertThat(redisTemplate.hasKey(createKey(userId))).isFalse();
+  }
+
+  @Test
+  @DisplayName("同時再発行リクエストでは1件のみ成功する")
+  void allowsOnlyOneConcurrentResend() throws Exception {
+
+    String initialCode = verificationService.issueCode(userId);
+
+    redisTemplate.delete(createCooldownKey(userId));
+
+    String newCode = differentCode(initialCode);
+
+    String codeHash = codeHasher.hash(userId, newCode);
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+
+    CountDownLatch ready = new CountDownLatch(2);
+
+    CountDownLatch start = new CountDownLatch(1);
+
+    try {
+
+      List<Future<VerificationResendResult>> futures = new ArrayList<>();
+
+      for (int i = 0; i < 2; i++) {
+
+        futures.add(
+            executor.submit(
+                () -> {
+                  ready.countDown();
+
+                  if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Concurrent resend start timed out.");
+                  }
+
+                  return verificationRepository.resend(userId, codeHash);
+                }));
+      }
+
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+
+      start.countDown();
+
+      List<VerificationResendResult> results = new ArrayList<>();
+
+      for (Future<VerificationResendResult> future : futures) {
+        results.add(future.get(10, TimeUnit.SECONDS));
+      }
+
+      assertThat(results)
+          .containsExactlyInAnyOrder(
+              VerificationResendResult.SUCCESS, VerificationResendResult.COOLDOWN);
+
+      assertThat(redisTemplate.opsForValue().get(createResendCountKey(userId))).isEqualTo("1");
+
+    } finally {
+      start.countDown();
+      executor.shutdownNow();
+    }
+  }
+
   private List<VerificationResult> runConcurrentVerifications(String code, int requestCount)
       throws Exception {
 
@@ -417,5 +677,18 @@ class EmailVerificationServiceIntegrationTest {
 
   private static String differentCode(String code) {
     return "000000".equals(code) ? "000001" : "000000";
+  }
+
+  private static String createCooldownKey(long userId) {
+    return COOLDOWN_KEY_PREFIX + userId;
+  }
+
+  private static String createResendCountKey(long userId) {
+    return RESEND_COUNT_KEY_PREFIX + userId;
+  }
+
+  private static void deleteVerificationKeys(long userId) {
+    redisTemplate.delete(
+        List.of(createKey(userId), createCooldownKey(userId), createResendCountKey(userId)));
   }
 }
