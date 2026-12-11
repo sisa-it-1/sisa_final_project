@@ -24,6 +24,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -68,7 +69,7 @@ import org.testcontainers.utility.DockerImageName;
 class SignupIntegrationTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
-
+  private static final String VERIFY_EMAIL_URL = "/api/auth/verify-email";
   private static final String MAILPIT_IMAGE = "ghcr.io/axllent/mailpit:v1.33.1";
 
   private static final int SMTP_PORT = 1025;
@@ -292,6 +293,86 @@ class SignupIntegrationTest {
     assertThat(findReceivedMails()).isEmpty();
   }
 
+  @Test
+  @DisplayName("会員登録から認証メール受信およびメール認証完了まで正常に実行できる")
+  void completesSignupAndEmailVerification() throws Exception {
+
+    performSignup(email)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"));
+
+    User pendingUser = userRepository.findByEmail(email).orElseThrow();
+
+    long userId = pendingUser.getId();
+
+    assertPendingUserAndCredential(userId);
+
+    String key = createRedisKey(userId);
+
+    assertThat(redisTemplate.hasKey(key)).isTrue();
+
+    List<ReceivedMail> receivedMails = awaitReceivedMails();
+
+    assertThat(receivedMails).hasSize(1);
+
+    ReceivedMail receivedMail = receivedMails.getFirst();
+
+    assertThat(receivedMail.recipients()).containsExactly(email);
+
+    assertThat(receivedMail.subject()).isEqualTo(MAIL_SUBJECT);
+
+    String verificationCode = extractVerificationCode(receivedMail.body());
+
+    assertThat(verificationCode).matches("[0-9]{6}");
+
+    assertThat(redisTemplate.opsForHash().get(key, "codeHash"))
+        .isEqualTo(codeHasher.hash(userId, verificationCode));
+
+    performEmailVerification(verificationCode)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.email").value(email))
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andExpect(jsonPath("$.emailVerifiedAt").isNotEmpty())
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath());
+
+    User activeUser = userRepository.findById(userId).orElseThrow();
+
+    assertThat(activeUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+    assertThat(activeUser.getEmailVerifiedAt()).isNotNull();
+
+    assertThat(redisTemplate.hasKey(key)).isFalse();
+
+    LocalCredential credential = localCredentialRepository.findById(userId).orElseThrow();
+
+    assertThat(passwordEncoder.matches(RAW_PASSWORD, credential.getPasswordHash())).isTrue();
+
+    LocalDateTime originalVerifiedAt = activeUser.getEmailVerifiedAt();
+
+    performEmailVerification(verificationCode)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("AUTH_EMAIL_VERIFICATION_FAILED"));
+
+    User verifiedUser = userRepository.findById(userId).orElseThrow();
+
+    assertThat(verifiedUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+    assertThat(verifiedUser.getEmailVerifiedAt()).isEqualTo(originalVerifiedAt);
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+
+    assertThat(findReceivedMails()).extracting(ReceivedMail::id).containsExactly(receivedMail.id());
+  }
+
   private ResultActions performSignup(String requestedEmail) throws Exception {
 
     String request =
@@ -306,6 +387,25 @@ class SignupIntegrationTest {
 
     return mockMvc.perform(
         post(SIGNUP_URL)
+            .with(csrf().asHeader())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(request));
+  }
+
+  private ResultActions performEmailVerification(String verificationCode) throws Exception {
+
+    String request =
+        """
+        {
+          "email": "%s",
+          "password": "%s",
+          "code": "%s"
+        }
+        """
+            .formatted(email, RAW_PASSWORD, verificationCode);
+
+    return mockMvc.perform(
+        post(VERIFY_EMAIL_URL)
             .with(csrf().asHeader())
             .contentType(MediaType.APPLICATION_JSON)
             .content(request));
