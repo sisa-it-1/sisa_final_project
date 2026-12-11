@@ -1,0 +1,30 @@
+package com.sisa.domain.report.repository;
+
+import com.sisa.domain.report.entity.ReportAttachment;
+import com.sisa.domain.report.entity.ReportAttachmentStatus;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** 업무 보고서 첨부파일의 저장 및 조회를 담당하는 Repository. */
+public interface ReportAttachmentRepository extends JpaRepository<ReportAttachment, Long> {
+
+  // 회사 ID와 첨부파일 ID를 기준으로 특정 첨부파일을 조회한다.
+  Optional<ReportAttachment> findByTenantIdAndId(Long tenantId, Long id);
+
+  // 특정 보고서에 연결된 전체 첨부파일을 조회한다.
+  List<ReportAttachment> findAllByTenantIdAndAssignmentIdAndReportIdOrderByIdAsc(
+      Long tenantId, Long assignmentId, Long reportId);
+
+  // 특정 사용자가 특정 업무에 임시 업로드한 첨부파일을 조회한다.
+  List<ReportAttachment> findAllByTenantIdAndAssignmentIdAndUploadedByAndStatus(
+      Long tenantId, Long assignmentId, Long uploadedBy, ReportAttachmentStatus status);
+
+  // 유효기간이 지난 임시 첨부파일을 조회한다.
+  List<ReportAttachment> findAllByStatusAndExpiresAtLessThanEqual(
+      ReportAttachmentStatus status, LocalDateTime now);
+
+  // 특정 저장 키가 이미 등록되어 있는지 확인한다.
+  boolean existsByStorageKey(String storageKey);
+}
