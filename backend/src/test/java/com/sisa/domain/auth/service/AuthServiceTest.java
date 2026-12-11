@@ -9,12 +9,15 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
+import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.mail.error.MailErrorCode;
+import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,10 +45,12 @@ class AuthServiceTest {
 
   @Mock private VerificationMailService verificationMailService;
 
+  @Mock private EmailVerificationTransactionService emailVerificationTransactionService;
+
   @InjectMocks private AuthService authService;
 
   @Test
-  @DisplayName("会員登録後に認証コードを発行してメールを送信する")
+  @DisplayName("会員・認証サービス単体テスト")
   void signsUpAndSendsVerificationEmail() {
 
     SignupRequest request = new SignupRequest("  USER@EXAMPLE.COM  ", RAW_PASSWORD, "  テストユーザー  ");
@@ -222,6 +227,61 @@ class AuthServiceTest {
     doThrow(failure).when(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
 
     assertThatThrownBy(() -> authService.signup(request)).isSameAs(failure);
+  }
+
+  @Test
+  @DisplayName("メールアドレス認証処理をトランザクションサービスに委譲する")
+  void delegatesEmailVerification() {
+
+    VerifyEmailRequest request = new VerifyEmailRequest(EMAIL, RAW_PASSWORD, VERIFICATION_CODE);
+
+    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 10, 23, 45, 12);
+
+    VerifyEmailResponse expected =
+        new VerifyEmailResponse(USER_ID, EMAIL, UserStatus.ACTIVE, verifiedAt);
+
+    when(emailVerificationTransactionService.verifyEmail(request)).thenReturn(expected);
+
+    VerifyEmailResponse response = authService.verifyEmail(request);
+
+    assertThat(response).isSameAs(expected);
+
+    verify(emailVerificationTransactionService).verifyEmail(request);
+
+    verifyNoInteractions(
+        signupTransactionService, emailVerificationService, verificationMailService);
+  }
+
+  @Test
+  @DisplayName("メールアドレス認証時のビジネス例外をそのまま送出する")
+  void propagatesEmailVerificationBusinessException() {
+
+    VerifyEmailRequest request = new VerifyEmailRequest(EMAIL, RAW_PASSWORD, VERIFICATION_CODE);
+
+    BusinessException failure = new BusinessException(AuthErrorCode.VERIFICATION_CODE_INVALID);
+
+    when(emailVerificationTransactionService.verifyEmail(request)).thenThrow(failure);
+
+    assertThatThrownBy(() -> authService.verifyEmail(request)).isSameAs(failure);
+
+    verifyNoInteractions(
+        signupTransactionService, emailVerificationService, verificationMailService);
+  }
+
+  @Test
+  @DisplayName("メールアドレス認証時の予期しない例外をそのまま送出する")
+  void propagatesUnexpectedEmailVerificationFailure() {
+
+    VerifyEmailRequest request = new VerifyEmailRequest(EMAIL, RAW_PASSWORD, VERIFICATION_CODE);
+
+    IllegalStateException failure = new IllegalStateException("Unexpected verification failure.");
+
+    when(emailVerificationTransactionService.verifyEmail(request)).thenThrow(failure);
+
+    assertThatThrownBy(() -> authService.verifyEmail(request)).isSameAs(failure);
+
+    verifyNoInteractions(
+        signupTransactionService, emailVerificationService, verificationMailService);
   }
 
   private SignupRequest createSignupRequest() {

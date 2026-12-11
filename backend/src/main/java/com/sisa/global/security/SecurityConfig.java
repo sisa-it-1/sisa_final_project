@@ -48,6 +48,8 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/auth/signup")
                     .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/verify-email")
+                    .permitAll()
                     .anyRequest()
                     .authenticated());
 

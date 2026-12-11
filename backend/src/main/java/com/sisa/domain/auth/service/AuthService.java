@@ -1,7 +1,9 @@
 package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
+import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.mail.error.MailErrorCode;
@@ -21,6 +23,7 @@ public class AuthService {
   private final SignupTransactionService signupTransactionService;
   private final EmailVerificationService emailVerificationService;
   private final VerificationMailService verificationMailService;
+  private final EmailVerificationTransactionService emailVerificationTransactionService;
 
   @Transactional(propagation = Propagation.NEVER)
   public SignupResponse signup(SignupRequest request) {
@@ -32,6 +35,12 @@ public class AuthService {
 
     return new SignupResponse(
         result.userId(), result.email(), result.displayName(), result.status(), deliveryStatus);
+  }
+
+  @Transactional(propagation = Propagation.NEVER)
+  public VerifyEmailResponse verifyEmail(VerifyEmailRequest request) {
+
+    return emailVerificationTransactionService.verifyEmail(request);
   }
 
   private VerificationDeliveryStatus sendVerificationEmail(long userId, String email) {
