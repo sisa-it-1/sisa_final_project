@@ -12,7 +12,8 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | バックエンド       | Java（Eclipse Temurin）   | 25.0.5.1+2 LTS                  |
 | バックエンド       | Spring Boot               | 4.1.3                           |
 | バックエンド       | Spring Data JPA / Lombok  | Spring Bootの依存関係管理に準拠 |
-| フロントエンド     | Node.js                   | 24 LTS                          |
+| バックエンド       | Gradle Wrapper            | 9.9.3                           |
+| フロントエンド     | Node.js                   | 26.15.0 LTS                     |
 | フロントエンド     | React / Vite / Axios      | `frontend/package.json` 参照    |
 | データベース       | MySQL                     | 8.4 LTS                         |
 | インフラ           | Docker / Docker Compose   | —                               |
@@ -28,7 +29,25 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
 | インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
-Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Bootのバージョンは `backend/build.gradle` で管理します。実際に使用するバージョンは各設定ファイルを参照してください。
+Javaのビルド用・実行用イメージは
+`backend/Dockerfile`で管理します。
+
+Spring Bootのバージョンは`backend/build.gradle`、
+Gradleのバージョンは
+`backend/gradle/wrapper/gradle-wrapper.properties`で管理します。
+
+Node.jsのバージョンはプロジェクトルートの`.nvmrc`、
+Docker環境では`frontend/Dockerfile`で管理します。
+
+GitHub Actionsでは`.nvmrc`を参照し、
+ローカル開発環境とCI環境のバージョンを統一します。
+
+フロントエンドの依存関係については、
+`frontend/package.json`および
+`frontend/package-lock.json`を参照してください。
+
+Docker Composeで使用する各サービスのバージョンは、
+`compose.yaml`で管理します。
 
 ## セキュリティ・依存関係の管理
 
@@ -38,21 +57,47 @@ Javaのビルド用・実行用イメージは `backend/Dockerfile`、Spring Boo
 
 ### 更新履歴
 
-| 更新日     | 対象            | 更新内容                              | 関連Issue                                                      |
-| ---------- | --------------- | ------------------------------------- | -------------------------------------------------------------- |
-| 2026-11-30 | Eclipse Temurin | 25.0.5.1+2へのセキュリティパッチ適用  | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
-| 2026-11-30 | Spring Boot     | 4.1.2 → 4.1.3へのパッチバージョン更新 | [#2](https://github.com/sisa-it-1/sisa_final_project/issues/2) |
+| 更新日     | 対象                        | 更新内容                                         | 関連Issue・PR |
+| ---------- | --------------------------- | ------------------------------------------------ | ------------- |
+| 2026-11-30 | Eclipse Temurin             | 25.0.5.1+2へのセキュリティパッチ適用             | #2            |
+| 2026-11-30 | Spring Boot                 | 4.1.2 → 4.1.3                                    | #2            |
+| 2026-12-10 | Gradle Wrapper              | 9.8.2 → 9.9.3                                    | #18、#46      |
+| 2026-12-10 | Nginx                       | 1.30.6-alpine → 1.31.0-alpine                    | #14、#46      |
+| 2026-12-10 | ESLint                      | 10.15.0 → 10.16.0                                | #17、#46      |
+| 2026-12-10 | @vitejs/plugin-react        | 6.3.0 → 6.3.1                                    | #19、#46      |
+| 2026-12-10 | eslint-plugin-react-refresh | 0.5.7 → 0.5.8                                    | #21、#46      |
+| 2026-12-10 | Node.js                     | 24 LTS → 26.15.0 LTS                             | #46           |
+| 2026-12-10 | Docker Compose              | Backend Health Checkおよびサービス起動順序の改善 | #46           |
 
-今回の更新では、ローカル開発環境に加え、Dockerのビルド用JDKおよび実行用JREイメージも更新しました。
+### 2026-11-30の更新
 
-以下の動作確認を実施しました。
+ローカル開発環境に加え、
+Dockerのビルド用JDKおよび実行用JREイメージを更新しました。
 
-- ローカル環境でのGradleビルド・テスト
-- Dockerイメージの再ビルド
-- コンテナ内のJavaバージョン確認
-- Spring Bootの正常起動
-- MySQLとの接続確認
-- ヘルスチェックAPIの正常動作（HTTP 200 / UP）
+Gradleビルド、テスト、Dockerイメージの再ビルド、
+MySQL接続およびHealth Checkを確認しました。
+
+### 2026-12-10の更新
+
+Dependabotによる複数の依存関係更新を反映しました。
+
+また、以下の開発環境改善を行いました。
+
+- Node.jsのバージョンを26.15.0 LTSに統一
+- .nvmrcによるNode.jsバージョン管理
+- GitHub Actionsでの.nvmrc参照
+- Backend Runtimeイメージへのcurl追加
+- Spring Boot Actuatorを利用したBackend Health Check
+- Nginxの起動条件の改善
+- Docker Compose環境の動作検証
+- 既存の会員登録・メール認証連携機能の動作検証
+
+Spring BootおよびRedisのバージョン更新については、
+既存機能への影響を考慮し、今回は保留しています。
+
+詳細については以下のドキュメントを参照してください。
+
+- [依存関係更新・開発環境検証報告書（2026-12-10）](docs/maintenance/dependency-update-2026-12-10.md)
 
 ### セキュリティ情報の確認先
 
@@ -88,7 +133,10 @@ Docker Composeを使用して、以下のサービスを起動します。
 
 Dockerでビルド・実行する場合、ホスト側へのJDK・Node.js・MySQLのインストールは不要です。
 
-IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・Node.js 24を用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+IDEでのJava開発やローカルでのnpm操作を行う場合は、別途JDK 25・26.15.0 LTSを用意してください。JDKは技術スタックに記載したセキュリティパッチ適用済みのバージョンを推奨します。
+
+Node.jsのバージョンは、プロジェクトルートの
+`.nvmrc`で管理します。
 
 以下のコマンドは、macOS・Linuxのターミナル、またはWindowsのGit Bashで実行します。
 
@@ -207,26 +255,52 @@ Backendコンテナへ渡されるため、追加設定は不要です。
 
 #### 3. Dockerを起動して、全サービスを立ち上げる
 
-Docker Desktopを使用する場合は、先にアプリを起動してください。
+Docker Desktopを使用する場合は、
+先にアプリを起動してください。
 
 ```bash
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
 ```
 
-初回はイメージと依存ライブラリのダウンロードに時間がかかります。
+初回はイメージと依存ライブラリのダウンロードに
+時間がかかる場合があります。
+
+`--wait`オプションを使用することで、
+各サービスが起動し、Health Checkが設定されている
+サービスが正常状態になるまで待機します。
 
 起動後、以下の状態を確認してください。
 
-| サービス | 確認する状態                                  |
-| -------- | --------------------------------------------- |
-| mysql    | healthy                                       |
-| frontend | healthy                                       |
-| backend  | Up。アプリケーションの準備完了は次のAPIで確認 |
-| nginx    | Up                                            |
-| redis    | healthy                                       |
-| mailpit  | Up                                            |
+| サービス | 確認する状態      |
+| -------- | ----------------- |
+| mysql    | healthy           |
+| redis    | healthy           |
+| backend  | healthy           |
+| frontend | healthy           |
+| mailpit  | running / healthy |
+| nginx    | running           |
+
+BackendはMySQLおよびRedisのHealth Checkが
+正常になった後に起動します。
+
+NginxはBackendおよびFrontendのHealth Checkが
+正常になった後に起動します。
+
+正常に起動しない場合は、
+以下のコマンドでコンテナの状態およびログを確認してください。
+
+```bash
+docker compose ps -a
+docker compose logs --tail=100 backend
+docker compose logs --tail=100 frontend
+docker compose logs --tail=100 nginx
+```
+
+既存のMySQLおよびRedisのデータを維持するため、
+通常の再起動や再ビルドでは
+`docker compose down -v`を実行しないでください。
 
 #### 4. API接続を確認する
 
@@ -247,6 +321,67 @@ API・DBの状態：UP
 ```
 
 通常の開発・動作確認には、Nginx経由の `28080` 番ポートを使用します。
+
+### サービス起動順序
+
+Docker Composeのdepends_onおよびHealth Checkによって、
+各サービスの起動条件を管理しています。
+
+```mermaid
+flowchart TD
+    M["MySQL"] -->|healthy| B["Backend"]
+    R["Redis"] -->|healthy| B
+
+    B -->|healthy| N["Nginx"]
+    F["Frontend"] -->|healthy| N
+
+    P["Mailpit"]
+
+    N --> U["Client"]
+```
+
+Mailpitは独立したサービスとして起動します。
+
+BackendはSMTP障害が発生した場合でも、
+会員情報の登録および障害処理を行う設計であるため、
+Mailpitを必須の起動依存関係には含めていません。
+
+### Health Check
+
+| サービス | 確認方法                     |
+| -------- | ---------------------------- |
+| MySQL    | SELECT 1                     |
+| Redis    | 認証付きPING                 |
+| Backend  | Spring Boot Actuator         |
+| Frontend | Node.js fetchによるHTTP接続  |
+| Mailpit  | HTTP Ready Endpoint          |
+| Nginx    | nginx -tおよび実際のHTTP接続 |
+
+BackendのHealth Checkでは、
+コンテナ内部から以下のエンドポイントにアクセスします。
+
+```text
+http://127.0.0.1:8080/actuator/health
+```
+
+Spring Boot ActuatorのHTTP応答を利用して、
+アプリケーションの状態を確認します。
+
+Backend Runtimeイメージには、
+HTTP Health Checkを実行するためのcurlを追加しています。
+
+アプリケーションは引き続き
+非rootユーザー（UID/GID: 10001）で実行します。
+
+なお、depends_onによる起動順序制御は、
+サービスの起動時に適用されます。
+
+実行中にBackendがunhealthyになった場合に、
+Nginxが自動停止することを保証するものではありません。
+
+Health Checkの失敗だけでコンテナが
+自動再起動するわけではないため、
+障害時にはログやコンテナの状態を確認してください。
 
 ## 接続先
 
@@ -293,17 +428,24 @@ Axiosの共通設定は `frontend/src/api/client.js` にあります。
 
 ## 日常の操作
 
-| 操作                                 | コマンド                                    |
-| ------------------------------------ | ------------------------------------------- |
-| 起動                                 | `docker compose up -d`                      |
-| ビルドして起動                       | `docker compose up -d --build`              |
-| 状態確認                             | `docker compose ps`                         |
-| 一時停止                             | `docker compose stop`                       |
-| コンテナとネットワークを削除して終了 | `docker compose down`                       |
-| 全サービスのログ確認                 | `docker compose logs --tail=100 -f`         |
-| バックエンドのログ確認               | `docker compose logs --tail=100 -f backend` |
-| Nginxのログ確認                      | `docker compose logs --tail=100 -f nginx`   |
-| コンテナ内のJavaバージョン確認       | `docker compose exec backend java -version` |
+| 操作                                 | コマンド                                           |
+| ------------------------------------ | -------------------------------------------------- |
+| 起動                                 | `docker compose up -d`                             |
+| ビルドして起動                       | `docker compose up -d --build`                     |
+| 状態確認                             | `docker compose ps`                                |
+| 一時停止                             | `docker compose stop`                              |
+| コンテナとネットワークを削除して終了 | `docker compose down`                              |
+| 全サービスのログ確認                 | `docker compose logs --tail=100 -f`                |
+| バックエンドのログ確認               | `docker compose logs --tail=100 -f backend`        |
+| Nginxのログ確認                      | `docker compose logs --tail=100 -f nginx`          |
+| コンテナ内のJavaバージョン確認       | `docker compose exec backend java -version`        |
+| 全サービスの起動および正常状態の待機 | `docker compose up -d --wait --wait-timeout 180`   |
+| Backend Health Check                 | `curl -i http://localhost:28081/actuator/health`   |
+| Nginx経由のHealth Check              | `curl -i http://localhost:28080/api/health`        |
+| Node.jsバージョン確認                | `docker compose exec frontend node --version`      |
+| Nginxバージョン確認                  | `docker compose exec nginx nginx -v`               |
+| Nginx設定確認                        | `docker compose exec nginx nginx -t`               |
+| Redisバージョン確認                  | `docker compose exec redis redis-server --version` |
 
 ログ表示は `Ctrl + C` で終了できます。ログ表示を終了しても、コンテナは停止しません。
 
@@ -624,11 +766,12 @@ IDEの設定に関係なく、最終的なコードフォーマットの
 
 ### フロントエンドCI
 
-- Node.js 24による実行環境の構築
+- Node.js 26による実行環境の構築
 - npm ciによる依存関係のインストール
 - npm auditによる脆弱性チェック
 - ESLintによるコードチェック
 - Viteによるビルド
+- `.nvmrc`に基づくNode.js実行環境の構築
 
 ### CIの実行タイミング
 
@@ -696,6 +839,12 @@ GitHub Rulesetsを利用してブランチ保護ルールを設定していま�
 - 通常のライブラリ更新ではメジャーバージョンの更新を除外する。
 - 更新内容およびCIの実行結果を確認してからマージする。
 - Pull Requestの自動マージは行わない。
+- 複数の依存関係を更新した場合は、更新後のシステム全体の動作を確認する。
+- Dockerイメージの更新時には、CIに加えて実際のコンテナ起動を確認する。
+- データベースおよびRedisの更新時には、開発環境とTestcontainersのバージョンを可能な限り統一する。
+- Node.jsの更新時には、.nvmrc、DockerfileおよびREADMEの整合性を維持する。
+- フレームワークやミドルウェアの大規模な更新は、別途Issueを作成して対応する。
+- 更新内容および検証結果を関連ドキュメントに記録する。
 
 ### Gradle Dependency Submission
 
@@ -1012,11 +1161,12 @@ cd backend
 
 ### 今後の実装予定
 
-- 会員登録APIとメール認証コード発行・メール送信処理の連携
 - メールアドレス認証API
+- PENDING会員の安全な有効化
 - 認証コード再発行・再送信API
 - 認証コード発行・再送信・検証のレート制限
-- PENDING会員の安全な有効化
+- 未認証アカウントの安全な復旧および再登録
+- アカウント列挙への対策
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
@@ -1116,21 +1266,31 @@ JPAマッピングおよびテスト内容については、
 
 現時点では永続化基盤の実装を完了しています。
 
-会員登録API、メール認証、ログイン、
-JWTおよびGoogle OAuth2 / OIDC認証については、
-後続のIssueで実装します。
+会員・認証関連の永続化基盤に加え、
+メールアドレス・パスワードによる会員登録API、
+Redisによる認証コード管理および認証メール送信処理を
+実装しています。
+
+メールアドレス認証API、会員ステータスの有効化、
+ログイン、JWTおよびGoogle OAuth2 / OIDC認証については、
+後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
 メールアドレスおよびパスワードを利用した
 会員登録APIを実装しています。
 
+会員登録時にはMySQLに会員情報および認証情報を保存し、
+トランザクションのコミット完了後に
+Redisによるメール認証コード発行および
+SMTPによる認証メール送信を行います。
+
 ### API一覧
 
-| Method | Endpoint           | 説明               |
-| ------ | ------------------ | ------------------ |
-| GET    | `/api/auth/csrf`   | CSRFトークンの取得 |
-| POST   | `/api/auth/signup` | 会員登録           |
+| Method | Endpoint           | 説明                         |
+| ------ | ------------------ | ---------------------------- |
+| GET    | `/api/auth/csrf`   | CSRFトークンの取得           |
+| POST   | `/api/auth/signup` | 会員登録および認証メール送信 |
 
 ### 実装内容
 
@@ -1141,60 +1301,219 @@ JWTおよびGoogle OAuth2 / OIDC認証については、
 - BCryptによるパスワードのハッシュ化
 - PENDING状態の会員作成
 - 会員情報と認証情報のトランザクション管理
+- DBトランザクションと外部システム処理の分離
+- DBコミット完了後の認証コード発行
+- Redisによる認証情報の保存
+- SMTPによる認証メール送信
+- メール送信状態を含むAPIレスポンス
+- RedisおよびSMTP障害時の例外処理
+- 外部システム障害時のPENDING会員情報の維持
 - RFC 9457に準拠したエラーレスポンス
 - Spring SecurityおよびCSRF対策との連携
 
-### 会員登録時のデータベース処理
+### 会員登録処理の構成
 
-会員登録時にはusersおよびlocal_credentialsに
-データを登録します。
+```mermaid
+flowchart TD
+    A["AuthController"] --> B["AuthService"]
+    B --> C["SignupTransactionService"]
 
-両方の登録処理は同一トランザクション内で実行し、
-いずれかの処理が失敗した場合はロールバックします。
+    subgraph TX["MySQL Transaction"]
+        C --> D["UserRepository"]
+        C --> E["LocalCredentialRepository"]
+        D --> F[("MySQL")]
+        E --> F
+    end
+
+    C --> G["DB Commit"]
+    G --> H["EmailVerificationService"]
+    H --> I[("Redis")]
+    H --> J["VerificationMailService"]
+    J --> K["MailService"]
+    K --> L["SMTP / Mailpit"]
+    L --> M["SignupResponse"]
+```
+
+AuthServiceは会員登録処理全体を管理します。
+
+SignupTransactionServiceは、
+会員情報および認証情報のデータベース保存を担当します。
+
+DBトランザクションが正常にコミットされた後、
+EmailVerificationServiceによる認証コード発行と
+VerificationMailServiceによる認証メール送信を行います。
+
+### トランザクション管理
+
+usersおよびlocal_credentialsへの登録は
+同一トランザクション内で実行します。
+
+いずれかの保存処理が失敗した場合はロールバックし、
+認証コードの発行およびメール送信を行いません。
+
+AuthServiceにはPropagation.NEVERを設定し、
+既存のトランザクションへの参加を禁止しています。
+
+RedisおよびSMTPへのアクセスは
+MySQLトランザクションの外部で実行します。
+
+### 会員登録リクエスト
+
+POST `/api/auth/signup`
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!",
+    "displayName": "テストユーザー"
+}
+```
+
+事前にGET `/api/auth/csrf`を呼び出し、
+取得したCSRFトークンおよびCookieを送信してください。
+
+### 会員登録レスポンス
+
+HTTP 201 Created
+
+```json
+{
+    "userId": 42,
+    "email": "user@example.com",
+    "displayName": "テストユーザー",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
+}
+```
+
+### メール送信状態
+
+| 状態          | 説明                                                        |
+| ------------- | ----------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                    |
+| NOT_SENT      | Redis接続障害やタイムアウトによりメール送信を実施していない |
+| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない              |
+
+SENTは受信者のメールボックスへの到達を
+保証するものではありません。
+
+メール送信状態と会員ステータスは
+それぞれ独立して管理します。
 
 メール認証が完了するまで、
 会員ステータスはPENDINGとなります。
 
+### 障害発生時の処理方針
+
+| 発生箇所                    | 処理方針                                                                |
+| --------------------------- | ----------------------------------------------------------------------- |
+| メールアドレス重複          | 409 Conflictを返却し、認証コード発行およびメール送信を行わない          |
+| DB保存失敗                  | トランザクションをロールバックし、外部システムにアクセスしない          |
+| Redis接続障害・タイムアウト | PENDING会員を維持し、201 CreatedとNOT_SENTを返却する                    |
+| SMTP送信障害                | PENDING会員および認証情報を維持し、201 CreatedとNOT_CONFIRMEDを返却する |
+| 想定外の内部エラー          | 正常レスポンスへ変換せず、既存の例外処理へ委譲する                      |
+
+DBコミット後に外部システム障害が発生しても、
+登録済み会員の自動削除は行いません。
+
+想定外のエラーがDBコミット後に発生した場合も、
+コミット済みの会員情報は残る可能性があります。
+
+### 開発環境での動作確認
+
+Docker Composeを起動します。
+
+```bash
+docker compose up -d --build
+```
+
+CSRFトークンを取得した後、
+会員登録APIを実行してください。
+
+正常にメール送信処理が完了した場合は、
+レスポンスのverificationDeliveryStatusが
+SENTとなります。
+
+MailpitのWeb UIから認証メールを確認できます。
+
+http://localhost:28025
+
 ### テスト
 
-| テストクラス               | 今回の追加件数 |
-| -------------------------- | -------------: |
-| PasswordValidatorTest      |             11 |
-| AuthServiceTest            |              8 |
-| AuthControllerTest         |             15 |
-| CsrfControllerTest         |              6 |
-| SecurityConfigTest         |              4 |
-| AuthServiceIntegrationTest |              7 |
-| 合計                       |             51 |
+| テストクラス                 | 種別               | 件数 |
+| ---------------------------- | ------------------ | ---: |
+| SignupTransactionServiceTest | 単体テスト         |    8 |
+| AuthServiceTest              | 単体テスト         |    9 |
+| AuthControllerTest           | APIテスト          |   18 |
+| AuthServiceIntegrationTest   | MySQL統合テスト    |   11 |
+| SignupIntegrationTest        | 全体連携統合テスト |    4 |
+| 合計                         |                    |   50 |
 
-単体テスト、MockMvcおよびTestcontainersを利用して、
-入力値検証、ビジネスロジック、セキュリティ、
-データベース操作およびトランザクションを検証します。
+上記は会員登録処理に直接関連する5クラスの
+テストケース数です。
+
+PasswordValidatorTest、CsrfControllerTest、
+SecurityConfigTestおよび既存のメール送信・
+認証コード管理テストは上記集計に含みません。
+
+最終的な実行件数および実行結果は
+Gradleのテストレポートを参照してください。
+
+全体連携統合テストではTestcontainersを利用し、
+MySQL、RedisおよびMailpitを起動します。
+
+実際に送信された認証メールとRedisのHMAC値の一致、
+有効期限、重複登録、ロールバックおよび
+メール送信障害時の処理を検証します。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.domain.auth.service.SignupTransactionServiceTest" \
+  --tests "com.sisa.domain.auth.service.AuthServiceTest" \
+  --tests "com.sisa.domain.auth.service.AuthServiceIntegrationTest" \
+  --tests "com.sisa.domain.auth.service.SignupIntegrationTest" \
+  --tests "com.sisa.domain.auth.controller.AuthControllerTest" \
+  --tests "com.sisa.global.security.CsrfControllerTest"
+```
+
+統合テストを実行する場合はDockerが必要です。
+
+開発用Docker Composeを事前に起動する必要はありません。
 
 ### 設計ドキュメント
 
 - [会員・認証データベース設計書](docs/auth/database-design.md)
 - [会員・認証API設計書](docs/auth/api-design.md)
+- [会員登録・メール認証連携設計書](docs/auth/signup-flow.md)
+- [メール送信基盤 設定・利用ガイド](docs/auth/mail-setup.md)
+- [メール認証コード管理基盤 設計・実装ガイド](docs/auth/email-verification.md)
 
 ### 注意事項
 
-共通メール送信基盤およびRedisによる
-メール認証コード管理基盤の実装は完了しています。
+会員登録APIとメール認証コード発行および
+メール送信処理の連携は実装済みです。
 
-現時点では、会員登録APIと認証コード発行・メール送信処理の
-連携は行っていません。
+以下の機能は後続Issueで実装します。
 
-メール認証API、認証コード再送信API、
-未認証アカウントの安全な再登録および
-不正登録対策については後続Issueで実装します。
+- メールアドレス認証API
+- PENDINGからACTIVEへの安全な状態変更
+- 認証コード再送信API
+- 認証コード発行・再送信・検証のレート制限
+- 未認証アカウントの安全な復旧
+- アカウント列挙への対策
 
-これらの機能が完成するまでは、
+上記のセキュリティ対策が完了するまでは、
 開発・テスト環境での利用を前提とします。
 
 ### 関連Issue
 
 - #26 会員・認証関連のデータベース設計および実装
 - #34 メールアドレス・パスワードによる会員登録APIの実装
+- #37 Spring MailおよびSMTPによるメール送信基盤の構築
+- #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
 
 ## メール送信基盤
 
@@ -1279,7 +1598,16 @@ Mailpitのポートはローカルホストに限定しています。
 | ----------------------- | ---------------- | -------------- |
 | 503 Service Unavailable | MAIL_SEND_FAILED | メール送信失敗 |
 
-HTTPエラーへの変換は、今後のAPI連携時に利用します。
+MailServiceはSMTP送信処理に失敗した場合、
+MAIL_SEND_FAILEDを持つBusinessExceptionを送出します。
+
+会員登録APIではDBコミット後に発生した
+MAIL_SEND_FAILEDをAuthServiceで処理し、
+HTTP 201 Createdと
+verificationDeliveryStatus: NOT_CONFIRMEDを返却します。
+
+したがって、会員登録時のメール送信障害は、
+通常、HTTP 503として直接返却されません。
 
 ### テスト
 
@@ -1317,11 +1645,14 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 共通メール送信基盤およびRedisによる
 メール認証コード管理基盤を実装しています。
 
-認証コード発行処理とメール送信処理は、
-それぞれ独立したサービスとして管理しています。
+認証コード発行処理とメール送信処理は
+独立したサービスとして管理し、
+AuthServiceから順番に呼び出します。
 
-会員登録APIとの連携、メールアドレス認証、
-認証コードの再送信およびレート制限は、
+会員登録APIとの連携はIssue #43で実装済みです。
+
+メールアドレス認証API、認証コード再送信API、
+レート制限および安全なアカウント復旧については、
 後続Issueで実装します。
 
 開発環境のMailpitを外部に公開しないでください。
@@ -1331,6 +1662,8 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 
 - #34 メールアドレス・パスワードによる会員登録APIの実装
 - #37 Spring MailおよびSMTPによるメール送信基盤の構築
+- #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
 
 ## メール認証コード管理基盤
 
@@ -1451,15 +1784,28 @@ cd backend
 
 ### 注意事項
 
-本機能はメール認証コード管理の内部基盤です。
+メール認証コード管理基盤と会員登録APIの連携は
+Issue #43で実装済みです。
 
-現時点では、会員登録APIとの連携、
-メール認証API、認証コード再送信APIおよび
-会員ステータスの変更は実装していません。
+会員登録時にDBコミットが完了した後、
+認証コードを発行し、Redisに認証情報を保存します。
 
-認証コード発行・再送信・検証のレート制限、
-DB・Redis・SMTP間の整合性管理についても、
-後続Issueで実装します。
+Redisへの保存が正常に完了した場合のみ、
+SMTPによる認証メール送信を実行します。
+
+認証コードの検証処理および再発行処理は
+内部サービスとして実装していますが、
+公開HTTP APIとしては提供していません。
+
+以下の機能は後続Issueで実装します。
+
+- メールアドレス認証API
+- 認証コード再送信API
+- PENDINGからACTIVEへの状態変更
+- 発行・再送信・検証のレート制限
+- DBとRedis間の認証完了時の整合性管理
+- メール送信失敗時の安全な復旧
+- 同時再送信およびメール送信順序への対策
 
 ### 関連Issue
 
