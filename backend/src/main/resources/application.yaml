@@ -14,6 +14,8 @@ spring:
       password: ${REDIS_PASSWORD}
       timeout: 3s
       connect-timeout: 3s
+      repositories:
+        enabled: false
 
   flyway:
     enabled: true
