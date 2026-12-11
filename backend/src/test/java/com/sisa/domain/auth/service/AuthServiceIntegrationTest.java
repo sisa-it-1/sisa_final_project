@@ -43,6 +43,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -293,29 +294,48 @@ class AuthServiceIntegrationTest {
   }
 
   @Test
-  @DisplayName("DBコミット完了後に認証コード発行処理を実行する")
+  @DisplayName("会員登録コミット後に認証コードを発行しトランザクション外でメールを送信する")
   void issuesVerificationCodeAfterDatabaseCommit() {
+
+    TransactionTemplate independentTransaction = new TransactionTemplate(transactionManager);
+
+    independentTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+    independentTransaction.setReadOnly(true);
 
     doAnswer(
             invocation -> {
               long issuedUserId = invocation.getArgument(0, Long.class);
 
-              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
 
-              User user = userRepository.findById(issuedUserId).orElseThrow();
+              // 独立したトランザクションから登録済みデータを確認する。
+              independentTransaction.executeWithoutResult(
+                  status -> {
+                    User user = userRepository.findById(issuedUserId).orElseThrow();
 
-              assertThat(user.getEmail()).isEqualTo(email);
+                    assertThat(user.getEmail()).isEqualTo(email);
 
-              assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+                    assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
 
-              assertThat(countUsers()).isEqualTo(1L);
+                    assertThat(countUsers()).isEqualTo(1L);
 
-              assertThat(countLocalCredentials()).isEqualTo(1L);
+                    assertThat(countLocalCredentials()).isEqualTo(1L);
+                  });
 
               return "012345";
             })
         .when(emailVerificationService)
         .issueCode(anyLong());
+
+    doAnswer(
+            invocation -> {
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+
+              return null;
+            })
+        .when(verificationMailService)
+        .sendVerificationCode(email, "012345");
 
     SignupResponse response = authService.signup(createSignupRequest());
 

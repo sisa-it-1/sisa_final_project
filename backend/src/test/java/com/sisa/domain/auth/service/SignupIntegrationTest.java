@@ -81,6 +81,10 @@ class SignupIntegrationTest {
 
   private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
 
+  private static final String COOLDOWN_KEY_PREFIX = "auth:email-verification:cooldown:";
+
+  private static final String RESEND_COUNT_KEY_PREFIX = "auth:email-verification:resend-count:";
+
   private static final String MAIL_SUBJECT = "【Tsunagu-Work】メールアドレス認証コード";
 
   private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("認証コード：([0-9]{6})");
@@ -113,13 +117,18 @@ class SignupIntegrationTest {
   void cleanUp() {
 
     try {
+
       userRepository
           .findByEmail(email)
           .ifPresent(
               user -> {
                 Long userId = user.getId();
 
-                redisTemplate.delete(createRedisKey(userId));
+                redisTemplate.delete(
+                    List.of(
+                        createRedisKey(userId),
+                        COOLDOWN_KEY_PREFIX + userId,
+                        RESEND_COUNT_KEY_PREFIX + userId));
 
                 jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
 

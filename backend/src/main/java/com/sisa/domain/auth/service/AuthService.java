@@ -22,8 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthService {
 
   private final SignupTransactionService signupTransactionService;
-  private final EmailVerificationService emailVerificationService;
+
+  private final InitialEmailVerificationTransactionService
+      initialEmailVerificationTransactionService;
+
   private final VerificationMailService verificationMailService;
+
   private final EmailVerificationTransactionService emailVerificationTransactionService;
 
   @Transactional(propagation = Propagation.NEVER)
@@ -50,7 +54,7 @@ public class AuthService {
 
     try {
 
-      code = emailVerificationService.issueCode(userId);
+      code = initialEmailVerificationTransactionService.issueCode(userId, email);
 
     } catch (InitialVerificationCodeUnavailableException exception) {
 
@@ -76,6 +80,7 @@ public class AuthService {
     } catch (BusinessException exception) {
 
       if (exception.getErrorCode() != MailErrorCode.MAIL_SEND_FAILED) {
+
         throw exception;
       }
 
