@@ -185,6 +185,26 @@ class SecurityConfigTest {
     assertThat(passwordEncoder.matches(rawPassword, secondHash)).isTrue();
   }
 
+  @Test
+  @DisplayName("GETメソッドによるメール認証APIへの未認証アクセスは許可しない")
+  void rejectsGetEmailVerificationWithoutAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/verify-email"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("メール認証APIの公開後も他の認証APIには認証が必要である")
+  void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/resend-verification-code").with(csrf().asHeader()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
   @TestComponent
   @RestController
   static class TestController {

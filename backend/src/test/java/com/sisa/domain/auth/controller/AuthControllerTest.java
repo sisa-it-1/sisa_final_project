@@ -1,5 +1,7 @@
 package com.sisa.domain.auth.controller;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -11,7 +13,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sisa.domain.auth.dto.request.SignupRequest;
+import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
@@ -22,11 +26,13 @@ import com.sisa.global.security.CustomAccessDeniedHandler;
 import com.sisa.global.security.CustomAuthenticationEntryPoint;
 import com.sisa.global.security.SecurityConfig;
 import com.sisa.global.security.SecurityErrorResponseWriter;
+import java.time.LocalDateTime;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +50,7 @@ import org.springframework.test.web.servlet.MockMvc;
   CustomAccessDeniedHandler.class,
   GlobalExceptionHandler.class
 })
-@DisplayName("会員登録APIテスト")
+@DisplayName("会員・認証APIテスト")
 class AuthControllerTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
@@ -57,7 +63,16 @@ class AuthControllerTest {
         "displayName": "テストユーザー"
       }
       """;
+  private static final String VERIFY_EMAIL_URL = "/api/auth/verify-email";
 
+  private static final String VALID_VERIFICATION_REQUEST =
+      """
+      {
+        "email": "user@example.com",
+        "password": "TestPassword123!",
+        "code": "012345"
+      }
+      """;
   @Autowired private MockMvc mockMvc;
 
   @MockitoBean private AuthService authService;
@@ -210,6 +225,247 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath());
+  }
+
+  @Test
+  @DisplayName("正常なメール認証リクエストは200とACTIVEを返す")
+  void returnsOkForSuccessfulEmailVerification() throws Exception {
+
+    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 10, 23, 45, 12);
+
+    VerifyEmailResponse response =
+        new VerifyEmailResponse(1L, "user@example.com", UserStatus.ACTIVE, verifiedAt);
+
+    when(authService.verifyEmail(any(VerifyEmailRequest.class))).thenReturn(response);
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_VERIFICATION_REQUEST))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(jsonPath("$.userId").value(1))
+        .andExpect(jsonPath("$.email").value("user@example.com"))
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andExpect(jsonPath("$.emailVerifiedAt").value("2026-12-10T23:45:12"))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(content().string(not(containsString("TestPassword123!"))))
+        .andExpect(content().string(not(containsString("012345"))));
+
+    verify(authService)
+        .verifyEmail(new VerifyEmailRequest("user@example.com", "TestPassword123!", "012345"));
+  }
+
+  @Test
+  @DisplayName("メールアドレスを正規化し認証情報を変更せずに渡す")
+  void normalizesEmailVerificationRequest() throws Exception {
+
+    String request =
+        """
+        {
+          "email": "  USER@EXAMPLE.COM  ",
+          "password": " TestPassword123! ",
+          "code": "012345"
+        }
+        """;
+
+    when(authService.verifyEmail(any(VerifyEmailRequest.class)))
+        .thenReturn(
+            new VerifyEmailResponse(
+                1L,
+                "user@example.com",
+                UserStatus.ACTIVE,
+                LocalDateTime.of(2026, 12, 10, 23, 45, 12)));
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isOk());
+
+    verify(authService)
+        .verifyEmail(new VerifyEmailRequest("user@example.com", " TestPassword123! ", "012345"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "EMAIL_VERIFICATION_FAILED, 400",
+    "VERIFICATION_CODE_INVALID, 400",
+    "VERIFICATION_CODE_EXPIRED, 400",
+    "VERIFICATION_ATTEMPTS_EXCEEDED, 429",
+    "VERIFICATION_UNAVAILABLE, 503"
+  })
+  @DisplayName("メール認証エラーに対応するHTTPステータスを返す")
+  void returnsEmailVerificationError(AuthErrorCode errorCode, int expectedStatus) throws Exception {
+
+    when(authService.verifyEmail(any(VerifyEmailRequest.class)))
+        .thenThrow(new BusinessException(errorCode));
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_VERIFICATION_REQUEST))
+        .andExpect(status().is(expectedStatus))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(expectedStatus))
+        .andExpect(jsonPath("$.code").value(errorCode.getCode()))
+        .andExpect(jsonPath("$.detail").value(errorCode.getMessage()))
+        .andExpect(jsonPath("$.instance").value(VERIFY_EMAIL_URL))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(content().string(not(containsString("TestPassword123!"))))
+        .andExpect(content().string(not(containsString("012345"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidVerificationRequests")
+  @DisplayName("不正なメール認証リクエストは400を返す")
+  void rejectsInvalidEmailVerificationRequest(String description, String request, String field)
+      throws Exception {
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("COMMON_VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.errors[?(@.field == '%s')]".formatted(field)).isNotEmpty())
+        .andExpect(content().string(not(containsString("TestPassword123!"))));
+
+    verifyNoInteractions(authService);
+  }
+
+  private static Stream<Arguments> invalidVerificationRequests() {
+
+    return Stream.of(
+        Arguments.of(
+            "メールアドレスがnull",
+            createVerificationRequest("null", "\"TestPassword123!\"", "\"012345\""),
+            "email"),
+        Arguments.of(
+            "メールアドレスの形式が不正",
+            createVerificationRequest("\"invalid-email\"", "\"TestPassword123!\"", "\"012345\""),
+            "email"),
+        Arguments.of(
+            "パスワードがnull",
+            createVerificationRequest("\"user@example.com\"", "null", "\"012345\""),
+            "password"),
+        Arguments.of(
+            "パスワードが8文字未満",
+            createVerificationRequest("\"user@example.com\"", "\"1234567\"", "\"012345\""),
+            "password"),
+        Arguments.of(
+            "認証コードがnull",
+            createVerificationRequest("\"user@example.com\"", "\"TestPassword123!\"", "null"),
+            "code"),
+        Arguments.of(
+            "認証コードが5桁",
+            createVerificationRequest("\"user@example.com\"", "\"TestPassword123!\"", "\"12345\""),
+            "code"),
+        Arguments.of(
+            "認証コードが7桁",
+            createVerificationRequest(
+                "\"user@example.com\"", "\"TestPassword123!\"", "\"1234567\""),
+            "code"),
+        Arguments.of(
+            "認証コードに英字を含む",
+            createVerificationRequest("\"user@example.com\"", "\"TestPassword123!\"", "\"abcdef\""),
+            "code"));
+  }
+
+  private static String createVerificationRequest(String email, String password, String code) {
+
+    return """
+    {
+      "email": %s,
+      "password": %s,
+      "code": %s
+    }
+    """
+        .formatted(email, password, code);
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがないメール認証リクエストを拒否する")
+  void rejectsEmailVerificationWithoutCsrf() throws Exception {
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_VERIFICATION_REQUEST))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンを含むメール認証リクエストを拒否する")
+  void rejectsEmailVerificationWithInvalidCsrf() throws Exception {
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader().useInvalidToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_VERIFICATION_REQUEST))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("不正なJSONによるメール認証リクエストは400を返す")
+  void rejectsMalformedEmailVerificationJson() throws Exception {
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_JSON"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("予期しないメール認証処理の例外は500を返す")
+  void returnsInternalErrorForUnexpectedVerificationFailure() throws Exception {
+
+    when(authService.verifyEmail(any(VerifyEmailRequest.class)))
+        .thenThrow(new IllegalStateException("Unexpected internal verification failure."));
+
+    mockMvc
+        .perform(
+            post(VERIFY_EMAIL_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_VERIFICATION_REQUEST))
+        .andExpect(status().isInternalServerError())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"))
+        .andExpect(jsonPath("$.trace").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.exception").doesNotHaveJsonPath())
+        .andExpect(
+            content().string(not(containsString("Unexpected internal verification failure."))));
   }
 
   private static Stream<Arguments> invalidRequests() {
