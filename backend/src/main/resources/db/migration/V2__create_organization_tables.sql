@@ -1,6 +1,9 @@
 -- # V2: 会社・店舗・所属・招待テーブルの作成
 
--- tenants
+-- --------------------------------------------------
+-- 1. tenants
+-- 会社の基本情報
+-- --------------------------------------------------
 CREATE TABLE tenants
 (
     id         BIGINT                                    NOT NULL AUTO_INCREMENT,
@@ -20,7 +23,10 @@ CREATE TABLE tenants
   DEFAULT CHARACTER SET = utf8mb4
   COLLATE = utf8mb4_0900_ai_ci;
 
--- branches
+-- --------------------------------------------------
+-- 2. branches
+-- 会社に属する店舗の基本情報
+-- --------------------------------------------------
 CREATE TABLE branches
 (
     id         BIGINT                                    NOT NULL AUTO_INCREMENT,
@@ -55,7 +61,10 @@ CREATE TABLE branches
   DEFAULT CHARACTER SET = utf8mb4
   COLLATE = utf8mb4_0900_ai_ci;
 
--- tenant_memberships: tenant所属 user 情報管理
+-- --------------------------------------------------
+-- 3. tenant_memberships
+-- 会社への所属情報と権限
+-- --------------------------------------------------
 CREATE TABLE tenant_memberships
 (
     id         BIGINT                                    NOT NULL AUTO_INCREMENT,
@@ -92,7 +101,7 @@ CREATE TABLE tenant_memberships
         UNIQUE (tenant_id, id),
 
     CONSTRAINT chk_tenant_memberships_role
-        CHECK (role IN ('HQ_ADMIN', 'MEMBER')), -- HQ_ADMIN: 本社の管理者、MEMBER: 以外のuser
+        CHECK (role IN ('HQ_ADMIN', 'MEMBER')),
 
     CONSTRAINT chk_tenant_memberships_status_ended_at
         CHECK (
@@ -100,13 +109,19 @@ CREATE TABLE tenant_memberships
                 OR (status = 'INACTIVE' AND ended_at IS NOT NULL)
             ),
 
+    CONSTRAINT chk_tenant_memberships_ended_at_order
+        CHECK (ended_at IS NULL OR ended_at >= joined_at),
+
     KEY        idx_tenant_memberships_user_status_tenant (user_id, status, tenant_id),
-    KEY        idx_tenant_memberships_tenant_status_role (tenant_id, status, ROLE)
+    KEY        idx_tenant_memberships_tenant_status_role (tenant_id, status, role)
 ) ENGINE = InnoDB
   DEFAULT CHARACTER SET = utf8mb4
   COLLATE = utf8mb4_0900_ai_ci;
 
--- branch_memberships
+-- --------------------------------------------------
+-- 4. branch_memberships
+-- 店舗への所属情報と権限
+-- --------------------------------------------------
 CREATE TABLE branch_memberships
 (
     id                   BIGINT                                    NOT NULL AUTO_INCREMENT,
@@ -149,12 +164,20 @@ CREATE TABLE branch_memberships
                 OR (status = 'INACTIVE' AND unassigned_at IS NOT NULL)
             ),
 
-    KEY                  idx_branch_memberships_tenant_membership_status (tenant_id, tenant_membership_id, status)
+    CONSTRAINT chk_branch_memberships_unassigned_at_order
+        CHECK (unassigned_at IS NULL OR unassigned_at >= assigned_at),
+
+    KEY                  idx_branch_memberships_tenant_membership_status (tenant_id, tenant_membership_id, status),
+    KEY                  idx_branch_memberships_branch_status (tenant_id, branch_id, status)
 
 ) ENGINE = InnoDB
   DEFAULT CHARACTER SET = utf8mb4
   COLLATE = utf8mb4_0900_ai_ci;
 
+-- --------------------------------------------------
+-- 5. invitations
+-- 会社・店舗への招待と受諾情報
+-- --------------------------------------------------
 CREATE TABLE invitations
 (
     id          BIGINT                                           NOT NULL AUTO_INCREMENT,
@@ -170,8 +193,8 @@ CREATE TABLE invitations
                     CHARACTER SET ascii COLLATE ascii_bin        NOT NULL,
     invited_by  BIGINT                                           NOT NULL,
     status      VARCHAR(20)
-                    CHARACTER SET ascii COLLATE ascii_bin        NOT NULL DEFAULT 'PENDING', -- PENDING 대기, ACCEPTED 수락, REVOKED 취소
-    expires_at  DATETIME(6) NOT NULL,                                                        -- 초대 만료 시각
+                    CHARACTER SET ascii COLLATE ascii_bin        NOT NULL DEFAULT 'PENDING',
+    expires_at  DATETIME(6) NOT NULL,
     accepted_by BIGINT NULL,
     accepted_at DATETIME(6) NULL,
     created_at  DATETIME(6) NOT NULL,
@@ -224,6 +247,12 @@ CREATE TABLE invitations
 
     CONSTRAINT chk_invitations_expires_at
         CHECK (expires_at > created_at),
+
+    CONSTRAINT chk_invitations_accepted_at_range
+        CHECK (
+            accepted_at IS NULL
+                OR (accepted_at >= created_at AND accepted_at < expires_at)
+            ),
 
     KEY         idx_invitations_tenant_email_status_expires (tenant_id, email, status, expires_at)
 ) ENGINE = InnoDB
