@@ -575,37 +575,77 @@ cd backend
 
 #### 最新のテスト実行結果
 
-2026-12-11、Issue #48のメールアドレス認証機能実装後、
+2026-12-11、Issue #52のメール認証コード再発行・再送信機能実装後、
 バックエンドの全テストを実行しました。
 
-| 項目     | 結果 |
-| -------- | ---: |
-| Total    |  250 |
-| Passed   |  250 |
-| Failures |    0 |
-| Errors   |    0 |
-| Skipped  |    0 |
-| 成功率   | 100% |
+| 項目           |      結果 |
+| -------------- | --------: |
+| Total          |       411 |
+| Passed         |       411 |
+| Failures       |         0 |
+| Skipped        |         0 |
+| 成功率         |      100% |
+| テスト実行時間 | 1m 23.74s |
 
 実行コマンド：
 
 ```bash
 cd backend
+
 ./gradlew spotlessCheck
-./gradlew clean build
+./gradlew clean build jacocoTestReport
 ```
 
 単体テスト、APIテスト、Securityテスト、
 MySQL・Redis統合テストおよび
 Mailpitを利用した全体連携統合テストを含みます。
 
+Issue #52では認証コード再発行処理、
+再発行間隔制限、再発行回数制限、
+同時実行制御および外部システム障害に関する
+テストを追加・拡張しました。
+
+#### テスト実行結果の推移
+
+| 関連Issue                          | テスト件数 | 失敗 | 成功率 |
+| ---------------------------------- | ---------: | ---: | -----: |
+| #48 メールアドレス認証・会員有効化 |        250 |    0 |   100% |
+| #52 認証コード再発行・再送信       |        411 |    0 |   100% |
+
+Issue #48完了時点と比較して、
+テスト件数は161件増加しました。
+
 上記はローカル開発環境での実行結果です。
+
 最新の実行結果については、
 GradleのテストレポートおよびGitHub Actionsを参照してください。
 
 #### コードカバレッジ
 
-JaCoCoを使用してコードカバレッジを計測します。
+JaCoCoを使用してバックエンドの
+コードカバレッジを計測します。
+
+2026-12-11、Issue #52実装完了後の計測結果：
+
+| 項目                 | カバー済み | 全体 | 未実行 | カバレッジ |
+| -------------------- | ---------: | ---: | -----: | ---------: |
+| Instruction Coverage |       2154 | 2207 |     53 |     97.60% |
+| Branch Coverage      |        144 |  155 |     11 |     92.90% |
+| Line Coverage        |        479 |  494 |     15 |     96.96% |
+| Method Coverage      |        122 |  124 |      2 |     98.39% |
+| Class Coverage       |         50 |   50 |      0 |    100.00% |
+
+メール認証関連パッケージの主な計測結果：
+
+| パッケージ                        | Instruction Coverage | Branch Coverage |
+| --------------------------------- | -------------------: | --------------: |
+| com.sisa.domain.auth.repository   |                 100% |            100% |
+| com.sisa.domain.auth.config       |                 100% |            100% |
+| com.sisa.domain.auth.validation   |                 100% |            100% |
+| com.sisa.domain.auth.controller   |                 100% |             N/A |
+| com.sisa.domain.auth.service      |                  99% |             95% |
+| com.sisa.domain.auth.verification |                  96% |            100% |
+| com.sisa.domain.auth.dto.request  |                  96% |            100% |
 
 テスト実行後、カバレッジレポートが自動生成されます。
 
@@ -616,6 +656,20 @@ HTMLレポート：
 XMLレポート：
 
 `backend/build/reports/jacoco/test/jacocoTestReport.xml`
+
+全体のカバレッジ率は実行済み件数と全体件数から
+小数点以下第2位まで算出しています。
+
+パッケージ単位のカバレッジ率は
+JaCoCo HTMLレポートの表示値を記載しています。
+
+JaCoCoはJavaバイトコードのカバレッジを
+計測するものであり、
+Redis Lua Scriptのカバレッジを直接計測しません。
+
+Redis Lua Scriptについては、
+実際のRedisコンテナを利用した統合テストによって
+動作を検証しています。
 
 現時点では最低カバレッジ率による
 ビルド制限は設定していません。
@@ -1078,23 +1132,19 @@ global/security/
 
 ### APIアクセス制御
 
-| Method | Endpoint                 | 認証 | CSRF                     |
-| ------ | ------------------------ | ---- | ------------------------ |
-| GET    | `/actuator/health`       | 不要 | 不要                     |
-| GET    | `/api/auth/csrf`         | 不要 | 不要                     |
-| POST   | `/api/auth/signup`       | 不要 | 必要                     |
-| POST   | `/api/auth/verify-email` | 不要 | 必要                     |
-| その他 | その他のAPI              | 必要 | HTTPメソッドに応じて必要 |
+| Method | Endpoint                             | 認証 | CSRF                     |
+| ------ | ------------------------------------ | ---- | ------------------------ |
+| GET    | `/actuator/health`                   | 不要 | 不要                     |
+| GET    | `/api/auth/csrf`                     | 不要 | 不要                     |
+| POST   | `/api/auth/signup`                   | 不要 | 必要                     |
+| POST   | `/api/auth/verify-email`             | 不要 | 必要                     |
+| POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
+| その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
 
-公開対象のAPIについては、HTTPメソッドおよびパスを
-個別に指定してアクセスを許可します。
-
-会員登録APIおよびメールアドレス認証APIは
-未認証ユーザーでも利用できますが、
-有効なCSRFトークンが必要となります。
-
-permitAllによるアクセス許可は、
-CSRF検証を無効化するものではありません。
+公開APIはHTTPメソッドおよびパスを個別に指定します。
+会員登録、メール認証、再発行APIは未認証アクセスを許可しますが、
+POSTでは有効なCSRFトークンが必要です。
+permitAllはCSRF検証を無効化しません。
 
 ### 認証・認可エラー
 
@@ -1196,10 +1246,10 @@ cd backend
 
 ### 今後の実装予定
 
-- 認証コード再発行・再送信API
-- 認証コード発行・再送信・検証のレート制限
+- 認証関連APIの総合的なRate Limiting
+- IP単位およびパスワード試行回数の制限
 - 未認証アカウントの安全な復旧および再登録
-- アカウント列挙への対策
+- アカウント列挙への追加対策
 - メールアドレス・パスワードによるログイン
 - JWT Access Token
 - RedisによるRefresh Token管理
@@ -1349,46 +1399,39 @@ SMTPによる認証メール送信を行います。
 ```mermaid
 flowchart TD
     A["AuthController"] --> B["AuthService"]
-    B --> C["SignupTransactionService"]
-
-    subgraph TX["MySQL Transaction"]
-        C --> D["UserRepository"]
-        C --> E["LocalCredentialRepository"]
-        D --> F[("MySQL")]
-        E --> F
-    end
-
-    C --> G["DB Commit"]
-    G --> H["EmailVerificationService"]
-    H --> I[("Redis")]
-    H --> J["VerificationMailService"]
-    J --> K["MailService"]
-    K --> L["SMTP / Mailpit"]
-    L --> M["SignupResponse"]
+    B --> T["SignupTransactionService"]
+    T --> U["UserRepository / LocalCredentialRepository"]
+    U --> DB[("MySQL")]
+    T -->|Commit / result| B
+    B --> I["InitialEmailVerificationTransactionService"]
+    B --> X["EmailVerificationResendTransactionService"]
+    B --> Y["EmailVerificationTransactionService"]
+    I --> L["UserRepository / SELECT FOR UPDATE"]
+    X --> L
+    Y --> L
+    L --> DB
+    I --> V["EmailVerificationService"]
+    X --> V
+    Y --> V
+    V --> G["VerificationCodeGenerator / VerificationCodeHasher"]
+    V --> E["EmailVerificationRepository"]
+    E --> LUA["Redis Lua Script"]
+    LUA --> R[("Redis")]
+    B -->|Transaction終了後| M["VerificationMailService"]
+    M --> MS["MailService"]
+    MS --> SMTP["SMTP / Mailpit"]
 ```
-
-AuthServiceは会員登録処理全体を管理します。
-
-SignupTransactionServiceは、
-会員情報および認証情報のデータベース保存を担当します。
-
-DBトランザクションが正常にコミットされた後、
-EmailVerificationServiceによる認証コード発行と
-VerificationMailServiceによる認証メール送信を行います。
 
 ### トランザクション管理
 
-usersおよびlocal_credentialsへの登録は
-同一トランザクション内で実行します。
-
-いずれかの保存処理が失敗した場合はロールバックし、
-認証コードの発行およびメール送信を行いません。
-
-AuthServiceにはPropagation.NEVERを設定し、
-既存のトランザクションへの参加を禁止しています。
-
-RedisおよびSMTPへのアクセスは
-MySQLトランザクションの外部で実行します。
+SignupTransactionServiceでusersとlocal_credentialsを同一トランザクションに保存します。
+会員登録のコミット完了後、InitialEmailVerificationTransactionServiceで独立した
+トランザクションを開始し、対象会員の悲観的ロックを取得します。
+会員IDおよびPENDING状態を確認し、ロック保持中にRedisへ初回認証情報を保存します。
+関連Redis Keyが存在する場合は初回発行を拒否し、既存情報を上書きしない。
+初回発行トランザクションが正常に終了した後にSMTP送信を行います。
+AuthServiceにはPropagation.NEVERを設定し、既存トランザクション内からの呼び出しを禁止します。
+MySQLのロールバックによってRedis更新を自動的に取り消すことはできない。
 
 ### 会員登録リクエスト
 
@@ -1421,11 +1464,11 @@ HTTP 201 Created
 
 ### メール送信状態
 
-| 状態          | 説明                                                        |
-| ------------- | ----------------------------------------------------------- |
-| SENT          | SMTPによるメール送信処理が正常に完了した                    |
-| NOT_SENT      | Redis接続障害やタイムアウトによりメール送信を実施していない |
-| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない              |
+| 状態          | 説明                                                            |
+| ------------- | --------------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                        |
+| NOT_SENT      | 初回発行拒否、Redis接続障害またはタイムアウトによりメール未送信 |
+| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない                  |
 
 SENTは受信者のメールボックスへの到達を
 保証するものではありません。
@@ -1442,6 +1485,7 @@ SENTは受信者のメールボックスへの到達を
 | --------------------------- | ----------------------------------------------------------------------- |
 | メールアドレス重複          | 409 Conflictを返却し、認証コード発行およびメール送信を行わない          |
 | DB保存失敗                  | トランザクションをロールバックし、外部システムにアクセスしない          |
+| 初回発行拒否                | 既存情報を維持し、201 CreatedとNOT_SENTを返却する                       |
 | Redis接続障害・タイムアウト | PENDING会員を維持し、201 CreatedとNOT_SENTを返却する                    |
 | SMTP送信障害                | PENDING会員および認証情報を維持し、201 CreatedとNOT_CONFIRMEDを返却する |
 | 想定外の内部エラー          | 正常レスポンスへ変換せず、既存の例外処理へ委譲する                      |
@@ -1472,6 +1516,8 @@ MailpitのWeb UIから認証メールを確認できます。
 http://localhost:28025
 
 ### テスト
+
+Issue #43実装時点のテストケース数：
 
 | テストクラス                 | 種別               | 件数 |
 | ---------------------------- | ------------------ | ---: |
@@ -1525,20 +1571,19 @@ cd backend
 
 ### 注意事項
 
-会員登録APIとメール認証コード発行および
-メール送信処理の連携は実装済みです。
+会員登録APIと認証メール送信の連携はIssue #43、メールアドレス認証・会員有効化はIssue #48、
+認証コード再発行・再送信および間隔・回数制限はIssue #52で実装済みです。
 
-以下の機能は後続Issueで実装します。
+以下は後続課題です。
 
-- メールアドレス認証API
-- PENDINGからACTIVEへの安全な状態変更
-- 認証コード再送信API
-- 認証コード発行・再送信・検証のレート制限
-- 未認証アカウントの安全な復旧
-- アカウント列挙への対策
+- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
-上記のセキュリティ対策が完了するまでは、
-開発・テスト環境での利用を前提とします。
+必要な対策が完了するまでは、開発・テスト環境での利用を前提とします。
 
 ### 関連Issue
 
@@ -1641,6 +1686,7 @@ verificationDeliveryStatus: NOT_CONFIRMEDを返却します。
 
 したがって、会員登録時のメール送信障害は、
 通常、HTTP 503として直接返却されません。
+再発行APIのSMTP障害もHTTP 200 / NOT_CONFIRMEDとして返却し、Redisの認証情報および制限情報を維持します。
 
 ### テスト
 
@@ -1675,21 +1721,22 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 
 ### 注意事項
 
-共通メール送信基盤およびRedisによる
-メール認証コード管理基盤を実装しています。
+共通メール送信基盤とRedis認証コード管理基盤を利用します。
+会員登録との連携はIssue #43、メール認証はIssue #48、再発行・再送信はIssue #52で実装済みです。
+SMTPはMySQLトランザクション終了後に実行し、障害時も発行済み認証情報および再発行制限を維持します。
+SMTP配送順序は保証しません。
 
-認証コード発行処理とメール送信処理は
-独立したサービスとして管理し、
-AuthServiceから順番に呼び出します。
+以下は後続課題です。
 
-会員登録APIとの連携はIssue #43で実装済みです。
-
-メールアドレス認証API、認証コード再送信API、
-レート制限および安全なアカウント復旧については、
-後続Issueで実装します。
+- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
 開発環境のMailpitを外部に公開しないでください。
-本番環境で利用するSMTPサービスは別途決定します。
+本番環境のSMTPサービスは別途決定します。
 
 ### 関連Issue
 
@@ -1720,20 +1767,25 @@ Redisを利用したメール認証コード管理基盤を実装しています
 
 ### 認証コードの仕様
 
-| 項目               | 内容               |
-| ------------------ | ------------------ |
-| 認証コード         | ASCII数字6桁       |
-| 生成方式           | SecureRandom       |
-| 保護方式           | HMAC-SHA256        |
-| 保存先             | Redis              |
-| データ構造         | Redis Hash         |
-| 有効期限           | 5分（300秒）       |
-| 最大認証失敗回数   | 5回                |
-| 同時実行制御       | Redis Lua Script   |
-| 認証成功時         | 認証情報を即時削除 |
-| 認証失敗時         | 失敗回数を加算     |
-| 再発行時           | 既存コードの無効化 |
-| 同一コードの再発行 | 拒否して再生成     |
+| 項目                   | 内容               |
+| ---------------------- | ------------------ |
+| 認証コード             | ASCII数字6桁       |
+| 生成方式               | SecureRandom       |
+| 保護方式               | HMAC-SHA256        |
+| 保存先                 | Redis              |
+| データ構造             | Redis Hash         |
+| 有効期限               | 5分（300秒）       |
+| 最大認証失敗回数       | 5回                |
+| 同時実行制御           | Redis Lua Script   |
+| 認証成功時             | 認証情報を即時削除 |
+| 認証失敗時             | 失敗回数を加算     |
+| 再発行時               | 既存コードの無効化 |
+| 同一コードの再発行     | 拒否して再生成     |
+| 再発行間隔             | 60秒               |
+| 再発行制限期間         | 1時間              |
+| 最大再発行回数         | 3回                |
+| 制限方式               | Fixed Window       |
+| 最大コード生成試行回数 | 5回                |
 
 ### パッケージ構成
 
@@ -1742,10 +1794,13 @@ domain/auth/
 ├── config/
 │   ├── EmailVerificationConfig.java
 │   └── EmailVerificationProperties.java
+├── error/
+│   └── InitialVerificationCodeUnavailableException.java
 ├── verification/
 │   ├── VerificationCodeGenerator.java
 │   ├── VerificationCodeHasher.java
-│   └── VerificationResult.java
+│   ├── VerificationResult.java
+│   └── VerificationResendResult.java
 ├── repository/
 │   └── EmailVerificationRepository.java
 └── service/
@@ -1753,6 +1808,7 @@ domain/auth/
 
 resources/redis/
 ├── issue-verification-code.lua
+├── resend-verification-code.lua
 └── verify-email-code.lua
 ```
 
@@ -1783,6 +1839,8 @@ resources/redis/
 
 ### テスト
 
+Issue #39実装時点のテストケース数：
+
 | テストクラス                            | 種別            | テスト件数 |
 | --------------------------------------- | --------------- | ---------: |
 | VerificationCodeGeneratorTest           | 単体テスト      |          8 |
@@ -1808,15 +1866,9 @@ cd backend
 統合テストを実行する前にDockerを起動してください。
 
 開発用Redisコンテナの事前起動は不要です。
-上記はIssue #43完了時点における、
-会員登録処理に直接関連する5クラスのテストケース数です。
-
-Issue #48ではAuthServiceTest、AuthControllerTestおよび
-SignupIntegrationTestにメールアドレス認証関連の
-テストケースを追加しています。
-
-現在の全テスト実行結果については、
-「ビルド・テスト」の最新テスト実行結果を参照してください。
+上記の件数はIssue #39実装時点の記録です。
+Issue #52ではRepository単体テストとRedis再発行統合テストを追加・更新しました。
+現在の実行結果はGradleレポートおよびCIを参照してください。
 
 ### 設計ドキュメント
 
@@ -1826,40 +1878,18 @@ SignupIntegrationTestにメールアドレス認証関連の
 
 ### 注意事項
 
-メール認証コード管理基盤と会員登録APIの連携は
-Issue #43で実装済みです。
+会員登録との連携はIssue #43、会員有効化はIssue #48、再発行APIおよび間隔・回数制限はIssue #52で実装済みです。
+初回発行と再発行はMySQLの悲観的ロックとRedis Lua Scriptで競合を制御します。
+MySQL、RedisおよびSMTP間の完全な原子性は保証しません。
 
-会員登録時にDBコミットが完了した後、
-認証コードを発行し、Redisに認証情報を保存します。
+- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
-Redisへの保存が正常に完了した場合のみ、
-SMTPによる認証メール送信を実行します。
-
-Issue #48ではメールアドレス認証APIを実装し、
-正しいパスワードおよび認証コードによる
-PENDING会員の有効化処理を追加しました。
-
-認証成功時にはRedisの認証情報を削除し、
-MySQLの会員ステータスおよび認証完了日時を更新します。
-
-認証コードの再発行機能は内部サービスとして
-実装していますが、再送信APIは未実装です。
-
-MySQLとRedisは独立したデータストアであるため、
-両者の完全な原子性は保証していません。
-
-以下の機能は後続Issueで実装します。
-
-- 認証コード再発行・再送信API
-- 発行・再送信・検証のレート制限
-- Redis認証情報消費後のDB障害からの復旧
-- 未認証アカウントの安全な復旧
-- メール送信失敗時の安全な復旧
-- 同時再送信およびメール送信順序への対策
-- アカウント列挙および第三者による先行登録への対策
-
-上記のセキュリティ対策が完了するまでは、
-開発・テスト環境での利用に限定します。
+開発・テスト環境に限定します。
 
 ## メールアドレス認証・会員有効化
 
@@ -1982,16 +2012,12 @@ JPAのDirty Checkingによって
 
 ### MySQLとRedis間の整合性
 
-MySQLのトランザクションとRedisの処理は独立しています。
+MySQLとRedisの処理は独立しています。
+Redisで認証コードを消費した後にMySQLがロールバックされた場合、PENDING状態は維持されますが、消費済みコードは復元されません。
+Issue #52により、再発行条件を満たすPENDING会員は新しい認証コードを取得できます。
+再発行時にRedis更新後のDB障害が発生してもRedisの更新は自動的に取り消されません。
 
-Redisで認証コードを消費した後、
-MySQLトランザクションがロールバックされた場合、
-会員はPENDING状態のまま維持されます。
-
-ただし、削除されたRedis認証情報は復元されません。
-
-認証コードの再発行による復旧については、
-後続Issueで実装します。
+- [メール認証コード再発行・再送信設計書](docs/auth/email-verification-resend-flow.md)
 
 ### テスト
 
@@ -2039,70 +2065,50 @@ MySQLトランザクションがロールバックされた場合、
 
 ### 制約事項
 
-メール認証APIの実装は完了していますが、
-認証コード再発行・再送信API、
-未認証アカウントの安全な復旧および
-API単位のレート制限は未実装です。
+メール認証はIssue #48、再発行APIと再発行制限はIssue #52で実装済みです。
 
-メール認証時のパスワード確認だけでは、
-第三者による先行登録の問題を完全には解決できません。
+- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
-会員レコードのロック中にパスワード照合および
-Redisアクセスを行うため、
-高負荷時のロック競合にも注意が必要です。
+会員レコードのロック中にパスワード照合およびRedisアクセスを行うため、高負荷時のロック競合に注意が必要です。
+SMTP送信はトランザクション外で実行します。
+必要なセキュリティ対策が完了するまでは開発・テスト環境に限定します。
 
-上記の対策が完了するまでは、
-開発・テスト環境での利用に限定します。
+## メール認証コード再発行・再送信
 
-## メールアドレス認証・会員有効化
-
-Issue #48において、
-メールアドレス認証APIおよび会員有効化機能を実装しました。
-
-会員登録時に発行された認証コードと
-登録時に設定したパスワードを検証し、
-PENDING状態の会員をACTIVEへ変更します。
+Issue #52ではPENDING会員を対象とした認証コード再発行・再送信APIを実装しました。
 
 ### API一覧
 
-| Method | Endpoint                 | 説明                           |
-| ------ | ------------------------ | ------------------------------ |
-| GET    | `/api/auth/csrf`         | CSRFトークンの取得             |
-| POST   | `/api/auth/signup`       | 会員登録・認証メール送信       |
-| POST   | `/api/auth/verify-email` | メールアドレス認証・会員有効化 |
+| Method | Endpoint                             | 説明                     |
+| ------ | ------------------------------------ | ------------------------ |
+| POST   | `/api/auth/resend-verification-code` | 認証コード再発行・再送信 |
+
+ログインは不要ですが、有効なCSRFトークンが必要です。
 
 ### 実装内容
 
-- メールアドレス認証API
-- メールアドレスの正規化
-- リクエストの入力値検証
-- PENDING会員の確認
-- ローカル認証情報の取得
-- PasswordEncoderによるパスワード照合
-- Redisによる認証コード検証
-- 認証コードの有効期限および失敗回数の管理
-- 認証成功時のRedis認証情報削除
-- PENDINGからACTIVEへの状態変更
-- email_verified_atの保存
-- 悲観的ロックによる同時実行制御
-- Redis障害時の会員状態維持
-- 共通エラーレスポンスとの連携
-- Spring SecurityおよびCSRF検証との連携
+- PENDING会員およびローカルパスワードの確認
+- 新しい6桁のコード発行、HMAC-SHA256、旧コード無効化
+- 認証失敗回数およびコードTTLの初期化
+- 60秒の再発行間隔制限、Fixed Windowによる1時間以内の最大3回制限
+- Redis Lua Scriptによる原子的な処理
+- MySQLの悲観的ロックによる初回発行・再発行・メール認証の競合制御
+- DBトランザクション外のSMTP送信
+- RedisおよびSMTP障害時の例外処理
 
 ### リクエスト
-
-POST `/api/auth/verify-email`
 
 ```json
 {
     "email": "user@example.com",
-    "password": "TestPassword123!",
-    "code": "012345"
+    "password": "TestPassword123!"
 }
 ```
-
-認証コードは先頭の0を保持するため、
-String型として取り扱います。
 
 ### 正常レスポンス
 
@@ -2112,140 +2118,48 @@ HTTP 200 OK
 {
     "userId": 1,
     "email": "user@example.com",
-    "status": "ACTIVE",
-    "emailVerifiedAt": "2026-12-11T11:30:00"
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
 }
 ```
 
-メール認証成功時にJWTやRefresh Tokenは発行しません。
+SMTP送信障害時はHTTP 200 / NOT_CONFIRMEDを返却します。
+Redis接続障害またはタイムアウト時はHTTP 503を返却し、メール送信を実行しません。
 
-### 処理フロー
+### Redisデータ構造
 
-```mermaid
-flowchart TD
-    A["メール認証リクエスト"] --> B["CSRF・入力値検証"]
-    B --> C["AuthService"]
-    C --> D["EmailVerificationTransactionService"]
-    D --> E["MySQL会員取得・行ロック"]
-    E --> F{"PENDING会員か"}
-    F -->|No| X["認証拒否"]
-    F -->|Yes| G{"パスワード一致"}
-    G -->|No| X
-    G -->|Yes| H["Redis認証コード検証"]
-    H --> I{"認証成功"}
-    I -->|No| X
-    I -->|Yes| J["Redis認証情報削除済み"]
-    J --> K["User.verifyEmail"]
-    K --> L["MySQL Commit"]
-    L --> M["200 OK / ACTIVE"]
-```
+| Key                                             | 型     | TTL   |
+| ----------------------------------------------- | ------ | ----- |
+| `auth:email-verification:{userId}`              | Hash   | 5分   |
+| `auth:email-verification:cooldown:{userId}`     | String | 60秒  |
+| `auth:email-verification:resend-count:{userId}` | String | 1時間 |
 
-### エラーコード
-
-| HTTP | Error Code                          | 内容                                     |
-| ---- | ----------------------------------- | ---------------------------------------- |
-| 400  | AUTH_EMAIL_VERIFICATION_FAILED      | 会員情報、パスワードまたは会員状態が不正 |
-| 400  | AUTH_VERIFICATION_CODE_INVALID      | 認証コード不一致                         |
-| 400  | AUTH_VERIFICATION_CODE_EXPIRED      | 認証コード期限切れまたは未発行           |
-| 429  | AUTH_VERIFICATION_ATTEMPTS_EXCEEDED | 認証失敗回数の上限到達                   |
-| 503  | AUTH_VERIFICATION_UNAVAILABLE       | 認証基盤の一時的な障害                   |
-| 403  | SECURITY_ACCESS_DENIED              | CSRF検証失敗                             |
-| 400  | COMMON_VALIDATION_FAILED            | 入力値検証失敗                           |
-| 400  | COMMON_MALFORMED_JSON               | 不正なJSON                               |
-| 500  | COMMON_INTERNAL_SERVER_ERROR        | 想定外の内部エラー                       |
-
-### トランザクションおよび同時実行制御
-
-AuthService.verifyEmail()にはPropagation.NEVERを設定し、
-既存トランザクション内での実行を禁止します。
-
-EmailVerificationTransactionServiceにおいて
-MySQLトランザクションを開始します。
-
-UserRepositoryのfindByEmailForUpdate()を利用し、
-PESSIMISTIC_WRITEによって同一会員に対する
-認証処理を直列化します。
-
-Redisの認証コード検証は、
-既存のLua Scriptによって原子的に実行します。
-
-認証成功時にはUser.verifyEmail()を呼び出し、
-JPAのDirty Checkingによって
-会員情報を更新します。
-
-### MySQLとRedis間の整合性
-
-MySQLのトランザクションとRedisの処理は独立しています。
-
-Redisで認証コードを消費した後、
-MySQLトランザクションがロールバックされた場合、
-会員はPENDING状態のまま維持されます。
-
-ただし、削除されたRedis認証情報は復元されません。
-
-認証コードの再発行による復旧については、
-後続Issueで実装します。
+初回発行は再発行回数に含めません。制限期間は最初の再発行成功から開始し、後続の再発行で延長しません。
 
 ### テスト
 
-以下のテストクラスを追加・更新しました。
+DTO、Controller、Security、Service、Repositoryの単体・APIテスト、
+Redis Lua Script統合テスト、MySQL・Redisの同時実行テスト、Mailpitの全体連携テストを追加・更新しました。
 
-| テストクラス                            | 種別                                |
-| --------------------------------------- | ----------------------------------- |
-| VerifyEmailRequestTest                  | 入力値検証テスト                    |
-| EmailVerificationTransactionServiceTest | 単体テスト                          |
-| AuthServiceTest                         | 単体テスト                          |
-| AuthControllerTest                      | APIテスト                           |
-| SecurityConfigTest                      | Securityテスト                      |
-| EmailVerificationIntegrationTest        | MySQL・Redis統合テスト              |
-| SignupIntegrationTest                   | MySQL・Redis・Mailpit全体連携テスト |
+```bash
+cd backend
+./gradlew spotlessCheck
+./gradlew clean build jacocoTestReport
+```
 
-主な検証項目：
-
-- 正常なメール認証
-- 不正なパスワードおよび認証コード
-- 認証コードの期限切れ
-- 認証失敗回数の上限到達
-- 認証コードの再利用防止
-- PENDING以外の会員の認証拒否
-- 同時認証リクエスト
-- Redis接続障害およびタイムアウト
-- MySQLコミット直前の障害によるロールバック
-- 既存トランザクションからの呼び出し拒否
-- CSRF検証
-- 会員登録からメール受信、会員有効化までの全体連携
-
-2026-12-11時点のバックエンド全テスト実行結果：
-
-- Total: 250
-- Passed: 250
-- Failures: 0
-- Errors: 0
-- Skipped: 0
+最新の実行件数およびカバレッジはGradleレポートとCIを参照してください。
+JaCoCoはLua Scriptのカバレッジを直接計測しません。
 
 ### 設計ドキュメント
 
-- [メールアドレス認証・会員有効化設計書](docs/auth/email-verification-flow.md)
+- [メール認証コード再発行・再送信設計書](docs/auth/email-verification-resend-flow.md)
 - [会員・認証API設計書](docs/auth/api-design.md)
-- [会員登録・メール認証連携設計書](docs/auth/signup-flow.md)
-- [メール認証コード管理基盤 設計・実装ガイド](docs/auth/email-verification.md)
+- [メール認証コード管理基盤](docs/auth/email-verification.md)
 
 ### 制約事項
 
-メール認証APIの実装は完了していますが、
-認証コード再発行・再送信API、
-未認証アカウントの安全な復旧および
-API単位のレート制限は未実装です。
-
-メール認証時のパスワード確認だけでは、
-第三者による先行登録の問題を完全には解決できません。
-
-会員レコードのロック中にパスワード照合および
-Redisアクセスを行うため、
-高負荷時のロック競合にも注意が必要です。
-
-上記の対策が完了するまでは、
-開発・テスト環境での利用に限定します。
+IP単位のRate Limiting、パスワード試行制限、安全な所有権回復等は後続課題です。
+必要な対策が完了するまでは開発・テスト環境に限定します。
 
 ### 関連Issue
 
@@ -2254,3 +2168,4 @@ Redisアクセスを行うため、
 - #39 Redisを利用したメール認証コード管理機能の実装
 - #43 会員登録APIとメール認証コード発行・送信処理の連携
 - #48 メールアドレス認証APIおよび会員有効化機能の実装
+- #52 メール認証コード再発行および再送信APIの実装
