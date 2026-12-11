@@ -9,7 +9,30 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum AuthErrorCode implements ErrorCode {
   EMAIL_ALREADY_EXISTS(
-      HttpStatus.CONFLICT, "AUTH_EMAIL_ALREADY_EXISTS", "The email address is already registered.");
+      HttpStatus.CONFLICT, "AUTH_EMAIL_ALREADY_EXISTS", "The email address is already registered."),
+
+  EMAIL_VERIFICATION_FAILED(
+      HttpStatus.BAD_REQUEST, "AUTH_EMAIL_VERIFICATION_FAILED", "Email verification failed."),
+
+  VERIFICATION_CODE_INVALID(
+      HttpStatus.BAD_REQUEST,
+      "AUTH_VERIFICATION_CODE_INVALID",
+      "The verification code is invalid."),
+
+  VERIFICATION_CODE_EXPIRED(
+      HttpStatus.BAD_REQUEST,
+      "AUTH_VERIFICATION_CODE_EXPIRED",
+      "The verification code has expired or does not exist."),
+
+  VERIFICATION_ATTEMPTS_EXCEEDED(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "AUTH_VERIFICATION_ATTEMPTS_EXCEEDED",
+      "The maximum number of verification attempts has been exceeded."),
+
+  VERIFICATION_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "AUTH_VERIFICATION_UNAVAILABLE",
+      "Email verification is temporarily unavailable.");
 
   private final HttpStatus status;
   private final String code;
