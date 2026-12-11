@@ -1,10 +1,11 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43
+- 関連Issue: #34、#37、#39、#43、#48
 - 関連設計: [会員・認証データベース設計書](database-design.md)
 - 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
-- 対象: CSRFトークン取得、会員登録、認証コード発行および認証メール送信
+- 関連設計: [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
+- 対象: CSRFトークン取得、会員登録、認証メール送信、メールアドレス認証および会員有効化
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
@@ -18,12 +19,20 @@ Flyway V1およびJPA永続化基盤を利用する。
 会員登録時にはMySQLトランザクションの
 コミット完了後にRedisによる認証コード発行と
 SMTPによる認証メール送信を行う。
+Issue #48ではメールアドレス認証APIを実装し、
+会員登録時に設定したパスワードおよび
+発行済みのメール認証コードを検証する。
 
-メールアドレス認証API、認証コード再送信API、
-会員の有効化、ログイン、JWT、Refresh Token、
+認証成功時には会員ステータスを
+PENDINGからACTIVEへ変更し、
+メール認証完了日時を記録する。
+
+認証コード再発行・再送信API、
+未認証アカウントの安全な復旧、
+ログイン、JWT、Refresh Tokenおよび
 Google OAuth2 / OIDCについては後続Issueで実装する。
 
-メール認証および不正登録対策が完了するまでは、
+不正登録対策およびレート制限が完了するまでは、
 開発・テスト環境での利用に限定する。
 
 ## 2. 共通仕様
@@ -41,12 +50,17 @@ Google OAuth2 / OIDCについては後続Issueで実装する。
 
 ## 3. API一覧
 
-| Method | Path               | 認証 | CSRF検証 | 正常応答    |
-| ------ | ------------------ | ---- | -------- | ----------- |
-| GET    | `/api/auth/csrf`   | 不要 | 不要     | 200 OK      |
-| POST   | `/api/auth/signup` | 不要 | 必要     | 201 Created |
+| Method | Path                     | 認証 | CSRF検証 | 正常応答    |
+| ------ | ------------------------ | ---- | -------- | ----------- |
+| GET    | `/api/auth/csrf`         | 不要 | 不要     | 200 OK      |
+| POST   | `/api/auth/signup`       | 不要 | 必要     | 201 Created |
+| POST   | `/api/auth/verify-email` | 不要 | 必要     | 200 OK      |
 
-その他のAPIは既存のアクセス制御に従う。`GET /actuator/health`（Nginx経由では `/api/health`）は既存の公開APIである。
+その他のAPIは既存のアクセス制御に従う。
+
+GET `/actuator/health`
+（Nginx経由では `/api/health`）は
+既存の公開APIである。
 
 ## 4. CSRFトークン取得API
 
@@ -316,13 +330,18 @@ MySQLのコミット後に外部システム障害が発生しても、
 
 ## 7. エラーレスポンス
 
-| HTTP | code                         | 条件                                                           |
-| ---- | ---------------------------- | -------------------------------------------------------------- |
-| 400  | COMMON_VALIDATION_FAILED     | リクエストの入力値が不正                                       |
-| 400  | COMMON_MALFORMED_JSON        | JSONの構文等が不正                                             |
-| 403  | SECURITY_ACCESS_DENIED       | CSRFトークンがない、または不正                                 |
-| 409  | AUTH_EMAIL_ALREADY_EXISTS    | メールアドレスが登録済み、または同時登録による対象一意制約違反 |
-| 500  | COMMON_INTERNAL_SERVER_ERROR | 想定外の内部エラー                                             |
+| HTTP | code                                | 条件                                                           |
+| ---- | ----------------------------------- | -------------------------------------------------------------- |
+| 400  | COMMON_VALIDATION_FAILED            | リクエストの入力値が不正                                       |
+| 400  | COMMON_MALFORMED_JSON               | JSONの構文等が不正                                             |
+| 403  | SECURITY_ACCESS_DENIED              | CSRFトークンがない、または不正                                 |
+| 409  | AUTH_EMAIL_ALREADY_EXISTS           | メールアドレスが登録済み、または同時登録による対象一意制約違反 |
+| 500  | COMMON_INTERNAL_SERVER_ERROR        | 想定外の内部エラー                                             |
+| 400  | AUTH_EMAIL_VERIFICATION_FAILED      | 会員情報、パスワードまたは会員状態が不正                       |
+| 400  | AUTH_VERIFICATION_CODE_INVALID      | 認証コード不一致                                               |
+| 400  | AUTH_VERIFICATION_CODE_EXPIRED      | 認証コード期限切れまたは未発行                                 |
+| 429  | AUTH_VERIFICATION_ATTEMPTS_EXCEEDED | 認証失敗回数の上限到達                                         |
+| 503  | AUTH_VERIFICATION_UNAVAILABLE       | Redis接続障害またはタイムアウト                                |
 
 例: HTTP 409 Conflict
 
@@ -370,21 +389,26 @@ Redisには認証コードのHMACと認証失敗回数を保存する。
 
 ## 9. クラス構成
 
-| クラス                            | 役割                                           |
-| --------------------------------- | ---------------------------------------------- |
-| AuthController                    | HTTPリクエスト受付、入力値検証、レスポンス返却 |
-| AuthService                       | 会員登録全体の処理順序および障害処理の管理     |
-| SignupTransactionService          | 会員情報とローカル認証情報のDB保存             |
-| SignupTransactionResult           | DB保存処理の内部結果                           |
-| SignupRequest                     | 会員登録リクエストDTO                          |
-| SignupResponse                    | メール送信状態を含むAPIレスポンスDTO           |
-| AuthErrorCode                     | 認証ドメイン固有エラー                         |
-| EmailVerificationService          | 認証コードの発行および検証                     |
-| VerificationMailService           | 認証メールの構成および送信                     |
-| VerificationDeliveryStatus        | 認証メール送信状態の定義                       |
-| ValidPassword / PasswordValidator | パスワード検証                                 |
-| CsrfController                    | CSRFトークン取得API                            |
-| SecurityConfig                    | アクセス制御およびCSRF対策                     |
+| クラス                              | 役割                                           |
+| ----------------------------------- | ---------------------------------------------- |
+| AuthController                      | HTTPリクエスト受付、入力値検証、レスポンス返却 |
+| AuthService                         | 会員登録およびメールアドレス認証の処理制御     |
+| SignupTransactionService            | 会員情報とローカル認証情報のDB保存             |
+| SignupTransactionResult             | DB保存処理の内部結果                           |
+| SignupRequest                       | 会員登録リクエストDTO                          |
+| SignupResponse                      | メール送信状態を含むAPIレスポンスDTO           |
+| AuthErrorCode                       | 認証ドメイン固有エラー                         |
+| EmailVerificationService            | 認証コードの発行および検証                     |
+| VerificationMailService             | 認証メールの構成および送信                     |
+| VerificationDeliveryStatus          | 認証メール送信状態の定義                       |
+| ValidPassword / PasswordValidator   | パスワード検証                                 |
+| CsrfController                      | CSRFトークン取得API                            |
+| SecurityConfig                      | アクセス制御およびCSRF対策                     |
+| VerifyEmailRequest                  | メール認証リクエストDTO                        |
+| VerifyEmailResponse                 | メール認証成功レスポンスDTO                    |
+| EmailVerificationTransactionService | メール認証および会員有効化トランザクション     |
+| UserRepository                      | 会員取得および悲観的ロック                     |
+| User                                | 会員ステータスおよび認証完了日時の管理         |
 
 ## 10. テスト仕様
 
@@ -410,6 +434,26 @@ cd backend
 ./gradlew spotlessCheck
 ./gradlew clean build
 ```
+
+### Issue #48の追加テスト
+
+- VerifyEmailRequestTest
+- EmailVerificationTransactionServiceTest
+- AuthServiceTestのメール認証テスト
+- AuthControllerTestのメール認証APIテスト
+- SecurityConfigTestのアクセス制御テスト
+- EmailVerificationIntegrationTest
+- SignupIntegrationTestの会員有効化テスト
+
+2026-12-11のローカル全テスト実行結果：
+
+| 項目     | 件数 |
+| -------- | ---: |
+| Total    |  250 |
+| Passed   |  250 |
+| Failures |    0 |
+| Errors   |    0 |
+| Skipped  |    0 |
 
 ## 11. セキュリティおよび後続課題
 
@@ -482,6 +526,28 @@ Redisによるメール認証コード管理基盤の実装が完了した。
 会員ステータスの変更および不正登録対策については、
 後続Issueで実装する。
 
+### Issue #48
+
+メールアドレス認証APIおよび
+会員有効化機能を実装した。
+
+- メールアドレス認証リクエストおよびレスポンスDTO
+- 会員状態およびパスワードの検証
+- Redis認証コード検証との連携
+- PENDINGからACTIVEへの状態変更
+- email_verified_atの保存
+- 悲観的ロックによる同時実行制御
+- 認証エラーおよびRedis障害時の処理
+- 単体テスト、APIテストおよび統合テスト
+
+メールアドレス認証APIの実装は完了したが、
+認証コード再発行および安全な復旧機能は
+後続Issueで実装する。
+
+詳細：
+
+- [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
+
 ## 13. 関連ソース
 
 - [Authドメイン](../../backend/src/main/java/com/sisa/domain/auth/)
@@ -489,3 +555,133 @@ Redisによるメール認証コード管理基盤の実装が完了した。
 - [Authテスト](../../backend/src/test/java/com/sisa/domain/auth/)
 - [セキュリティテスト](../../backend/src/test/java/com/sisa/global/security/)
 - [README](../../README.md)
+
+## 14. メールアドレス認証API
+
+### 14.1 リクエスト
+
+`POST /api/auth/verify-email`
+
+Content-Type: application/json
+
+ログインは不要とする。
+
+ただし、CSRF Cookieおよび
+有効なCSRFトークンが必要となる。
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!",
+    "code": "012345"
+}
+```
+
+### 14.2 入力値検証
+
+| フィールド | 型     | 必須 | 制約                                     |
+| ---------- | ------ | ---- | ---------------------------------------- |
+| email      | String | Yes  | メール形式、ASCII、最大254文字           |
+| password   | String | Yes  | 最小8コードポイント、UTF-8で最大72バイト |
+| code       | String | Yes  | ASCII数字6桁                             |
+
+メールアドレスは既存のUser.normalizeEmail()で
+正規化する。
+
+パスワードおよび認証コードに対して
+空白除去などの値の変更を行わない。
+
+パスワードの詳細な制約は
+既存のValidPasswordおよびPasswordValidatorに従う。
+
+### 14.3 正常応答
+
+HTTP 200 OK
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "status": "ACTIVE",
+    "emailVerifiedAt": "2026-12-11T11:30:00"
+}
+```
+
+| フィールド      | 型            | 内容                     |
+| --------------- | ------------- | ------------------------ |
+| userId          | Long          | 会員ID                   |
+| email           | String        | 正規化済みメールアドレス |
+| status          | UserStatus    | ACTIVE                   |
+| emailVerifiedAt | LocalDateTime | メール認証完了日時       |
+
+emailVerifiedAtはLocalDateTimeとして返却する。
+レスポンスにはタイムゾーンオフセットを含まない。
+
+JWTおよびRefresh Tokenは返却しない。
+
+### 14.4 エラー応答
+
+HTTP 400 Bad Request
+
+```json
+{
+    "type": "about:blank",
+    "title": "Bad Request",
+    "status": 400,
+    "detail": "The verification code is invalid.",
+    "instance": "/api/auth/verify-email",
+    "code": "AUTH_VERIFICATION_CODE_INVALID"
+}
+```
+
+存在しない会員、PENDING以外の会員、
+ローカル認証情報が存在しない会員および
+パスワード不一致については、
+共通のAUTH_EMAIL_VERIFICATION_FAILEDを返却する。
+
+### 14.5 会員状態
+
+| 会員状態  | 処理                                 |
+| --------- | ------------------------------------ |
+| PENDING   | パスワードおよび認証コードを検証する |
+| ACTIVE    | メール認証を拒否する                 |
+| SUSPENDED | メール認証を拒否する                 |
+
+### 14.6 認証コードの検証結果
+
+| VerificationResult   | HTTP | API処理                    |
+| -------------------- | ---- | -------------------------- |
+| SUCCESS              | 200  | 会員有効化およびDBコミット |
+| INVALID_CODE         | 400  | 認証拒否                   |
+| EXPIRED_OR_NOT_FOUND | 400  | 認証拒否                   |
+| ATTEMPTS_EXCEEDED    | 429  | 認証拒否                   |
+
+SUCCESSの場合でもMySQLトランザクションが
+正常にコミットされなければ、
+正常応答を返却しない。
+
+### 14.7 クライアント側の処理方針
+
+- 会員登録後に認証コード入力画面へ遷移する。
+- メール認証成功時はログイン画面への遷移を想定する。
+- 入力エラー時は対象フィールドの修正を案内する。
+- 認証コード不一致時は再入力を案内する。
+- 認証コード期限切れまたは上限到達時は、
+  将来的な再発行機能への案内を行う。
+- CSRFエラー時はCSRF Cookieおよびトークンを確認する。
+- パスワードや認証コードを永続的に保存しない。
+- HTTP 500や通信切断時に無条件で自動再試行しない。
+
+認証コード再発行APIおよびログインAPIは
+後続Issueで実装する。
+
+### 14.8 制約事項
+
+Redisの認証コード消費と
+MySQLの会員状態変更は独立した処理である。
+
+MySQLがロールバックされた場合でも、
+Redisで消費された認証コードは復元されない。
+
+この状態からの安全な復旧処理は
+後続Issueで実装する。
