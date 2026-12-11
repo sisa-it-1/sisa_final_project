@@ -29,6 +29,21 @@ public enum AuthErrorCode implements ErrorCode {
       "AUTH_VERIFICATION_ATTEMPTS_EXCEEDED",
       "The maximum number of verification attempts has been exceeded."),
 
+  VERIFICATION_RESEND_FAILED(
+      HttpStatus.BAD_REQUEST,
+      "AUTH_VERIFICATION_RESEND_FAILED",
+      "Verification code resend failed."),
+
+  VERIFICATION_RESEND_COOLDOWN(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "AUTH_VERIFICATION_RESEND_COOLDOWN",
+      "Please wait before requesting another verification code."),
+
+  VERIFICATION_RESEND_LIMIT_EXCEEDED(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "AUTH_VERIFICATION_RESEND_LIMIT_EXCEEDED",
+      "The maximum number of verification code resend requests has been exceeded."),
+
   VERIFICATION_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE,
       "AUTH_VERIFICATION_UNAVAILABLE",

@@ -73,8 +73,8 @@ class EmailVerificationServiceIntegrationTest {
     redisTemplate = new StringRedisTemplate(connectionFactory);
 
     EmailVerificationProperties properties =
-        new EmailVerificationProperties(TTL, MAX_ATTEMPTS, SECRET);
-
+        new EmailVerificationProperties(
+            TTL, MAX_ATTEMPTS, SECRET, Duration.ofSeconds(60), Duration.ofHours(1), 3);
     codeHasher = new VerificationCodeHasher(properties);
 
     verificationRepository = new EmailVerificationRepository(redisTemplate, properties);
@@ -213,7 +213,13 @@ class EmailVerificationServiceIntegrationTest {
   @DisplayName("有効期限が切れた認証コードは使用できない")
   void rejectsExpiredCode() {
     EmailVerificationProperties shortTtlProperties =
-        new EmailVerificationProperties(Duration.ofSeconds(1), MAX_ATTEMPTS, SECRET);
+        new EmailVerificationProperties(
+            Duration.ofSeconds(1),
+            MAX_ATTEMPTS,
+            SECRET,
+            Duration.ofSeconds(60),
+            Duration.ofHours(1),
+            3);
 
     EmailVerificationService shortTtlService =
         new EmailVerificationService(

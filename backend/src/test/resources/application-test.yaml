@@ -40,6 +40,9 @@ app:
       ttl: 5m
       max-attempts: 5
       hmac-secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      resend-cooldown: 60s
+      resend-window: 1h
+      max-resends: 3
 
 logging:
   level:
