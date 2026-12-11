@@ -13,6 +13,7 @@ import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.error.InitialVerificationCodeUnavailableException;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
@@ -118,6 +119,26 @@ class AuthServiceTest {
 
     when(emailVerificationService.issueCode(USER_ID))
         .thenThrow(new RedisConnectionFailureException("Redis connection failed."));
+
+    SignupResponse response = authService.signup(request);
+
+    assertSignupResponse(response, VerificationDeliveryStatus.NOT_SENT);
+
+    verify(emailVerificationService).issueCode(USER_ID);
+
+    verifyNoInteractions(verificationMailService);
+  }
+
+  @Test
+  @DisplayName("初回発行が拒否された場合はメールを送信せずNOT_SENTを返す")
+  void returnsNotSentWhenInitialIssuanceIsRejected() {
+
+    SignupRequest request = createSignupRequest();
+
+    mockSuccessfulSignup(request);
+
+    when(emailVerificationService.issueCode(USER_ID))
+        .thenThrow(new InitialVerificationCodeUnavailableException());
 
     SignupResponse response = authService.signup(request);
 

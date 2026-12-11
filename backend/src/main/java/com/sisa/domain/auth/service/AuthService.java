@@ -4,6 +4,7 @@ import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
+import com.sisa.domain.auth.error.InitialVerificationCodeUnavailableException;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.mail.error.MailErrorCode;
@@ -48,7 +49,14 @@ public class AuthService {
     String code;
 
     try {
+
       code = emailVerificationService.issueCode(userId);
+
+    } catch (InitialVerificationCodeUnavailableException exception) {
+
+      log.warn("Initial email verification code issuance was skipped.");
+
+      return VerificationDeliveryStatus.NOT_SENT;
 
     } catch (RedisConnectionFailureException | QueryTimeoutException exception) {
 
@@ -60,6 +68,7 @@ public class AuthService {
     }
 
     try {
+
       verificationMailService.sendVerificationCode(email, code);
 
       return VerificationDeliveryStatus.SENT;
