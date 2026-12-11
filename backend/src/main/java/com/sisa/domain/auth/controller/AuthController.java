@@ -1,7 +1,9 @@
 package com.sisa.domain.auth.controller;
 
+import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
+import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.service.AuthService;
@@ -34,6 +36,15 @@ public class AuthController {
       @Valid @RequestBody VerifyEmailRequest request) {
 
     VerifyEmailResponse response = authService.verifyEmail(request);
+
+    return ResponseEntity.ok(response);
+  }
+
+  @PostMapping("/resend-verification-code")
+  public ResponseEntity<ResendVerificationResponse> resendVerificationCode(
+      @Valid @RequestBody ResendVerificationRequest request) {
+
+    ResendVerificationResponse response = authService.resendVerificationCode(request);
 
     return ResponseEntity.ok(response);
   }

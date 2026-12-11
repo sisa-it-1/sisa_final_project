@@ -1,7 +1,9 @@
 package com.sisa.domain.auth.service;
 
+import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
+import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.InitialVerificationCodeUnavailableException;
@@ -30,13 +32,15 @@ public class AuthService {
 
   private final EmailVerificationTransactionService emailVerificationTransactionService;
 
+  private final EmailVerificationResendTransactionService emailVerificationResendTransactionService;
+
   @Transactional(propagation = Propagation.NEVER)
   public SignupResponse signup(SignupRequest request) {
 
     SignupTransactionResult result = signupTransactionService.signup(request);
 
     VerificationDeliveryStatus deliveryStatus =
-        sendVerificationEmail(result.userId(), result.email());
+        sendInitialVerificationEmail(result.userId(), result.email());
 
     return new SignupResponse(
         result.userId(), result.email(), result.displayName(), result.status(), deliveryStatus);
@@ -48,7 +52,21 @@ public class AuthService {
     return emailVerificationTransactionService.verifyEmail(request);
   }
 
-  private VerificationDeliveryStatus sendVerificationEmail(long userId, String email) {
+  @Transactional(propagation = Propagation.NEVER)
+  public ResendVerificationResponse resendVerificationCode(ResendVerificationRequest request) {
+
+    ResendVerificationTransactionResult result =
+        emailVerificationResendTransactionService.resendVerificationCode(
+            request.email(), request.password());
+
+    VerificationDeliveryStatus deliveryStatus =
+        sendVerificationEmail(result.email(), result.verificationCode());
+
+    return new ResendVerificationResponse(
+        result.userId(), result.email(), result.status(), deliveryStatus);
+  }
+
+  private VerificationDeliveryStatus sendInitialVerificationEmail(long userId, String email) {
 
     String code;
 
@@ -70,6 +88,11 @@ public class AuthService {
 
       return VerificationDeliveryStatus.NOT_SENT;
     }
+
+    return sendVerificationEmail(email, code);
+  }
+
+  private VerificationDeliveryStatus sendVerificationEmail(String email, String code) {
 
     try {
 
