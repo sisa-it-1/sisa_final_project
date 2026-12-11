@@ -44,6 +44,34 @@ app:
       resend-window: 1h
       max-resends: 3
 
+    rate-limit:
+      hmac-secret: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+      trusted-proxies: [ ]
+
+      signup:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+
+      verify-email:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+
+      resend-verification-code:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+
 logging:
   level:
     org.flywaydb: INFO

@@ -42,6 +42,7 @@ spring:
       "[mail.smtp.timeout]": 5000
       "[mail.smtp.writetimeout]": 5000
       "[mail.debug]": false
+
 app:
   mail:
     from: ${MAIL_FROM:no-reply@example.com}
@@ -54,6 +55,34 @@ app:
       resend-cooldown: 60s
       resend-window: 1h
       max-resends: 3
+
+    rate-limit:
+      hmac-secret: ${AUTH_RATE_LIMIT_HMAC_SECRET}
+      trusted-proxies: ${AUTH_RATE_LIMIT_TRUSTED_PROXIES:}
+
+      signup:
+        ip:
+          max-requests: 10
+          window: 1m
+        email:
+          max-requests: 5
+          window: 10m
+
+      verify-email:
+        ip:
+          max-requests: 30
+          window: 1m
+        email:
+          max-requests: 10
+          window: 10m
+
+      resend-verification-code:
+        ip:
+          max-requests: 20
+          window: 1m
+        email:
+          max-requests: 5
+          window: 10m
 
 management:
   endpoints:
