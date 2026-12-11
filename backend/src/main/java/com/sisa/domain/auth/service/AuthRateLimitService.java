@@ -1,0 +1,104 @@
+package com.sisa.domain.auth.service;
+
+import com.sisa.domain.auth.config.AuthRateLimitProperties;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
+import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.error.AuthRateLimitExceededException;
+import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
+import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
+import com.sisa.domain.auth.ratelimit.RateLimitResult;
+import com.sisa.domain.auth.ratelimit.RateLimitScope;
+import com.sisa.domain.auth.repository.AuthRateLimitRepository;
+import com.sisa.domain.user.entity.User;
+import com.sisa.global.error.BusinessException;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.stereotype.Service;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuthRateLimitService {
+
+  private final AuthRateLimitProperties properties;
+
+  private final RateLimitIdentifierHasher identifierHasher;
+
+  private final AuthRateLimitRepository rateLimitRepository;
+
+  public void checkIp(AuthRateLimitEndpoint endpoint, String normalizedIp) {
+
+    check(endpoint, RateLimitScope.IP, normalizedIp);
+  }
+
+  public void checkEmail(AuthRateLimitEndpoint endpoint, String email) {
+
+    if (email == null || email.isBlank()) {
+      throw new IllegalArgumentException("Email must not be blank.");
+    }
+
+    String normalizedEmail = User.normalizeEmail(email);
+
+    check(endpoint, RateLimitScope.EMAIL, normalizedEmail);
+  }
+
+  private void check(
+      AuthRateLimitEndpoint endpoint, RateLimitScope scope, String normalizedIdentifier) {
+
+    Objects.requireNonNull(endpoint, "Endpoint must not be null.");
+    Objects.requireNonNull(scope, "Scope must not be null.");
+
+    EndpointPolicy endpointPolicy = resolveEndpointPolicy(endpoint);
+
+    LimitPolicy limitPolicy =
+        switch (scope) {
+          case IP -> endpointPolicy.ip();
+          case EMAIL -> endpointPolicy.email();
+        };
+
+    String identifierHash = identifierHasher.hash(endpoint, scope, normalizedIdentifier);
+
+    RateLimitResult result = consume(endpoint, scope, identifierHash, limitPolicy);
+
+    if (!result.allowed()) {
+
+      throw new AuthRateLimitExceededException(result.retryAfterSeconds());
+    }
+  }
+
+  private EndpointPolicy resolveEndpointPolicy(AuthRateLimitEndpoint endpoint) {
+
+    return switch (endpoint) {
+      case SIGNUP -> properties.signup();
+      case VERIFY_EMAIL -> properties.verifyEmail();
+      case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode();
+    };
+  }
+
+  private RateLimitResult consume(
+      AuthRateLimitEndpoint endpoint,
+      RateLimitScope scope,
+      String identifierHash,
+      LimitPolicy policy) {
+
+    try {
+
+      return rateLimitRepository.consume(endpoint, scope, identifierHash, policy);
+
+    } catch (RedisConnectionFailureException | QueryTimeoutException exception) {
+
+      log.warn(
+          "Auth rate limit check failed due to a Redis infrastructure error."
+              + " Endpoint: {}, scope: {}, exception type: {}",
+          endpoint,
+          scope,
+          exception.getClass().getSimpleName());
+
+      throw new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE);
+    }
+  }
+}
