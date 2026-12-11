@@ -50,6 +50,8 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/auth/verify-email")
                     .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/resend-verification-code")
+                    .permitAll()
                     .anyRequest()
                     .authenticated());
 

@@ -6,7 +6,7 @@
 | ------------ | ------------------------------------------------------------------ |
 | プロジェクト | Tsunagu-Work                                                       |
 | 対象機能     | 会員登録・メール認証連携                                           |
-| 関連Issue    | #34、#37、#39、#43                                                 |
+| 関連Issue    | #34、#37、#39、#43、#48、#52                                       |
 | 対象API      | POST /api/auth/signup                                              |
 | 使用技術     | Spring Boot、Spring Security、JPA、MySQL、Redis、Spring Mail、SMTP |
 
@@ -43,9 +43,8 @@ SMTPによるメール送信基盤の連携設計について説明する。
 
 ### 3.2 対象外
 
-- メールアドレス認証API
-- 会員ステータスの有効化
-- 認証コード再送信API
+- メールアドレス認証API・会員有効化（#48で実装済み）
+- 認証コード再発行・再送信API（#52で実装済み）
 - API単位のレート制限
 - 永続的な再試行機構
 - ログインおよびトークン発行
@@ -71,7 +70,9 @@ flowchart TD
     UserRepo --> MySQL[("MySQL")]
     CredentialRepo --> MySQL
 
-    Auth --> Verification["EmailVerificationService"]
+    Auth --> Initial["InitialEmailVerificationTransactionService"]
+    Initial --> UserRepo
+    Initial --> Verification["EmailVerificationService"]
     Verification --> Generator["VerificationCodeGenerator"]
     Verification --> Hasher["VerificationCodeHasher"]
     Verification --> VerificationRepo["EmailVerificationRepository"]
@@ -90,18 +91,19 @@ AuthServiceによって実行順序を制御する。
 
 ## 5. クラスの責務
 
-| クラス                      | 責務                               |
-| --------------------------- | ---------------------------------- |
-| AuthController              | HTTPリクエストおよびレスポンス管理 |
-| AuthService                 | 会員登録処理全体の管理             |
-| SignupTransactionService    | 会員情報と認証情報のDB保存         |
-| SignupTransactionResult     | DB保存処理の内部結果               |
-| SignupResponse              | クライアント向けレスポンス         |
-| EmailVerificationService    | 認証コード発行および検証           |
-| EmailVerificationRepository | Redis認証情報の管理                |
-| VerificationMailService     | 認証メール通知                     |
-| MailService                 | 共通SMTP送信処理                   |
-| VerificationDeliveryStatus  | メール送信状態の定義               |
+| クラス                                     | 責務                                          |
+| ------------------------------------------ | --------------------------------------------- |
+| AuthController                             | HTTPリクエストおよびレスポンス管理            |
+| AuthService                                | 会員登録処理全体の管理                        |
+| SignupTransactionService                   | 会員情報と認証情報のDB保存                    |
+| SignupTransactionResult                    | DB保存処理の内部結果                          |
+| SignupResponse                             | クライアント向けレスポンス                    |
+| EmailVerificationService                   | 認証コード発行および検証                      |
+| InitialEmailVerificationTransactionService | 初回発行時の状態確認、悲観的ロック、Redis発行 |
+| EmailVerificationRepository                | Redis認証情報の管理                           |
+| VerificationMailService                    | 認証メール通知                                |
+| MailService                                | 共通SMTP送信処理                              |
+| VerificationDeliveryStatus                 | メール送信状態の定義                          |
 
 ## 6. トランザクション設計
 
@@ -121,43 +123,27 @@ DBトランザクション内で外部システムへアクセスすると、
 - 外部システムの応答待ちによってDBトランザクションが長時間維持される。
 - データベース接続やロックの保持時間が増加する。
 
-そのため、DB保存処理と外部システム処理を分離する。
+そのため、会員登録と初回発行のトランザクションを分離し、SMTP送信をトランザクション外に配置する。
 
 ### 6.2 採用方式
 
-| 方式                                           | 採用判断       |
-| ---------------------------------------------- | -------------- |
-| 同一トランザクション内で外部システムを呼び出す | 不採用         |
-| TransactionalEventListener AFTER_COMMIT        | 今回は不採用   |
-| トランザクション専用サービスへの分離           | 採用           |
-| Transactional Outbox                           | 将来の検討対象 |
-
-現在の開発規模およびMVPの実装範囲を考慮し、
-トランザクション専用サービスによる分離を採用する。
-
-処理順序および外部システム障害時の
-レスポンス生成を明確に管理できることを重視した。
+| 処理                 | トランザクション方針                            |
+| -------------------- | ----------------------------------------------- |
+| 会員登録             | MySQLトランザクション内                         |
+| 初回発行・Redis保存  | 独立したMySQLトランザクション内（行ロック保持） |
+| SMTP送信             | MySQLトランザクション外                         |
+| Transactional Outbox | 将来の検討対象                                  |
 
 ### 6.3 トランザクション境界
 
-SignupTransactionService.signup()には
-@Transactionalを設定する。
-
-usersおよびlocal_credentialsへの保存を
-同一トランザクションで実行する。
-
-AuthService.signup()には
-Propagation.NEVERを設定する。
-
-```java
-@Transactional(propagation = Propagation.NEVER)
-```
-
-既存のトランザクション内でAuthService.signup()を
-呼び出した場合はIllegalTransactionStateExceptionが発生する。
-
-これにより、DBコミット完了前に
-外部システムへのアクセスが実行されることを防止する。
+SignupTransactionServiceでusersとlocal_credentialsを同一トランザクションに保存する。
+会員登録のコミット完了後、InitialEmailVerificationTransactionServiceで独立した
+トランザクションを開始し、対象会員の悲観的ロックを取得する。
+会員IDおよびPENDING状態を確認し、ロック保持中にRedisへ初回認証情報を保存する。
+関連Redis Keyが存在する場合は初回発行を拒否し、既存情報を上書きしない。
+初回発行トランザクションが正常に終了した後にSMTP送信を行う。
+AuthServiceにはPropagation.NEVERを設定し、既存トランザクション内からの呼び出しを禁止する。
+MySQLのロールバックによってRedis更新を自動的に取り消すことはできない。
 
 ### 6.4 Spring Proxy
 
@@ -165,43 +151,95 @@ Propagation.NEVERを設定する。
 Spring Proxyによるトランザクション制御が
 適用されない場合がある。
 
-そのため、AuthServiceとSignupTransactionServiceを
-独立したSpring Beanとして管理する。
+AuthService、SignupTransactionService、InitialEmailVerificationTransactionServiceを独立したSpring Beanとして管理する。
 
 ## 7. 正常処理フロー
 
 ```mermaid
 sequenceDiagram
-    participant A as AuthService
+    participant C as Client
+    participant S as Spring Security
+    participant A as AuthController
+    participant B as AuthService
     participant T as SignupTransactionService
+    participant I as InitialEmailVerificationTransactionService
     participant D as MySQL
     participant V as EmailVerificationService
     participant R as Redis
     participant M as VerificationMailService
-    participant S as SMTP
+    participant P as SMTP
 
-    A->>T: signup(request)
+    C->>S: GET /api/auth/csrf
+    S-->>C: Cookie and JSON token
+    C->>S: POST /api/auth/signup
+    S->>A: CSRF verification OK
+    A->>A: Bean Validation
+    A->>B: signup(request)
+    B->>T: signup(request)
     T->>D: Begin transaction
     T->>D: Check duplicate email
-    T->>T: Encode password
-    T->>D: Insert User
-    T->>D: Insert LocalCredential
-    T->>D: Commit
-    T-->>A: SignupTransactionResult
-
-    A->>V: issueCode(userId)
-    V->>V: Generate 6-digit code
-    V->>V: Calculate HMAC
-    V->>R: Save HMAC and TTL
-    R-->>V: Success
-    V-->>A: Verification code
-
-    A->>M: sendVerificationCode(email, code)
-    M->>S: SMTP send
-    S-->>M: Success
-    M-->>A: Success
-
-    A->>A: Create SignupResponse(SENT)
+    alt Duplicate or database failure
+        T->>D: Rollback
+        T-->>B: Exception
+        B-->>A: Exception
+        A-->>C: 409 or 500
+    else Registration succeeds
+        T->>T: Encode password
+        T->>D: Insert users and local_credentials
+        T->>D: Commit
+        T-->>B: SignupTransactionResult
+        B->>I: issueCode(userId, email)
+        I->>D: Begin new transaction / SELECT FOR UPDATE
+        I->>I: Check user ID and PENDING status
+        alt Invalid user state
+            I->>D: Rollback
+            I-->>B: InitialVerificationCodeUnavailableException
+            B->>B: NOT_SENT
+        else Valid PENDING user
+            I->>V: issueCode(userId)
+            V->>V: Generate code and calculate HMAC
+            V->>R: Execute initial issue Lua Script
+            alt Existing verification or restriction data
+                R-->>V: Initial issue rejected
+                V-->>I: InitialVerificationCodeUnavailableException
+                I->>D: Rollback
+                I-->>B: InitialVerificationCodeUnavailableException
+                B->>B: NOT_SENT
+            else Redis connection failure or timeout
+                R-->>V: Infrastructure exception
+                V-->>I: Exception
+                I->>D: Rollback
+                I-->>B: Exception
+                B->>B: NOT_SENT
+            else Code issued
+                R-->>V: HMAC, attempts, TTL and cooldown saved
+                V-->>I: Verification code
+                I->>D: Commit
+                alt Transaction failure
+                    I-->>B: Exception
+                    Note over B,R: Redis updates are not automatically rolled back
+                    B-->>A: Exception
+                    A-->>C: 500
+                else Transaction completes
+                    I-->>B: Verification code
+                    Note over B,P: SMTP outside MySQL transaction
+                    B->>M: sendVerificationCode(email, code)
+                    M->>P: SMTP send
+                    alt MAIL_SEND_FAILED
+                        M-->>B: BusinessException
+                        B->>B: NOT_CONFIRMED
+                    else SMTP succeeds
+                        M-->>B: Success
+                        B->>B: SENT
+                    end
+                end
+            end
+        end
+        opt No unhandled exception
+            B-->>A: SignupResponse
+            A-->>C: 201 Created
+        end
+    end
 ```
 
 ## 8. 内部処理結果とAPIレスポンス
@@ -245,11 +283,11 @@ public enum VerificationDeliveryStatus {
 }
 ```
 
-| 状態          | 意味                                        |
-| ------------- | ------------------------------------------- |
-| SENT          | SMTP送信処理が正常に完了した                |
-| NOT_SENT      | Redis障害などによりメール送信を行っていない |
-| NOT_CONFIRMED | メール送信処理の結果を確認できない          |
+| 状態          | 意味                                                            |
+| ------------- | --------------------------------------------------------------- |
+| SENT          | SMTP送信処理が正常に完了した                                    |
+| NOT_SENT      | 初回発行拒否、Redis接続障害またはタイムアウトによりメール未送信 |
+| NOT_CONFIRMED | メール送信処理の結果を確認できない                              |
 
 SENTは最終的なメール配信完了を保証しない。
 
@@ -289,6 +327,8 @@ Hash：
 TTLはデフォルト300秒とする。
 
 認証コードの平文はRedisに保存しない。
+初回発行時は`auth:email-verification:cooldown:{userId}`（60秒）を設定する。
+再発行回数Keyは作成しない。
 
 ### 9.3 SMTP
 
@@ -301,15 +341,16 @@ DB保存結果に含まれる
 
 ### 10.1 障害処理一覧
 
-| 障害                     | DB           | Redis            | SMTP           | API応答             |
-| ------------------------ | ------------ | ---------------- | -------------- | ------------------- |
-| 正常                     | PENDING作成  | 保存             | 送信成功       | 201 / SENT          |
-| メール重複               | 既存情報維持 | 変更なし         | 未実行         | 409                 |
-| DB保存失敗               | ロールバック | 未実行           | 未実行         | 原則500             |
-| Redis接続障害            | PENDING維持  | 状態未確定       | 未実行         | 201 / NOT_SENT      |
-| Redisタイムアウト        | PENDING維持  | 状態未確定       | 未実行         | 201 / NOT_SENT      |
-| SMTP送信障害             | PENDING維持  | 発行済み情報維持 | 結果未確認     | 201 / NOT_CONFIRMED |
-| DBコミット後の内部エラー | PENDING維持  | 発生箇所に依存   | 発生箇所に依存 | 既存例外処理        |
+| 障害                     | DB               | Redis            | SMTP           | API応答             |
+| ------------------------ | ---------------- | ---------------- | -------------- | ------------------- |
+| 正常                     | PENDING作成      | 保存             | 送信成功       | 201 / SENT          |
+| メール重複               | 既存情報維持     | 変更なし         | 未実行         | 409                 |
+| DB保存失敗               | ロールバック     | 未実行           | 未実行         | 原則500             |
+| 初回発行拒否             | 既存会員情報維持 | 上書きなし       | 未実行         | 201 / NOT_SENT      |
+| Redis接続障害            | PENDING維持      | 状態未確定       | 未実行         | 201 / NOT_SENT      |
+| Redisタイムアウト        | PENDING維持      | 状態未確定       | 未実行         | 201 / NOT_SENT      |
+| SMTP送信障害             | PENDING維持      | 発行済み情報維持 | 結果未確認     | 201 / NOT_CONFIRMED |
+| DBコミット後の内部エラー | PENDING維持      | 発生箇所に依存   | 発生箇所に依存 | 既存例外処理        |
 
 ### 10.2 Redis障害
 
@@ -348,18 +389,13 @@ RuntimeExceptionやExceptionを一律に捕捉しない。
 
 ## 11. 再試行および復旧方針
 
-現時点では会員登録処理における
-永続的な自動再試行機構を実装していない。
+永続的な自動再試行機構は未実装である。
+登録済みの会員を自動削除せず、会員登録APIの無条件な再実行を行わない。
 
-外部システム障害が発生した場合でも、
-既に登録されたPENDING会員を自動削除しない。
-
-会員登録APIを再度呼び出した場合は、
-既存の重複登録防止処理が適用される。
-
-安全な認証コード再送信および
-未認証アカウントの復旧処理は、
-後続Issueで実装する。
+Issue #52で認証コード再発行・再送信APIを実装した。
+会員がPENDING状態で、登録時のパスワードおよび再発行制限の条件を満たす場合は、
+新しい認証コードを取得できる。消費済みコードの自動復元は行わない。
+第三者による先行登録に対する安全な所有権回復は後続課題とする。
 
 ## 12. 同時実行制御
 
@@ -372,8 +408,8 @@ MySQLのuk_users_email制約によって一意性を保証する。
 正常にコミットされた会員登録処理のみ、
 認証コード発行およびメール送信処理を実行する。
 
-認証コードの再送信に関する同時実行制御は、
-後続Issueの対象とする。
+初回発行、再発行、メール認証は同一会員レコードを悲観的ロックし、Redis Lua Scriptと合わせて競合を制御する。
+初回発行が遅延した場合も既存情報を上書きせず、ACTIVE会員への初回発行を拒否する。
 
 ## 13. セキュリティ方針
 
@@ -410,12 +446,13 @@ flowchart TD
 
 会員登録APIを自動的に再実行しない。
 
-認証コードの入力、検証および再送信操作は
-後続APIの完成に合わせて実装する。
+認証コードの検証はIssue #48、再発行APIはIssue #52で提供する。フロントエンド画面は後続課題とする。
 
 ## 15. テスト設計
 
 ### 15.1 テスト構成
+
+Issue #43実装時点のテストケース数：
 
 | テストクラス                 | 種別               | 件数 |
 | ---------------------------- | ------------------ | ---: |
@@ -426,7 +463,7 @@ flowchart TD
 | SignupIntegrationTest        | 全体連携統合テスト |    4 |
 | 合計                         |                    |   50 |
 
-上記は会員登録処理に直接関連する5クラスの集計である。
+上記はIssue #43実装時点の集計である。最新の件数はGradleレポートを参照する。
 
 既存のSecurity、CSRF、パスワード検証、
 メール送信および認証コード管理テストも維持する。
@@ -439,7 +476,7 @@ Mockitoを利用して各サービスの呼び出し順序、
 正常時の処理順序は以下の通りである。
 
 1. SignupTransactionService
-2. EmailVerificationService
+2. InitialEmailVerificationTransactionService（内部でEmailVerificationServiceを呼び出す）
 3. VerificationMailService
 
 ### 15.3 MySQL統合テスト
@@ -544,8 +581,7 @@ backend/build/reports/jacoco/test/html/index.html
 - Redisへの保存完了後にアプリケーションが停止すると、メールが送信されない場合がある。
 - SMTP送信結果を完全に確定できない場合がある。
 - 永続的な自動再試行機構は存在しない。
-- 現時点では認証コード再送信APIが存在しない。
-- Redisの失敗回数制限のみでは登録・再送信の濫用防止はできない。
+- 再発行APIは実装済みだが、総合的なAPI・IP単位のレート制限およびパスワード試行制限は未実装である。
 - DBコミット後の通信切断や内部エラーによって、クライアントが会員登録結果を確認できない場合がある。
 
 運用上の要件に応じて、
@@ -554,12 +590,8 @@ Transactional Outbox、メッセージキュー、
 
 ## 18. 後続実装
 
-- メールアドレス認証API
-- PENDINGからACTIVEへの安全な状態変更
-- email_verified_atの更新
 - 認証完了処理におけるMySQLとRedis間の整合性管理
-- 認証コード再送信API
-- 発行・再送信・検証のレート制限
+- 総合的な発行・再発行・検証のRate Limiting
 - 未認証アカウントの安全な復旧
 - 第三者による先行登録への対策
 - アカウント列挙への対策
@@ -578,6 +610,7 @@ Transactional Outbox、メッセージキュー、
 - [会員・認証API設計書](api-design.md)
 - [メール送信基盤 設定・利用ガイド](mail-setup.md)
 - [メール認証コード管理基盤 設計・実装ガイド](email-verification.md)
+- [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 
 ## 20. 関連Issue
 
@@ -586,3 +619,4 @@ Transactional Outbox、メッセージキュー、
 - [#37 Spring MailおよびSMTPによるメール送信基盤の構築](https://github.com/sisa-it-1/sisa_final_project/issues/37)
 - [#39 Redisを利用したメール認証コード管理機能の実装](https://github.com/sisa-it-1/sisa_final_project/issues/39)
 - [#43 会員登録APIとメール認証コード発行・送信処理の連携](https://github.com/sisa-it-1/sisa_final_project/issues/43)
+- [#52 メール認証コード再発行および再送信APIの実装](https://github.com/sisa-it-1/sisa_final_project/issues/52)

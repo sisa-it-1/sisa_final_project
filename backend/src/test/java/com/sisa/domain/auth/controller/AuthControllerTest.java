@@ -12,8 +12,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
+import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
@@ -52,7 +54,15 @@ import org.springframework.test.web.servlet.MockMvc;
 })
 @DisplayName("会員・認証APIテスト")
 class AuthControllerTest {
+  private static final String RESEND_URL = "/api/auth/resend-verification-code";
 
+  private static final String VALID_RESEND_REQUEST =
+      """
+      {
+        "email": "user@example.com",
+        "password": "TestPassword123!"
+      }
+      """;
   private static final String SIGNUP_URL = "/api/auth/signup";
 
   private static final String VALID_REQUEST =
@@ -466,6 +476,234 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.exception").doesNotHaveJsonPath())
         .andExpect(
             content().string(not(containsString("Unexpected internal verification failure."))));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = VerificationDeliveryStatus.class,
+      names = {"SENT", "NOT_CONFIRMED"})
+  @DisplayName("正常な再発行リクエストは200とメール送信状態を返す")
+  void returnsOkForSuccessfulResend(VerificationDeliveryStatus deliveryStatus) throws Exception {
+
+    ResendVerificationResponse response =
+        new ResendVerificationResponse(1L, "user@example.com", UserStatus.PENDING, deliveryStatus);
+
+    when(authService.resendVerificationCode(any(ResendVerificationRequest.class)))
+        .thenReturn(response);
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_RESEND_REQUEST))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(jsonPath("$.userId").value(1))
+        .andExpect(jsonPath("$.email").value("user@example.com"))
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value(deliveryStatus.name()))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(content().string(not(containsString("TestPassword123!"))));
+
+    verify(authService)
+        .resendVerificationCode(
+            new ResendVerificationRequest("user@example.com", "TestPassword123!"));
+  }
+
+  @Test
+  @DisplayName("再発行リクエストのメールアドレスを正規化する")
+  void normalizesResendRequestWithoutChangingPassword() throws Exception {
+
+    String request =
+        """
+        {
+          "email": "  USER@EXAMPLE.COM  ",
+          "password": " TestPassword123! "
+        }
+        """;
+
+    when(authService.resendVerificationCode(any(ResendVerificationRequest.class)))
+        .thenReturn(
+            new ResendVerificationResponse(
+                1L, "user@example.com", UserStatus.PENDING, VerificationDeliveryStatus.SENT));
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isOk());
+
+    verify(authService)
+        .resendVerificationCode(
+            new ResendVerificationRequest("user@example.com", " TestPassword123! "));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "VERIFICATION_RESEND_FAILED, 400",
+    "VERIFICATION_RESEND_COOLDOWN, 429",
+    "VERIFICATION_RESEND_LIMIT_EXCEEDED, 429",
+    "VERIFICATION_UNAVAILABLE, 503"
+  })
+  @DisplayName("再発行エラーに対応するHTTPステータスを返す")
+  void returnsVerificationResendError(AuthErrorCode errorCode, int expectedStatus)
+      throws Exception {
+
+    when(authService.resendVerificationCode(any(ResendVerificationRequest.class)))
+        .thenThrow(new BusinessException(errorCode));
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_RESEND_REQUEST))
+        .andExpect(status().is(expectedStatus))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(expectedStatus))
+        .andExpect(jsonPath("$.code").value(errorCode.getCode()))
+        .andExpect(jsonPath("$.detail").value(errorCode.getMessage()))
+        .andExpect(jsonPath("$.instance").value(RESEND_URL))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(content().string(not(containsString("TestPassword123!"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidResendRequests")
+  @DisplayName("不正な再発行リクエストは400を返す")
+  void rejectsInvalidResendRequest(String description, String request, String field)
+      throws Exception {
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("COMMON_VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.errors[?(@.field == '%s')]".formatted(field)).isNotEmpty())
+        .andExpect(content().string(not(containsString("TestPassword123!"))));
+
+    verifyNoInteractions(authService);
+  }
+
+  private static Stream<Arguments> invalidResendRequests() {
+
+    return Stream.of(
+        Arguments.of(
+            "メールアドレスがnull", createResendRequestJson("null", "\"TestPassword123!\""), "email"),
+        Arguments.of(
+            "メールアドレスの形式が不正",
+            createResendRequestJson("\"invalid-email\"", "\"TestPassword123!\""),
+            "email"),
+        Arguments.of(
+            "パスワードがnull", createResendRequestJson("\"user@example.com\"", "null"), "password"),
+        Arguments.of(
+            "パスワードが8文字未満",
+            createResendRequestJson("\"user@example.com\"", "\"1234567\""),
+            "password"),
+        Arguments.of(
+            "メールアドレスが存在しない",
+            """
+            {"password":"TestPassword123!"}
+            """,
+            "email"),
+        Arguments.of(
+            "パスワードが存在しない",
+            """
+            {"email":"user@example.com"}
+            """,
+            "password"));
+  }
+
+  private static String createResendRequestJson(String email, String password) {
+
+    return """
+    {
+      "email": %s,
+      "password": %s
+    }
+    """
+        .formatted(email, password);
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがない再発行リクエストを拒否する")
+  void rejectsResendWithoutCsrf() throws Exception {
+
+    mockMvc
+        .perform(
+            post(RESEND_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_RESEND_REQUEST))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンを含む再発行リクエストを拒否する")
+  void rejectsResendWithInvalidCsrf() throws Exception {
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader().useInvalidToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_RESEND_REQUEST))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("不正なJSONによる再発行リクエストは400を返す")
+  void rejectsMalformedResendJson() throws Exception {
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_JSON"));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("予期しない再発行処理の例外は500を返す")
+  void returnsInternalErrorForUnexpectedResendFailure() throws Exception {
+
+    when(authService.resendVerificationCode(any(ResendVerificationRequest.class)))
+        .thenThrow(new IllegalStateException("Unexpected resend failure."));
+
+    mockMvc
+        .perform(
+            post(RESEND_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_RESEND_REQUEST))
+        .andExpect(status().isInternalServerError())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"))
+        .andExpect(jsonPath("$.trace").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.exception").doesNotHaveJsonPath())
+        .andExpect(content().string(not(containsString("Unexpected resend failure."))));
   }
 
   private static Stream<Arguments> invalidRequests() {
