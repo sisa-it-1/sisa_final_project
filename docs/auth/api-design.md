@@ -31,7 +31,8 @@ PENDINGからACTIVEへ変更し、
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
 未認証アカウントの安全な所有権回復、ログイン、JWT、Refresh TokenおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
 
-不正登録対策およびレート制限が完了するまでは、
+Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limitingを実装した。
+不正登録対策およびその他の必要なセキュリティ対策が完了するまでは、
 開発・テスト環境での利用に限定する。
 
 ## 2. 共通仕様
@@ -343,6 +344,10 @@ MySQLのコミット後に外部システム障害が発生しても、
 詳細については
 [会員登録・メール認証連携設計書](signup-flow.md)を参照する。
 
+Issue #54では業務処理前にRate Limitingを確認する。
+通信障害時は503 / AUTH_RATE_LIMIT_UNAVAILABLEを返し、AuthServiceを実行しない。
+これは会員登録コミット後のメール認証コード発行障害とは異なる。
+
 ## 7. エラーレスポンス
 
 | HTTP | code                                    | 条件                                                           |
@@ -360,6 +365,8 @@ MySQLのコミット後に外部システム障害が発生しても、
 | 400  | AUTH_VERIFICATION_RESEND_FAILED         | 会員情報・状態・認証情報・パスワード不正                       |
 | 429  | AUTH_VERIFICATION_RESEND_COOLDOWN       | 再発行間隔制限                                                 |
 | 429  | AUTH_VERIFICATION_RESEND_LIMIT_EXCEEDED | 再発行回数制限                                                 |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメールアドレス単位のリクエスト制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
 
 例: HTTP 409 Conflict
 
@@ -498,7 +505,9 @@ AuthServiceIntegrationTest、EmailVerificationResendIntegrationTest、SignupInte
 - 認証コードの最大失敗回数は5回とする。
 - パスワード、認証コード、秘密鍵をAPIレスポンスに含めない。
 - 外部システム障害のログに認証コードや機密情報を出力しない。
-- 再発行間隔・回数制限はIssue #52で実装済み。総合的なAPI単位・IP単位のRate Limiting等は後続課題である。
+- 再発行間隔・回数制限はIssue #52で実装済み。
+- 認証関連APIのIP単位・メールアドレス単位のRate LimitingはIssue #54で実装済み。
+- ログインAPI固有のパスワード試行制限は後続課題である。
 - メールアドレスの存在を409で公開する仕様について、公開前にアカウント列挙対策を行う。
 - 第三者による先行登録を防止するため、メール所有権確認と安全なパスワード設定を結び付ける。
 - 未認証アカウントの再登録・復旧方針を定義する。
@@ -583,6 +592,12 @@ Redisによるメール認証コード管理基盤の実装が完了した。
 RedisおよびSMTP障害処理を実装した。
 
 - [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+
+### Issue #54
+
+IP・メールアドレス単位のRate Limiting、HMAC、Fixed Window、Retry-AfterおよびFail Closedを実装した。
+
+- [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
 ## 13. 関連ソース
 
@@ -788,6 +803,8 @@ SENTはSMTP処理成功を示し、最終配送を保証しない。NOT_SENTは�
 |         403 | SECURITY_ACCESS_DENIED                  | CSRF検証失敗                                           |
 |         429 | AUTH_VERIFICATION_RESEND_COOLDOWN       | 間隔制限                                               |
 |         429 | AUTH_VERIFICATION_RESEND_LIMIT_EXCEEDED | 回数制限                                               |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメール単位の制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
 |         503 | AUTH_VERIFICATION_UNAVAILABLE           | Redis接続障害・タイムアウト                            |
 |         500 | COMMON_INTERNAL_SERVER_ERROR            | 想定外の内部エラー                                     |
 
@@ -798,6 +815,52 @@ SENTはSMTP処理成功を示し、最終配送を保証しない。NOT_SENTは�
 - SMTP送信結果はverificationDeliveryStatusで判定する。
 - 通信障害時に無条件で自動再試行しない。
 - パスワードと認証コードを永続的に保存しない。
-- 残り時間のレスポンスやRetry-Afterヘッダーは現時点では提供しない。
+- 既存の再発行間隔・回数制限ではRetry-Afterを提供しない。
+- Issue #54のAUTH_RATE_LIMIT_EXCEEDEDではRetry-Afterを提供する。
 
 詳細：[メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+
+## 16. 認証関連API Rate Limiting
+
+### 16.1 制限設定
+
+| Endpoint | IP単位 | メールアドレス単位 |
+| --- | --- | --- |
+| POST /api/auth/signup | 10回 / 1分 | 5回 / 10分 |
+| POST /api/auth/verify-email | 30回 / 1分 | 10回 / 10分 |
+| POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分 |
+
+### 16.2 処理順序
+
+IP制限 → CSRF → JSON解析・Bean Validation → メール制限 → AuthService。
+
+### 16.3 エラーレスポンス
+
+| HTTP | Error Code | 内容 |
+| --- | --- | --- |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメール単位の制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
+| 500 | COMMON_INTERNAL_SERVER_ERROR | 不正なRedisデータ・Luaエラー・その他の内部エラー |
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/problem+json
+Retry-After: 45
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Too Many Requests",
+  "status": 429,
+  "detail": "Too many requests. Please try again later.",
+  "instance": "/api/auth/signup",
+  "code": "AUTH_RATE_LIMIT_EXCEEDED"
+}
+```
+
+Retry-Afterは残りミリ秒を秒単位へ切り上げた値である。
+既存の認証コード失敗回数、再発行間隔・回数制限にはRetry-Afterを設定しない。
+503および500でも認証処理を許可しない。
+
+詳細：[認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
