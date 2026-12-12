@@ -3,9 +3,10 @@ package com.sisa.domain.translation.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.client.FakeTranslationClient;
 import com.sisa.domain.translation.error.TranslationErrorCode;
-// 빨간 줄이 나오면 Alt+Enter → Import class를 누르세요
 import com.sisa.global.error.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,9 +28,11 @@ class TranslationServiceTest {
   @Test
   @DisplayName("正常な入力なら翻訳結果を返す")
   void translateSuccess() {
-    String result = translationService.translate("こんにちは", "ko");
+    TranslationResult result = translationService.translate("こんにちは", "ko");
 
-    assertThat(result).isEqualTo("[ko] こんにちは");
+    // 번역문과 언어가 둘 다 맞는지 확인해요
+    assertThat(result.translatedText()).isEqualTo("[ko] こんにちは");
+    assertThat(result.targetLanguage()).isEqualTo(Language.KO);
   }
 
   @Test
@@ -66,7 +69,7 @@ class TranslationServiceTest {
   void maxLengthText() {
     String text = "a".repeat(TranslationService.MAX_TEXT_LENGTH);
 
-    assertThat(translationService.translate(text, "ko")).startsWith("[ko] ");
+    assertThat(translationService.translate(text, "ko").translatedText()).startsWith("[ko] ");
   }
 
   @Test

@@ -1,6 +1,7 @@
 package com.sisa.domain.translation.service;
 
 import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.client.TranslationClient;
 import com.sisa.domain.translation.error.TranslationErrorCode;
 import com.sisa.global.error.BusinessException;
@@ -30,7 +31,7 @@ public class TranslationService {
   // 번역하기
   //   text: 번역할 원문
   //   targetLanguage: 화면에서 온 언어 글자 (예: "ko")
-  public String translate(String text, String targetLanguage) {
+  public TranslationResult translate(String text, String targetLanguage) {
     // 1. 언어 확인. 목록에 없으면 여기서 LANGUAGE_UNSUPPORTED 오류 (Azure까지 안 가요)
     Language language = Language.from(targetLanguage);
 

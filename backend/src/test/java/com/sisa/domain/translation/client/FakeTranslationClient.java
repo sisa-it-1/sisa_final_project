@@ -1,6 +1,7 @@
 package com.sisa.domain.translation.client;
 
 import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.error.TranslationErrorCode;
 // 빨간 줄이 나오면 BusinessException 위에서 Alt+Enter → Import class를 누르세요
 import com.sisa.global.error.BusinessException;
@@ -24,12 +25,12 @@ public class FakeTranslationClient implements TranslationClient {
   }
 
   @Override
-  public String translate(String text, Language targetLanguage) {
+  public TranslationResult translate(String text, Language targetLanguage) {
     callCount++;
     if (failing) {
       throw new BusinessException(TranslationErrorCode.PROVIDER_UNAVAILABLE);
     }
     // 예: "[ko] こんにちは" 처럼 언어 코드를 붙여서 돌려줘요
-    return "[" + targetLanguage.getCode() + "] " + text;
+    return new TranslationResult("[" + targetLanguage.getCode() + "] " + text, targetLanguage);
   }
 }

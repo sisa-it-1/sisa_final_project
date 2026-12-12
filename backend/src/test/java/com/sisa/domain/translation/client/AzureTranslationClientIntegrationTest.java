@@ -3,6 +3,7 @@ package com.sisa.domain.translation.client;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -19,8 +20,8 @@ class AzureTranslationClientIntegrationTest {
 
     AzureTranslationClient client = new AzureTranslationClient(key, region); // ⑥⑦
 
-    String result = client.translate("こんにちは", Language.KO); // ⑧
+    TranslationResult result = client.translate("こんにちは", Language.KO); // ⑧
 
-    assertThat(result).contains("안녕"); // ⑨
+    assertThat(result.translatedText()).contains("안녕"); // ⑨
   }
 }

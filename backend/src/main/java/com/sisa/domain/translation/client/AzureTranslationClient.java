@@ -1,6 +1,7 @@
 package com.sisa.domain.translation.client;
 
 import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.error.TranslationErrorCode;
 import com.sisa.global.error.BusinessException;
 import java.time.Duration;
@@ -47,7 +48,7 @@ public class AzureTranslationClient implements TranslationClient {
   }
 
   @Override
-  public String translate(String text, Language targetLanguage) {
+  public TranslationResult translate(String text, Language targetLanguage) {
     // 키가 설정되지 않았으면 Azure를 부를 수 없으니 바로 실패 처리해요
     if (apiKey == null || apiKey.isBlank()) {
       throw new BusinessException(TranslationErrorCode.PROVIDER_UNAVAILABLE);
@@ -83,7 +84,7 @@ public class AzureTranslationClient implements TranslationClient {
       }
 
       // 응답: [{"translations": [{"text": "번역문", "to": "ko"}]}] 에서 text만 꺼내요
-      return response[0].translations().get(0).text();
+      return new TranslationResult(response[0].translations().get(0).text(), targetLanguage);
 
     } catch (RestClientResponseException e) {
       // Azure가 오류 응답을 보낸 경우 (예: 401 키 오류, 429 요청 과다, 500 서버 오류)
