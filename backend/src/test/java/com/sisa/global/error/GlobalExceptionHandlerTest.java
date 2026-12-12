@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
+import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -70,11 +72,11 @@ class GlobalExceptionHandlerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     """
-            {
-              "email": "invalid-email",
-              "name": ""
-            }
-            """))
+                    {
+                      "email": "invalid-email",
+                      "name": ""
+                    }
+                    """))
         .andExpect(status().isBadRequest())
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.status").value(400))
@@ -159,6 +161,52 @@ class GlobalExceptionHandlerTest {
         .andExpect(content().string(not(containsString("internal-sensitive-information"))));
   }
 
+  @Test
+  @DisplayName("リクエスト制限超過例外は429とRetry-Afterヘッダーを返す")
+  void handlesAuthRateLimitExceededException() throws Exception {
+
+    mockMvc
+        .perform(get("/test/errors/rate-limit"))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(jsonPath("$.status").value(429))
+        .andExpect(jsonPath("$.title").value("Too Many Requests"))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"))
+        .andExpect(jsonPath("$.detail").value("Too many requests. Please try again later."))
+        .andExpect(jsonPath("$.instance").value("/test/errors/rate-limit"));
+  }
+
+  @Test
+  @DisplayName("リクエスト制限機能が利用できない場合は503を返す")
+  void handlesAuthRateLimitUnavailableException() throws Exception {
+
+    mockMvc
+        .perform(get("/test/errors/rate-limit-unavailable"))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(jsonPath("$.detail").value("Authentication is temporarily unavailable."));
+  }
+
+  @Test
+  @DisplayName("既存の認証試行回数制限例外は従来の429レスポンスを維持する")
+  void preservesExistingTooManyRequestsResponse() throws Exception {
+
+    mockMvc
+        .perform(get("/test/errors/verification-attempts-exceeded"))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.status").value(429))
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_ATTEMPTS_EXCEEDED"))
+        .andExpect(
+            jsonPath("$.detail")
+                .value("The maximum number of verification attempts has been exceeded."));
+  }
+
   @RestController
   @RequestMapping("/test/errors")
   static class TestController {
@@ -179,6 +227,24 @@ class GlobalExceptionHandlerTest {
     @GetMapping("/unexpected")
     public void unexpectedException() {
       throw new IllegalStateException("internal-sensitive-information");
+    }
+
+    @GetMapping("/rate-limit")
+    public void rateLimitExceeded() {
+
+      throw new AuthRateLimitExceededException(45L);
+    }
+
+    @GetMapping("/rate-limit-unavailable")
+    public void rateLimitUnavailable() {
+
+      throw new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE);
+    }
+
+    @GetMapping("/verification-attempts-exceeded")
+    public void verificationAttemptsExceeded() {
+
+      throw new BusinessException(AuthErrorCode.VERIFICATION_ATTEMPTS_EXCEEDED);
     }
   }
 
