@@ -12,11 +12,15 @@ import com.sisa.domain.auth.ratelimit.RateLimitScope;
 import com.sisa.domain.auth.repository.AuthRateLimitRepository;
 import com.sisa.domain.user.entity.User;
 import com.sisa.global.error.BusinessException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.nio.channels.ClosedChannelException;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -89,7 +93,15 @@ public class AuthRateLimitService {
 
       return rateLimitRepository.consume(endpoint, scope, identifierHash, policy);
 
-    } catch (RedisConnectionFailureException | QueryTimeoutException exception) {
+    } catch (RedisConnectionFailureException
+        | QueryTimeoutException
+        | RedisSystemException exception) {
+
+      if (exception instanceof RedisSystemException systemException
+          && !isRedisInfrastructureFailure(systemException)) {
+
+        throw exception;
+      }
 
       log.warn(
           "Auth rate limit check failed due to a Redis infrastructure error."
@@ -100,5 +112,14 @@ public class AuthRateLimitService {
 
       throw new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE);
     }
+  }
+
+  private static boolean isRedisInfrastructureFailure(RedisSystemException exception) {
+
+    return exception.contains(SocketException.class)
+        || exception.contains(SocketTimeoutException.class)
+        || exception.contains(ClosedChannelException.class)
+        || exception.contains(RedisConnectionFailureException.class)
+        || exception.contains(QueryTimeoutException.class);
   }
 }

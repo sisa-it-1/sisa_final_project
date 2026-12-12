@@ -18,6 +18,11 @@ import com.sisa.domain.auth.ratelimit.RateLimitResult;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
 import com.sisa.domain.auth.repository.AuthRateLimitRepository;
 import com.sisa.global.error.BusinessException;
+import io.lettuce.core.RedisCommandExecutionException;
+import io.lettuce.core.RedisException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
@@ -26,15 +31,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.*;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("認証API Rate Limitingサービス単体テスト")
@@ -318,5 +321,110 @@ class AuthRateLimitServiceTest {
             eq(SIGNUP_POLICY.email()));
 
     verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @EnumSource(RateLimitScope.class)
+  @DisplayName("Redis接続リセットがラップされている場合も503として処理する")
+  void rejectsWrappedRedisConnectionReset(RateLimitScope scope) {
+
+    RedisSystemException failure =
+        new RedisSystemException(
+            "Redis exception", new RedisException(new SocketException("Connection reset")));
+
+    when(repository.consume(any(), any(), anyString(), any())).thenThrow(failure);
+
+    assertThatThrownBy(
+            () -> {
+              if (scope == RateLimitScope.IP) {
+
+                service.checkIp(AuthRateLimitEndpoint.SIGNUP, IP);
+
+              } else {
+
+                service.checkEmail(AuthRateLimitEndpoint.SIGNUP, EMAIL);
+              }
+            })
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE));
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.SIGNUP),
+            eq(scope),
+            anyString(),
+            eq(scope == RateLimitScope.IP ? SIGNUP_POLICY.ip() : SIGNUP_POLICY.email()));
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @MethodSource("wrappedInfrastructureFailures")
+  @DisplayName("RedisSystemExceptionに含まれる通信障害を503として処理する")
+  void rejectsWrappedInfrastructureFailures(Throwable cause) {
+
+    RedisSystemException failure =
+        new RedisSystemException("Redis exception", new RedisException(cause));
+
+    when(repository.consume(any(), any(), anyString(), any())).thenThrow(failure);
+
+    assertThatThrownBy(() -> service.checkIp(AuthRateLimitEndpoint.SIGNUP, IP))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE));
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.SIGNUP),
+            eq(RateLimitScope.IP),
+            anyString(),
+            eq(SIGNUP_POLICY.ip()));
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @MethodSource("unexpectedRedisSystemFailures")
+  @DisplayName("通信障害以外のRedisSystemExceptionはそのまま伝播する")
+  void propagatesUnexpectedRedisSystemException(RedisSystemException failure) {
+
+    when(repository.consume(any(), any(), anyString(), any())).thenThrow(failure);
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.SIGNUP, EMAIL))
+        .isSameAs(failure);
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.SIGNUP),
+            eq(RateLimitScope.EMAIL),
+            anyString(),
+            eq(SIGNUP_POLICY.email()));
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  private static Stream<RedisSystemException> unexpectedRedisSystemFailures() {
+
+    return Stream.of(
+        new RedisSystemException(
+            "Redis exception",
+            new RedisCommandExecutionException("ERR Invalid rate limit request count")),
+        new RedisSystemException(
+            "Redis exception", new IllegalStateException("Unexpected Redis state")),
+        new RedisSystemException("Redis exception", null));
+  }
+
+  private static Stream<Throwable> wrappedInfrastructureFailures() {
+
+    return Stream.of(
+        new SocketTimeoutException("Socket timed out"),
+        new ClosedChannelException(),
+        new RedisConnectionFailureException("Redis unavailable"),
+        new QueryTimeoutException("Redis command timed out"));
   }
 }
