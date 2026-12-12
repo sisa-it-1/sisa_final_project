@@ -66,7 +66,7 @@ class JwtTokenProviderTest {
 
     decoder = config.jwtDecoder(secretKey, properties, CLOCK);
 
-    provider = new JwtTokenProvider(encoder, properties, CLOCK);
+    provider = new JwtTokenProvider(encoder, decoder, properties, CLOCK);
   }
 
   @Test
@@ -114,7 +114,7 @@ class JwtTokenProviderTest {
     Clock fractionalClock = Clock.fixed(NOW.plusNanos(583_000_000), ZoneOffset.UTC);
 
     JwtTokenProvider fractionalProvider =
-        new JwtTokenProvider(encoder, properties, fractionalClock);
+        new JwtTokenProvider(encoder, decoder, properties, fractionalClock);
 
     IssuedAccessToken result = fractionalProvider.issueAccessToken(1L);
 
@@ -138,9 +138,10 @@ class JwtTokenProviderTest {
     JwtProperties customProperties =
         new JwtProperties(SECRET, ISSUER, AUDIENCE, customTtl, CLOCK_SKEW);
 
-    JwtTokenProvider customProvider = new JwtTokenProvider(encoder, customProperties, CLOCK);
-
     JwtDecoder customDecoder = config.jwtDecoder(secretKey, customProperties, CLOCK);
+
+    JwtTokenProvider customProvider =
+        new JwtTokenProvider(encoder, customDecoder, customProperties, CLOCK);
 
     IssuedAccessToken result = customProvider.issueAccessToken(1L);
 
@@ -195,7 +196,7 @@ class JwtTokenProviderTest {
 
     JwtEncoder mockEncoder = mock(JwtEncoder.class);
 
-    JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, properties, CLOCK);
+    JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, decoder, properties, CLOCK);
 
     assertThatThrownBy(() -> mockProvider.issueAccessToken(userId))
         .isInstanceOf(IllegalArgumentException.class)
@@ -214,7 +215,7 @@ class JwtTokenProviderTest {
 
     when(mockEncoder.encode(any())).thenThrow(failure);
 
-    JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, properties, CLOCK);
+    JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, decoder, properties, CLOCK);
 
     assertThatThrownBy(() -> mockProvider.issueAccessToken(1L)).isSameAs(failure);
 

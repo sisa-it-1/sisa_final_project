@@ -57,7 +57,17 @@ public enum AuthErrorCode implements ErrorCode {
   RATE_LIMIT_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE,
       "AUTH_RATE_LIMIT_UNAVAILABLE",
-      "Authentication is temporarily unavailable.");
+      "Authentication is temporarily unavailable."),
+
+  ACCESS_TOKEN_INVALID(
+      HttpStatus.UNAUTHORIZED,
+      "AUTH_ACCESS_TOKEN_INVALID",
+      "The access token is invalid or expired."),
+
+  ACCESS_TOKEN_VALIDATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "AUTH_ACCESS_TOKEN_VALIDATION_FAILED",
+      "Access token validation failed.");
 
   private final HttpStatus status;
   private final String code;
