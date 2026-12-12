@@ -205,18 +205,51 @@ EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
 秘密鍵を変更した場合、
 変更前に発行されたメール認証コードは検証できなくなります。
 
+###### Rate Limiting用HMAC秘密鍵の設定（Issue #54）
+
+認証関連APIのRate Limitingでは、
+メールアドレスおよびIPアドレスの保護のため、
+専用のHMAC-SHA256秘密鍵を使用します。
+
+メール認証用とは異なる秘密鍵を生成してください。
+
+```bash
+openssl rand -base64 32
+```
+
+プロジェクトルートの `.env` に追加します。
+
+```dotenv
+AUTH_RATE_LIMIT_HMAC_SECRET=生成した秘密鍵
+AUTH_RATE_LIMIT_TRUSTED_PROXIES=172.30.54.10
+```
+
+- メール認証用HMAC秘密鍵とは異なる値を使用する。
+- デコード後32バイト以上のBase64形式とする。
+- 秘密鍵をGitHubにコミットしない。
+- 起動のたびに秘密鍵を再生成しない。
+- 同じRedisを利用する実行環境では同一用途の秘密鍵を使用する。
+
+Docker ComposeではNginxの固定IPアドレスを
+信頼できるProxyとして設定します。
+
+Proxyを使用しないIntelliJ IDEAからの直接起動では、
+信頼Proxyの設定は不要です。
+
 ##### 2-4. 既存の開発環境を使用している場合
 
 既存の開発環境を使用しているメンバーは、
 `.env.example` に追加された環境変数を
 各自の `.env` に反映してください。
 
-Issue #39の変更を取得した後は、
-以下の環境変数を追加する必要があります。
+Issue #39およびIssue #54の変更を取得した後は、
+以下の環境変数を確認してください。
 
-| 環境変数                       | 説明                               | 必須 |
-| ------------------------------ | ---------------------------------- | ---- |
-| EMAIL_VERIFICATION_HMAC_SECRET | メール認証コード保護用のHMAC秘密鍵 | 必須 |
+| 環境変数                        | 説明                               | 必須 |
+| ------------------------------- | ---------------------------------- | ---- |
+| EMAIL_VERIFICATION_HMAC_SECRET  | メール認証コード保護用のHMAC秘密鍵 | 必須 |
+| AUTH_RATE_LIMIT_HMAC_SECRET     | Rate Limiting用のHMAC秘密鍵        | 必須 |
+| AUTH_RATE_LIMIT_TRUSTED_PROXIES | 信頼できるProxyのIPアドレス        | 任意 |
 
 既存の `.env` を `.env.example` で上書きせず、
 不足している環境変数のみを追加してください。
@@ -233,8 +266,9 @@ IntelliJ IDEAからSpring Bootを直接起動する場合は、
 既存のDataSource・Redis・SMTPの設定に加え、
 実行構成の環境変数にも以下の項目を追加してください。
 
-```dotenv
-EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
+````dotenv
+EMAIL_VERIFICATION_HMAC_SECRET=メール認証用秘密鍵
+AUTH_RATE_LIMIT_HMAC_SECRET=Rate Limiting用秘密鍵
 ```
 
 Docker ComposeとIntelliJ IDEAで同じRedisを使用する場合は、
@@ -262,7 +296,7 @@ Docker Desktopを使用する場合は、
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
-```
+````
 
 初回はイメージと依存ライブラリのダウンロードに
 時間がかかる場合があります。
@@ -575,17 +609,8 @@ cd backend
 
 #### 最新のテスト実行結果
 
-2026-12-11、Issue #52のメール認証コード再発行・再送信機能実装後、
-バックエンドの全テストを実行しました。
-
-| 項目           |      結果 |
-| -------------- | --------: |
-| Total          |       411 |
-| Passed         |       411 |
-| Failures       |         0 |
-| Skipped        |         0 |
-| 成功率         |      100% |
-| テスト実行時間 | 1m 23.74s |
+2026-12-12、Issue #54の認証関連API Rate Limiting実装後、
+バックエンドの全テストおよびGradle Buildを実行しました。
 
 実行コマンド：
 
@@ -600,10 +625,33 @@ cd backend
 MySQL・Redis統合テストおよび
 Mailpitを利用した全体連携統合テストを含みます。
 
-Issue #52では認証コード再発行処理、
-再発行間隔制限、再発行回数制限、
-同時実行制御および外部システム障害に関する
-テストを追加・拡張しました。
+Issue #54では以下のテストを追加・拡張しました。
+
+- HMAC識別子の生成および設定値検証
+- Redis Lua Scriptによる回数管理
+- IPおよびメールアドレス単位のRate Limiting
+- 同時リクエストに対する制限
+- 信頼ProxyおよびIPヘッダーの検証
+- CSRF検証との処理順序
+- HTTP 429およびRetry-After
+- Redis障害時のFail Closed
+- 実Redis接続障害およびタイムアウト
+- Connection resetに対する回帰テスト
+- 既存認証機能の回帰テスト
+
+最終的なテスト件数および実行時間については、
+GradleテストレポートおよびGitHub Actionsを参照してください。
+
+| 項目     | 結果 |
+| -------- | ---: |
+| Total    |  681 |
+| Passed   |  681 |
+| Failures |    0 |
+| Errors   |    0 |
+| Skipped  |    0 |
+| 成功率   | 100% |
+
+ローカルのGradle XMLテストレポートから集計した。
 
 #### テスト実行結果の推移
 
@@ -611,6 +659,7 @@ Issue #52では認証コード再発行処理、
 | ---------------------------------- | ---------: | ---: | -----: |
 | #48 メールアドレス認証・会員有効化 |        250 |    0 |   100% |
 | #52 認証コード再発行・再送信       |        411 |    0 |   100% |
+| #54 認証関連API Rate Limiting      |        681 |    0 |   100% |
 
 Issue #48完了時点と比較して、
 テスト件数は161件増加しました。
@@ -625,17 +674,17 @@ GradleのテストレポートおよびGitHub Actionsを参照してください
 JaCoCoを使用してバックエンドの
 コードカバレッジを計測します。
 
-2026-12-11、Issue #52実装完了後の計測結果：
+2026-12-12、Issue #54実装完了後の計測結果：
 
 | 項目                 | カバー済み | 全体 | 未実行 | カバレッジ |
 | -------------------- | ---------: | ---: | -----: | ---------: |
-| Instruction Coverage |       2154 | 2207 |     53 |     97.60% |
-| Branch Coverage      |        144 |  155 |     11 |     92.90% |
-| Line Coverage        |        479 |  494 |     15 |     96.96% |
-| Method Coverage      |        122 |  124 |      2 |     98.39% |
-| Class Coverage       |         50 |   50 |      0 |    100.00% |
+| Instruction Coverage |       3054 | 3125 |     71 |     97.73% |
+| Branch Coverage      |        255 |  272 |     17 |     93.75% |
+| Line Coverage        |        695 |  715 |     20 |     97.20% |
+| Method Coverage      |        163 |  165 |      2 |     98.79% |
+| Class Coverage       |         63 |   63 |      0 |    100.00% |
 
-メール認証関連パッケージの主な計測結果：
+認証関連パッケージの主な計測結果：
 
 | パッケージ                        | Instruction Coverage | Branch Coverage |
 | --------------------------------- | -------------------: | --------------: |
@@ -643,9 +692,12 @@ JaCoCoを使用してバックエンドの
 | com.sisa.domain.auth.config       |                 100% |            100% |
 | com.sisa.domain.auth.validation   |                 100% |            100% |
 | com.sisa.domain.auth.controller   |                 100% |             N/A |
-| com.sisa.domain.auth.service      |                  99% |             95% |
+| com.sisa.domain.auth.service      |                  99% |             97% |
 | com.sisa.domain.auth.verification |                  96% |            100% |
 | com.sisa.domain.auth.dto.request  |                  96% |            100% |
+| com.sisa.domain.auth.ratelimit    |                  96% |            100% |
+| com.sisa.global.security          |                  98% |             86% |
+| com.sisa.global.error             |                  88% |             63% |
 
 テスト実行後、カバレッジレポートが自動生成されます。
 
@@ -1246,8 +1298,7 @@ cd backend
 
 ### 今後の実装予定
 
-- 認証関連APIの総合的なRate Limiting
-- IP単位およびパスワード試行回数の制限
+- ログインAPI固有のパスワード試行回数制限
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
 - メールアドレス・パスワードによるログイン
@@ -1576,7 +1627,7 @@ cd backend
 
 以下は後続課題です。
 
-- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- ログインAPI固有のパスワード試行回数制限
 - システム全体のメール送信回数制限
 - 未認証アカウントの安全な所有権回復および再登録
 - 第三者による先行登録への対策
@@ -1728,7 +1779,7 @@ SMTP配送順序は保証しません。
 
 以下は後続課題です。
 
-- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- ログインAPI固有のパスワード試行回数制限
 - システム全体のメール送信回数制限
 - 未認証アカウントの安全な所有権回復および再登録
 - 第三者による先行登録への対策
@@ -1882,7 +1933,7 @@ Issue #52ではRepository単体テストとRedis再発行統合テストを追�
 初回発行と再発行はMySQLの悲観的ロックとRedis Lua Scriptで競合を制御します。
 MySQL、RedisおよびSMTP間の完全な原子性は保証しません。
 
-- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- ログインAPI固有のパスワード試行回数制限
 - システム全体のメール送信回数制限
 - 未認証アカウントの安全な所有権回復および再登録
 - 第三者による先行登録への対策
@@ -2065,18 +2116,33 @@ Issue #52により、再発行条件を満たすPENDING会員は新しい認証�
 
 ### 制約事項
 
-メール認証はIssue #48、再発行APIと再発行制限はIssue #52で実装済みです。
+メール認証はIssue #48、再発行APIおよび再発行制限はIssue #52で実装済みです。
 
-- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+認証関連APIのIP単位およびメールアドレス単位の
+Rate LimitingはIssue #54で実装済みです。
+
+以下の項目は後続課題とします。
+
+- ログインAPI固有のパスワード試行回数制限
 - システム全体のメール送信回数制限
 - 未認証アカウントの安全な所有権回復および再登録
 - 第三者による先行登録への対策
 - アカウント列挙および処理時間差への追加対策
 - SMTP配送順序の制御および永続的な再試行機構
+- 分散IPからの大量リクエストへの追加対策
+- メールアドレス単位の制限を悪用した一時的なサービス利用妨害への対策
 
-会員レコードのロック中にパスワード照合およびRedisアクセスを行うため、高負荷時のロック競合に注意が必要です。
+会員レコードのロック中にパスワード照合およびRedisアクセスを行うため、
+高負荷時のロック競合に注意が必要です。
+
 SMTP送信はトランザクション外で実行します。
+
+Rate Limitingのみですべての不正リクエストを防止できるものではありません。
 必要なセキュリティ対策が完了するまでは開発・テスト環境に限定します。
+
+Rate Limitingの詳細については、以下の設計ドキュメントを参照してください。
+
+- [認証関連API Rate Limiting設計・実装ガイド](docs/auth/rate-limiting.md)
 
 ## メール認証コード再発行・再送信
 
@@ -2158,7 +2224,9 @@ JaCoCoはLua Scriptのカバレッジを直接計測しません。
 
 ### 制約事項
 
-IP単位のRate Limiting、パスワード試行制限、安全な所有権回復等は後続課題です。
+認証関連APIのIP単位およびメールアドレス単位のRate LimitingはIssue #54で実装済みです。
+
+ログインAPI固有のパスワード試行制限、安全な所有権回復等は後続課題です。
 必要な対策が完了するまでは開発・テスト環境に限定します。
 
 ### 関連Issue
@@ -2169,3 +2237,108 @@ IP単位のRate Limiting、パスワード試行制限、安全な所有権回�
 - #43 会員登録APIとメール認証コード発行・送信処理の連携
 - #48 メールアドレス認証APIおよび会員有効化機能の実装
 - #52 メール認証コード再発行および再送信APIの実装
+
+## 認証関連API Rate Limiting
+
+Issue #54では認証関連APIへの過剰なリクエストを
+抑制するため、Rate Limitingを実装しました。
+
+### 実装内容
+
+- IPアドレス単位のリクエスト制限
+- メールアドレス単位のリクエスト制限
+- APIごとに独立した制限設定
+- Redis Lua Scriptによる原子的な回数管理
+- Fixed Window方式
+- HMAC-SHA256による識別子の保護
+- 信頼できるReverse Proxyの設定
+- Spring Security Filter Chainとの統合
+- HTTP 429およびRetry-After
+- Redis障害時のFail Closed
+
+### 対象APIおよび制限設定
+
+| Endpoint                                | IP単位     | メール単位  |
+| --------------------------------------- | ---------- | ----------- |
+| POST /api/auth/signup                   | 10回 / 1分 | 5回 / 10分  |
+| POST /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
+| POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
+
+### 処理順序
+
+```mermaid
+flowchart TD
+    A["HTTP Request"] --> B["IP Rate Limiting"]
+    B --> C["CSRF検証"]
+    C --> D["Bean Validation"]
+    D --> E["Email Rate Limiting"]
+    E --> F["AuthService"]
+```
+
+IP単位の制限はCSRF検証より前に実行します。
+
+メールアドレス単位の制限は
+Bean Validation成功後、業務処理の前に実行します。
+
+### エラーレスポンス
+
+| HTTP | Error Code                   | 内容                        |
+| ---- | ---------------------------- | --------------------------- |
+| 429  | AUTH_RATE_LIMIT_EXCEEDED     | リクエスト制限超過          |
+| 503  | AUTH_RATE_LIMIT_UNAVAILABLE  | Rate Limiting基盤の通信障害 |
+| 500  | COMMON_INTERNAL_SERVER_ERROR | 想定外の内部エラー          |
+
+Rate Limitingの429レスポンスには
+Retry-Afterヘッダーを設定します。
+
+Redis障害時は認証処理を許可しません。
+
+実Redis障害統合テストで発生した
+Connection resetについても、
+Cause Chainによる例外判定を追加しています。
+
+### 環境変数
+
+```dotenv
+AUTH_RATE_LIMIT_HMAC_SECRET=生成した秘密鍵
+AUTH_RATE_LIMIT_TRUSTED_PROXIES=172.30.54.10
+```
+
+既存のメール認証用HMAC秘密鍵とは
+異なる秘密鍵を設定してください。
+
+### テスト
+
+実Redisを利用したLua Scriptの統合テスト、
+100件の同時リクエストに対する制限テスト、
+API・Security統合テストおよび
+実際のRedis通信障害テストを実装しました。
+
+2026-12-12のバックエンド全体のJaCoCo計測結果：
+
+| 項目        | カバレッジ |
+| ----------- | ---------: |
+| Instruction |     97.73% |
+| Branch      |     93.75% |
+| Line        |     97.20% |
+| Method      |     98.79% |
+| Class       |    100.00% |
+
+### 制約事項
+
+ログインAPI固有の試行制限、
+安全な未認証アカウント復旧、
+アカウント列挙対策およびシステム全体の
+メール送信数制限は後続課題です。
+
+必要なセキュリティ対策が完了するまでは、
+開発・テスト環境での利用を前提とします。
+
+### 設計ドキュメント
+
+- [認証関連API Rate Limiting設計・実装ガイド](docs/auth/rate-limiting.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+
+### 関連Issue
+
+- #54 認証関連APIのRate Limitingおよび不正リクエスト対策の実装

@@ -47,7 +47,17 @@ public enum AuthErrorCode implements ErrorCode {
   VERIFICATION_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE,
       "AUTH_VERIFICATION_UNAVAILABLE",
-      "Email verification is temporarily unavailable.");
+      "Email verification is temporarily unavailable."),
+
+  RATE_LIMIT_EXCEEDED(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "AUTH_RATE_LIMIT_EXCEEDED",
+      "Too many requests. Please try again later."),
+
+  RATE_LIMIT_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "AUTH_RATE_LIMIT_UNAVAILABLE",
+      "Authentication is temporarily unavailable.");
 
   private final HttpStatus status;
   private final String code;

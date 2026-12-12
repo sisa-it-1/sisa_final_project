@@ -19,6 +19,27 @@ public class SecurityErrorResponseWriter {
 
   private final ObjectMapper objectMapper;
 
+  public void write(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      ErrorCode errorCode,
+      long retryAfterSeconds)
+      throws IOException {
+
+    if (response.isCommitted()) {
+      return;
+    }
+
+    if (errorCode.getStatus() != HttpStatus.TOO_MANY_REQUESTS || retryAfterSeconds <= 0) {
+
+      throw new IllegalArgumentException("Retry-After requires HTTP 429 and a positive delay.");
+    }
+
+    response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
+
+    write(request, response, errorCode);
+  }
+
   public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode errorCode)
       throws IOException {
 
@@ -27,10 +48,13 @@ public class SecurityErrorResponseWriter {
     }
 
     response.setStatus(errorCode.getStatus().value());
+
     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+
     response.setCharacterEncoding(StandardCharsets.UTF_8.name());
 
     if (errorCode.getStatus() == HttpStatus.UNAUTHORIZED) {
+
       response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
     }
 

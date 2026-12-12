@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
+import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.global.error.GlobalExceptionHandler;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -25,19 +27,25 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.TestController.class)
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
   GlobalExceptionHandler.class,
-  SecurityConfigTest.TestController.class
+  SecurityConfigTest.TestController.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class
 })
 @DisplayName("認証・認可基盤テスト")
 class SecurityConfigTest {
@@ -45,6 +53,8 @@ class SecurityConfigTest {
   @Autowired private MockMvc mockMvc;
 
   @Autowired private PasswordEncoder passwordEncoder;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
 
   @Test
   @DisplayName("ヘルスチェックのパスには認証なしでアクセスできる")

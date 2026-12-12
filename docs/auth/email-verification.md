@@ -61,7 +61,7 @@
 
 ### 未実装の機能
 
-- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- ログインAPI固有のパスワード試行回数制限
 - システム全体のメール送信回数制限
 - 未認証アカウントの安全な所有権回復および再登録
 - 第三者による先行登録への対策
@@ -548,15 +548,15 @@ Issue #52で認証コード再発行・再送信APIを実装した。
 ### 17.2 再発行および再送信
 
 Issue #52で再発行API、60秒間隔制限および1時間に最大3回のFixed Window制限を実装した。
-ただし総合的なAPI・IP単位の制限、パスワード試行制限、メール送信量制限は未実装である。
+Issue #54で対象APIのIP・メールアドレス単位の制限を実装した。ログインAPI固有のパスワード試行制限とシステム全体のメール送信量制限は後続課題である。
 SMTP配送順序は保証しない。
 
 - [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 
 ### 17.3 外部システム障害
 
-Redis接続障害またはタイムアウトの場合、
-会員登録APIはNOT_SENTを返却する。
+会員登録のDBコミット後、初回認証コード発行時にRedisConnectionFailureExceptionまたはQueryTimeoutExceptionが発生した場合はNOT_SENTを返却する。
+Rate Limiting確認時の通信障害（#54）は業務処理前に503 / AUTH_RATE_LIMIT_UNAVAILABLEを返す。
 
 SMTP送信障害の場合、
 会員登録APIはNOT_CONFIRMEDを返却する。
@@ -598,3 +598,9 @@ Redisの認証情報を削除しない。
 - #43 会員登録APIとメール認証コード発行・送信処理の連携
 - #48 メールアドレス認証APIおよび会員有効化機能の実装
 - [#52 メール認証コード再発行および再送信APIの実装](https://github.com/sisa-it-1/sisa_final_project/issues/52)
+
+## Issue #54による追加実装
+
+IP・メールアドレス単位のRate Limitingを追加した。既存の認証コードTTL、認証失敗回数、再発行間隔・回数とは独立して管理する。メール認証用とRate Limiting用のHMAC秘密鍵を分離する。
+
+- [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)

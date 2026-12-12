@@ -3,15 +3,12 @@ package com.sisa.domain.auth.controller;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
@@ -19,15 +16,15 @@ import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.error.AuthRateLimitExceededException;
+import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
+import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
-import com.sisa.global.security.CustomAccessDeniedHandler;
-import com.sisa.global.security.CustomAuthenticationEntryPoint;
-import com.sisa.global.security.SecurityConfig;
-import com.sisa.global.security.SecurityErrorResponseWriter;
+import com.sisa.global.security.*;
 import java.time.LocalDateTime;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -37,20 +34,27 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
-  GlobalExceptionHandler.class
+  GlobalExceptionHandler.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class
 })
 @DisplayName("会員・認証APIテスト")
 class AuthControllerTest {
@@ -86,6 +90,8 @@ class AuthControllerTest {
   @Autowired private MockMvc mockMvc;
 
   @MockitoBean private AuthService authService;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
 
   @ParameterizedTest
   @EnumSource(VerificationDeliveryStatus.class)
@@ -151,7 +157,16 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.email").value("user@example.com"))
         .andExpect(jsonPath("$.displayName").value("テストユーザー"));
 
-    verify(authService)
+    InOrder order = inOrder(authRateLimitService, authService);
+
+    order
+        .verify(authRateLimitService)
+        .checkIp(org.mockito.ArgumentMatchers.eq(AuthRateLimitEndpoint.SIGNUP), anyString());
+
+    order.verify(authRateLimitService).checkEmail(AuthRateLimitEndpoint.SIGNUP, "user@example.com");
+
+    order
+        .verify(authService)
         .signup(new SignupRequest("user@example.com", " TestPassword123! ", "テストユーザー"));
   }
 
@@ -187,6 +202,8 @@ class AuthControllerTest {
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_JSON"));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -206,6 +223,8 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.status").value(400))
         .andExpect(jsonPath("$.code").value("COMMON_VALIDATION_FAILED"))
         .andExpect(jsonPath("$.errors[?(@.field == '%s')]".formatted(field)).isNotEmpty());
+
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
 
     verifyNoInteractions(authService);
   }
@@ -302,7 +321,18 @@ class AuthControllerTest {
                 .content(request))
         .andExpect(status().isOk());
 
-    verify(authService)
+    InOrder order = inOrder(authRateLimitService, authService);
+
+    order
+        .verify(authRateLimitService)
+        .checkIp(org.mockito.ArgumentMatchers.eq(AuthRateLimitEndpoint.VERIFY_EMAIL), anyString());
+
+    order
+        .verify(authRateLimitService)
+        .checkEmail(AuthRateLimitEndpoint.VERIFY_EMAIL, "user@example.com");
+
+    order
+        .verify(authService)
         .verifyEmail(new VerifyEmailRequest("user@example.com", " TestPassword123! ", "012345"));
   }
 
@@ -355,6 +385,8 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.code").value("COMMON_VALIDATION_FAILED"))
         .andExpect(jsonPath("$.errors[?(@.field == '%s')]".formatted(field)).isNotEmpty())
         .andExpect(content().string(not(containsString("TestPassword123!"))));
+
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
 
     verifyNoInteractions(authService);
   }
@@ -421,6 +453,8 @@ class AuthControllerTest {
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -437,6 +471,8 @@ class AuthControllerTest {
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -452,6 +488,8 @@ class AuthControllerTest {
                 .content("{\"email\":"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_JSON"));
+
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
 
     verifyNoInteractions(authService);
   }
@@ -542,7 +580,20 @@ class AuthControllerTest {
                 .content(request))
         .andExpect(status().isOk());
 
-    verify(authService)
+    InOrder order = inOrder(authRateLimitService, authService);
+
+    order
+        .verify(authRateLimitService)
+        .checkIp(
+            org.mockito.ArgumentMatchers.eq(AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE),
+            anyString());
+
+    order
+        .verify(authRateLimitService)
+        .checkEmail(AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE, "user@example.com");
+
+    order
+        .verify(authService)
         .resendVerificationCode(
             new ResendVerificationRequest("user@example.com", " TestPassword123! "));
   }
@@ -597,6 +648,120 @@ class AuthControllerTest {
         .andExpect(jsonPath("$.errors[?(@.field == '%s')]".formatted(field)).isNotEmpty())
         .andExpect(content().string(not(containsString("TestPassword123!"))));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
+    verifyNoInteractions(authService);
+  }
+
+  @ParameterizedTest
+  @MethodSource("rateLimitRequests")
+  @DisplayName("メールアドレス単位のリクエスト制限を超えた場合は429を返す")
+  void rejectsRequestsWhenEmailRateLimitIsExceeded(
+      String url, String request, AuthRateLimitEndpoint endpoint) throws Exception {
+
+    doThrow(new AuthRateLimitExceededException(120L))
+        .when(authRateLimitService)
+        .checkEmail(endpoint, "user@example.com");
+
+    mockMvc
+        .perform(
+            post(url)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "120"))
+        .andExpect(jsonPath("$.status").value(429))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"))
+        .andExpect(jsonPath("$.detail").value("Too many requests. Please try again later."))
+        .andExpect(jsonPath("$.instance").value(url))
+        .andExpect(content().string(not(containsString("user@example.com"))))
+        .andExpect(content().string(not(containsString("TestPassword123!"))));
+
+    verify(authRateLimitService).checkEmail(endpoint, "user@example.com");
+
+    verifyNoInteractions(authService);
+  }
+
+  @ParameterizedTest
+  @MethodSource("rateLimitRequests")
+  @DisplayName("メールアドレス単位のリクエスト制限を確認できない場合は503を返す")
+  void rejectsRequestsWhenEmailRateLimitIsUnavailable(
+      String url, String request, AuthRateLimitEndpoint endpoint) throws Exception {
+
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkEmail(endpoint, "user@example.com");
+
+    mockMvc
+        .perform(
+            post(url)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(jsonPath("$.detail").value("Authentication is temporarily unavailable."))
+        .andExpect(jsonPath("$.instance").value(url));
+
+    verify(authRateLimitService).checkEmail(endpoint, "user@example.com");
+
+    verifyNoInteractions(authService);
+  }
+
+  @ParameterizedTest
+  @MethodSource("rateLimitRequests")
+  @DisplayName("メールアドレス単位のリクエスト制限処理で予期しない例外が発生した場合は500を返す")
+  void returnsInternalServerErrorWhenEmailRateLimitFailsUnexpectedly(
+      String url, String request, AuthRateLimitEndpoint endpoint) throws Exception {
+
+    doThrow(new IllegalStateException("Unexpected rate limit failure."))
+        .when(authRateLimitService)
+        .checkEmail(endpoint, "user@example.com");
+
+    mockMvc
+        .perform(
+            post(url)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isInternalServerError())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(500))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"))
+        .andExpect(jsonPath("$.detail").value("An unexpected server error occurred."))
+        .andExpect(jsonPath("$.instance").value(url))
+        .andExpect(content().string(not(containsString("Unexpected rate limit failure."))));
+
+    verifyNoInteractions(authService);
+  }
+
+  @ParameterizedTest
+  @MethodSource("rateLimitRequests")
+  @DisplayName("IP単位のリクエスト制限を超えた場合はメールアドレス単位の制限を確認しない")
+  void skipsEmailRateLimitWhenIpRateLimitIsExceeded(
+      String url, String request, AuthRateLimitEndpoint endpoint) throws Exception {
+
+    doThrow(new AuthRateLimitExceededException(30L))
+        .when(authRateLimitService)
+        .checkIp(org.mockito.ArgumentMatchers.eq(endpoint), anyString());
+
+    mockMvc
+        .perform(
+            post(url)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "30"))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"));
+
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -650,6 +815,8 @@ class AuthControllerTest {
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -666,6 +833,8 @@ class AuthControllerTest {
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
 
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
+
     verifyNoInteractions(authService);
   }
 
@@ -681,6 +850,8 @@ class AuthControllerTest {
                 .content("{\"email\":"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("COMMON_MALFORMED_JSON"));
+
+    verify(authRateLimitService, never()).checkEmail(any(AuthRateLimitEndpoint.class), anyString());
 
     verifyNoInteractions(authService);
   }
@@ -760,5 +931,15 @@ class AuthControllerTest {
     }
     """
         .formatted(email, password, displayName);
+  }
+
+  private static Stream<Arguments> rateLimitRequests() {
+
+    return Stream.of(
+        Arguments.of(SIGNUP_URL, VALID_REQUEST, AuthRateLimitEndpoint.SIGNUP),
+        Arguments.of(
+            VERIFY_EMAIL_URL, VALID_VERIFICATION_REQUEST, AuthRateLimitEndpoint.VERIFY_EMAIL),
+        Arguments.of(
+            RESEND_URL, VALID_RESEND_REQUEST, AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE));
   }
 }

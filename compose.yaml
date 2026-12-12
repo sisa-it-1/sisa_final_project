@@ -101,8 +101,15 @@ services:
 
       EMAIL_VERIFICATION_HMAC_SECRET: ${EMAIL_VERIFICATION_HMAC_SECRET:?EMAIL_VERIFICATION_HMAC_SECRET is required}
 
+      AUTH_RATE_LIMIT_HMAC_SECRET: ${AUTH_RATE_LIMIT_HMAC_SECRET:?AUTH_RATE_LIMIT_HMAC_SECRET is required}
+      AUTH_RATE_LIMIT_TRUSTED_PROXIES: ${AUTH_RATE_LIMIT_TRUSTED_PROXIES:-172.30.54.10}
+
     ports:
       - "127.0.0.1:${BACKEND_PORT:-28081}:8080"
+
+    networks:
+      - default
+      - proxy
 
     depends_on:
       mysql:
@@ -143,6 +150,10 @@ services:
       - ./frontend/index.html:/app/index.html
       - ./frontend/vite.config.js:/app/vite.config.js
 
+    networks:
+      - default
+      - proxy
+
     healthcheck:
       test:
         - CMD
@@ -153,6 +164,7 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
   nginx:
     image: nginx:1.31.0-alpine
     restart: unless-stopped
@@ -163,6 +175,10 @@ services:
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
 
+    networks:
+      proxy:
+        ipv4_address: 172.30.54.10
+
     depends_on:
       frontend:
         condition: service_healthy
@@ -172,3 +188,14 @@ services:
 volumes:
   mysql_data:
   redis_data:
+
+networks:
+  default:
+    driver: bridge
+
+  proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.54.0/24
+          ip_range: 172.30.54.128/25
