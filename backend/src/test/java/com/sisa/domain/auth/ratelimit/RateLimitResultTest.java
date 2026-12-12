@@ -24,7 +24,21 @@ class RateLimitResultTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"1, 1", "999, 1", "1000, 1", "1001, 2", "45300, 46", "60000, 60"})
+  @CsvSource({
+    "1, 1",
+    "2, 1",
+    "999, 1",
+    "1000, 1",
+    "1001, 2",
+    "1999, 2",
+    "2000, 2",
+    "2001, 3",
+    "45300, 46",
+    "60000, 60",
+    "60001, 61",
+    "9007199254740991, 9007199254741",
+    "9223372036854775807, 9223372036854776"
+  })
   @DisplayName("Retry-Afterを秒単位に切り上げる")
   void roundsRetryAfterSeconds(long millis, long expectedSeconds) {
 
@@ -49,6 +63,27 @@ class RateLimitResultTest {
   void rejectsRetryDelayForPermittedRequest() {
 
     assertThatThrownBy(() -> new RateLimitResult(true, 1000))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  @DisplayName("拒否されたリクエストの待機時間をミリ秒単位で保持する")
+  void preservesRetryAfterMillis() {
+
+    RateLimitResult result = RateLimitResult.rejected(12345L);
+
+    assertThat(result.allowed()).isFalse();
+
+    assertThat(result.retryAfterMillis()).isEqualTo(12345L);
+
+    assertThat(result.retryAfterSeconds()).isEqualTo(13L);
+  }
+
+  @Test
+  @DisplayName("許可されたリクエストに負の待機時間を設定できない")
+  void rejectsNegativeDelayForPermittedRequest() {
+
+    assertThatThrownBy(() -> new RateLimitResult(true, -1L))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

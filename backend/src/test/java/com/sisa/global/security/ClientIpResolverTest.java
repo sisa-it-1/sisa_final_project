@@ -1,6 +1,7 @@
 package com.sisa.global.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
@@ -107,7 +108,14 @@ class ClientIpResolverTest {
         "example.com",
         "999.999.999.999",
         "192.0.2.50,198.51.100.10",
-        "192.0.2.50:8080"
+        "192.0.2.50:8080",
+        "192.000.002.050",
+        " 192.0.2.50",
+        "192.0.2.50 ",
+        "[2001:db8::1]",
+        "fe80::1%eth0",
+        "2001:db8:::1",
+        "1234567890123456789012345678901234567890123456"
       })
   @DisplayName("不正なX-Real-IPを無視する")
   void ignoresInvalidRealIp(String invalidIp) {
@@ -162,6 +170,74 @@ class ClientIpResolverTest {
     MockHttpServletRequest mappedIpv6 = createRequest("::ffff:192.0.2.50");
 
     assertThat(resolver.resolve(ipv4)).isEqualTo(resolver.resolve(mappedIpv6));
+  }
+
+  @Test
+  @DisplayName("信頼するProxyと同じネットワークの別IPを信頼しない")
+  void doesNotTrustOtherAddressesInProxySubnet() {
+
+    MockHttpServletRequest request = createRequest("172.30.54.11");
+
+    request.addHeader("X-Real-IP", CLIENT_IP);
+
+    assertThat(resolver.resolve(request)).isEqualTo("172.30.54.11");
+  }
+
+  @Test
+  @DisplayName("IPv4-mapped IPv6のProxyを正しく認識する")
+  void recognizesIpv4MappedTrustedProxy() {
+
+    MockHttpServletRequest request = createRequest("::ffff:172.30.54.10");
+
+    request.addHeader("X-Real-IP", CLIENT_IP);
+
+    assertThat(resolver.resolve(request)).isEqualTo(CLIENT_IP);
+  }
+
+  @Test
+  @DisplayName("IPv6のProxy設定を正規化して比較する")
+  void normalizesTrustedIpv6Proxy() {
+
+    ClientIpResolver ipv6Resolver =
+        createResolver(List.of("2001:0db8:0000:0000:0000:0000:0000:0010"));
+
+    MockHttpServletRequest request = createRequest("2001:db8::10");
+
+    request.addHeader("X-Real-IP", CLIENT_IP);
+
+    assertThat(ipv6Resolver.resolve(request)).isEqualTo(CLIENT_IP);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        " ",
+        "localhost",
+        "example.com",
+        "999.999.999.999",
+        "172.30.54.0/24",
+        "172.30.54.10:8080",
+        "192.000.002.050",
+        "fe80::1%eth0"
+      })
+  @DisplayName("不正な信頼Proxy設定を拒否する")
+  void rejectsInvalidTrustedProxyConfiguration(String proxy) {
+
+    assertThatThrownBy(() -> createResolver(List.of(proxy)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "localhost", "example.com", "999.999.999.999"})
+  @DisplayName("Remote Addressが不正な場合は例外を送出する")
+  void rejectsInvalidRemoteAddress(String address) {
+
+    MockHttpServletRequest request = createRequest(address);
+
+    request.addHeader("X-Real-IP", CLIENT_IP);
+
+    assertThatThrownBy(() -> resolver.resolve(request)).isInstanceOf(IllegalStateException.class);
   }
 
   private static ClientIpResolver createResolver(List<String> trustedProxies) {

@@ -1,6 +1,7 @@
 package com.sisa.domain.auth.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
@@ -9,6 +10,7 @@ import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -215,6 +217,58 @@ class AuthRateLimitPropertiesTest {
 
     return new AuthRateLimitProperties(
         SECRET, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+  }
+
+  @Test
+  @DisplayName("31バイトのHMAC秘密鍵を拒否する")
+  void rejectsSecretBelowMinimumLength() {
+
+    String secret = Base64.getEncoder().encodeToString(new byte[31]);
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            secret, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("hmacSecretValid");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {32, 33, 64})
+  @DisplayName("32バイト以上のHMAC秘密鍵は許可される")
+  void acceptsValidHmacSecretLength(int length) {
+
+    String secret = Base64.getEncoder().encodeToString(new byte[length]);
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            secret, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("信頼するProxy一覧を直接変更できない")
+  void preventsModificationOfTrustedProxies() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, List.of("192.0.2.10"), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThatThrownBy(() -> properties.trustedProxies().add("192.0.2.11"))
+        .isInstanceOf(UnsupportedOperationException.class);
+
+    assertThat(properties.trustedProxies()).containsExactly("192.0.2.10");
+  }
+
+  @Test
+  @DisplayName("最大整数値のリクエスト回数設定を許可する")
+  void acceptsMaximumRequestCount() {
+
+    LimitPolicy policy = new LimitPolicy(Integer.MAX_VALUE, Duration.ofMinutes(1));
+
+    assertThat(validator.validate(policy)).isEmpty();
   }
 
   private static Stream<Duration> invalidWindows() {

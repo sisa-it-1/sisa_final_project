@@ -5,9 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
@@ -22,12 +20,19 @@ import com.sisa.domain.auth.repository.AuthRateLimitRepository;
 import com.sisa.global.error.BusinessException;
 import java.time.Duration;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
@@ -161,6 +166,15 @@ class AuthRateLimitServiceTest {
             exception ->
                 assertThat(exception.getErrorCode())
                     .isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE));
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.SIGNUP),
+            eq(RateLimitScope.IP),
+            anyString(),
+            eq(SIGNUP_POLICY.ip()));
+
+    verifyNoMoreInteractions(repository);
   }
 
   @Test
@@ -176,6 +190,15 @@ class AuthRateLimitServiceTest {
             exception ->
                 assertThat(exception.getErrorCode())
                     .isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE));
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.VERIFY_EMAIL),
+            eq(RateLimitScope.EMAIL),
+            anyString(),
+            eq(VERIFY_EMAIL_POLICY.email()));
+
+    verifyNoMoreInteractions(repository);
   }
 
   @Test
@@ -206,5 +229,94 @@ class AuthRateLimitServiceTest {
 
     assertThat(hasher.hash(AuthRateLimitEndpoint.SIGNUP, RateLimitScope.EMAIL, EMAIL))
         .isEqualTo(signupEmailHash);
+  }
+
+  private static Stream<Arguments> allRateLimitPolicies() {
+
+    return Stream.of(
+        Arguments.of(AuthRateLimitEndpoint.SIGNUP, RateLimitScope.IP, SIGNUP_POLICY.ip()),
+        Arguments.of(AuthRateLimitEndpoint.SIGNUP, RateLimitScope.EMAIL, SIGNUP_POLICY.email()),
+        Arguments.of(
+            AuthRateLimitEndpoint.VERIFY_EMAIL, RateLimitScope.IP, VERIFY_EMAIL_POLICY.ip()),
+        Arguments.of(
+            AuthRateLimitEndpoint.VERIFY_EMAIL, RateLimitScope.EMAIL, VERIFY_EMAIL_POLICY.email()),
+        Arguments.of(
+            AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE, RateLimitScope.IP, RESEND_POLICY.ip()),
+        Arguments.of(
+            AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE,
+            RateLimitScope.EMAIL,
+            RESEND_POLICY.email()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("allRateLimitPolicies")
+  @DisplayName("すべてのAPIおよび制限種別に正しい設定を適用する")
+  void appliesCorrectRateLimitPolicy(
+      AuthRateLimitEndpoint endpoint, RateLimitScope scope, LimitPolicy policy) {
+
+    String identifier = scope == RateLimitScope.IP ? IP : EMAIL;
+
+    String hash = hasher.hash(endpoint, scope, identifier);
+
+    when(repository.consume(endpoint, scope, hash, policy)).thenReturn(RateLimitResult.permitted());
+
+    if (scope == RateLimitScope.IP) {
+
+      service.checkIp(endpoint, identifier);
+
+    } else {
+
+      service.checkEmail(endpoint, identifier);
+    }
+
+    verify(repository).consume(endpoint, scope, hash, policy);
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "\t", "\n"})
+  @DisplayName("不正なメールアドレス識別子ではRedisにアクセスしない")
+  void rejectsInvalidEmailIdentifier(String email) {
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.SIGNUP, email))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    verifyNoInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {" ", "   ", "\t"})
+  @DisplayName("空白のIP識別子ではRedisにアクセスしない")
+  void rejectsInvalidIpIdentifier(String ip) {
+
+    assertThatThrownBy(() -> service.checkIp(AuthRateLimitEndpoint.SIGNUP, ip))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("不正なRedisデータエラーを503に変換せず伝播する")
+  void propagatesUnexpectedRedisDataError() {
+
+    InvalidDataAccessResourceUsageException failure =
+        new InvalidDataAccessResourceUsageException("Invalid rate limit request count");
+
+    when(repository.consume(any(), any(), anyString(), any())).thenThrow(failure);
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.SIGNUP, EMAIL))
+        .isSameAs(failure);
+
+    verify(repository)
+        .consume(
+            eq(AuthRateLimitEndpoint.SIGNUP),
+            eq(RateLimitScope.EMAIL),
+            anyString(),
+            eq(SIGNUP_POLICY.email()));
+
+    verifyNoMoreInteractions(repository);
   }
 }
