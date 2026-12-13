@@ -5,6 +5,7 @@ import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.LoginResponse;
+import com.sisa.domain.auth.dto.response.MeResponse;
 import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
@@ -13,12 +14,15 @@ import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.service.LoginResult;
 import com.sisa.domain.auth.service.LoginService;
+import com.sisa.global.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -79,5 +83,15 @@ public class AuthController {
         .cacheControl(CacheControl.noStore())
         .header(HttpHeaders.SET_COOKIE, result.refreshTokenCookie().toString())
         .body(result.response());
+  }
+
+  @GetMapping("/me")
+  public ResponseEntity<MeResponse> me(@AuthenticationPrincipal AuthenticatedUser principal) {
+
+    MeResponse response =
+        new MeResponse(
+            principal.userId(), principal.email(), principal.displayName(), principal.status());
+
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
   }
 }
