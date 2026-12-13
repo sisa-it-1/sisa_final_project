@@ -1,5 +1,7 @@
+import { useTranslation } from "react-i18next"
 import { Toaster as Sonner } from "sonner"
 
 export function Toaster() {
-  return <Sonner theme="light" richColors containerAriaLabel="通知" />
+  const { t } = useTranslation()
+  return <Sonner theme="light" richColors containerAriaLabel={t("common.notifications")} />
 }

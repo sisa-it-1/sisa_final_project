@@ -1,0 +1,24 @@
+{
+  "common": {
+    "language": "表示言語",
+    "languageName": "日本語",
+    "notifications": "通知"
+  },
+  "health": {
+    "description": "開発環境の動作確認",
+    "title": "バックエンド接続確認",
+    "status": "API・DBの状態",
+    "idle": "未確認",
+    "loading": "確認中",
+    "success": "正常応答",
+    "failure": "接続失敗",
+    "check": "接続を確認する",
+    "connected": "バックエンドに接続できました",
+    "connectionFailed": "接続先とサーバーの状態を確認してください"
+  },
+  "notFound": {
+    "title": "ページが見つかりません",
+    "description": "お探しのページは存在しないか、移動した可能性があります。",
+    "home": "ホームに戻る"
+  }
+}

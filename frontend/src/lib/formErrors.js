@@ -1,4 +1,5 @@
 import { getApiErrorKey } from "../api/errorMessages.js"
+import i18n from "../i18n/index.js"
 
 // fieldMap is defined by the form, e.g. { displayName: "name", email: "email" }.
 export function setServerErrors(error, setError, fieldMap = {}, translate) {
@@ -16,9 +17,8 @@ export function setServerErrors(error, setError, fieldMap = {}, translate) {
   }
 
   if (!targets.size) targets.add("root.server")
-  const message = translate?.(getApiErrorKey(error)) ?? (
-    error?.kind === "validation" ? "入力内容を確認してください" : "処理に失敗しました"
-  )
+  const key = getApiErrorKey(error)
+  const message = translate?.(key) ?? i18n.t(key)
   for (const name of targets) {
     setError(name, { type: "server", message })
   }

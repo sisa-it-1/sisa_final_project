@@ -1,24 +1,27 @@
 import { ArrowLeft } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { Link } from "react-router"
+import { LanguageSwitcher } from "@/components/common/LanguageSwitcher"
 import { Button } from "@/components/ui/button"
 
 export default function NotFoundPage() {
+  const { t } = useTranslation()
+
   return (
-    <main lang="ja" className="grid min-h-svh place-items-center bg-zinc-50 px-4 py-10">
+    <main className="relative grid min-h-svh place-items-center bg-zinc-50 px-4 py-20">
+      <LanguageSwitcher />
       <div className="max-w-md text-center">
         <p className="text-6xl font-bold tracking-tight sm:text-7xl">404</p>
         <h1 className="mt-5 text-xl font-semibold sm:text-2xl">
-          ページが見つかりません
+          {t("notFound.title")}
         </h1>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          お探しのページは存在しないか、
-          <br className="sm:hidden" />
-          移動した可能性があります。
+        <p className="mx-auto mt-3 max-w-[15em] text-sm leading-6 text-muted-foreground sm:max-w-none [&:lang(ko)]:break-keep">
+          {t("notFound.description")}
         </p>
         <Button asChild size="lg" className="mt-7 h-11">
           <Link to="/">
             <ArrowLeft aria-hidden="true" />
-            ホームに戻る
+            {t("notFound.home")}
           </Link>
         </Button>
       </div>
