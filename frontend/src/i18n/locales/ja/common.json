@@ -17,6 +17,10 @@
   },
   "layout": {
     "home": "Tsunagu-Work ホーム",
+    "navigation": "メインナビゲーション",
+    "openMenu": "メニューを開く",
+    "closeMenu": "メニューを閉じる",
+    "menuTitle": "メニュー",
     "skipToContent": "本文へ移動"
   },
   "health": {
