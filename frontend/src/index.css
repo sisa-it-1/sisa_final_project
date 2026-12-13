@@ -7,6 +7,7 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -15,6 +16,9 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -25,22 +29,26 @@
 }
 
 :root {
-  --background: white;
-  --foreground: var(--color-zinc-950);
-  --card: var(--background);
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #fff;
   --card-foreground: var(--foreground);
-  --primary: var(--color-zinc-900);
-  --primary-foreground: var(--color-zinc-50);
-  --secondary: var(--color-zinc-100);
-  --secondary-foreground: var(--primary);
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-foreground: #fff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: var(--color-zinc-600);
-  --accent: var(--secondary);
-  --accent-foreground: var(--primary);
-  --destructive: var(--color-red-700);
-  --border: var(--color-zinc-200);
-  --input: var(--border);
-  --ring: var(--color-zinc-600);
+  --muted-foreground: #52525b;
+  --accent: #eff6ff;
+  --accent-foreground: var(--primary-hover);
+  --destructive: #dc2626;
+  --destructive-foreground: #fff;
+  --success: #15803d;
+  --warning: #b45309;
+  --border: #e4e4e7;
+  --input: #71717a;
+  --ring: var(--primary);
   --radius: 0.625rem;
 }
 

@@ -8,9 +8,9 @@ import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 
 const states = {
-  idle: { labelKey: "health.idle", color: "bg-zinc-400" },
-  loading: { labelKey: "health.loading", color: "bg-amber-500" },
-  success: { labelKey: "health.success", color: "bg-emerald-600" },
+  idle: { labelKey: "health.idle", color: "bg-muted-foreground" },
+  loading: { labelKey: "health.loading", color: "bg-warning" },
+  success: { labelKey: "health.success", color: "bg-success" },
   failure: { labelKey: "health.failure", color: "bg-destructive" },
 }
 
@@ -45,13 +45,13 @@ export function HealthCheckCard() {
   return (
     <Card>
       <CardHeader>
-        <h2 className="flex items-center gap-2 font-semibold sm:text-lg">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <Server aria-hidden="true" className="size-5" />
           {t("health.title")}
         </h2>
       </CardHeader>
       <CardContent>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-4 py-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-4 text-sm">
           <span className="text-muted-foreground">{t("health.status")}</span>
           <span role="status" className="flex items-center gap-2 font-medium">
             <span aria-hidden="true" className={cn("size-2 rounded-full", color)} />
