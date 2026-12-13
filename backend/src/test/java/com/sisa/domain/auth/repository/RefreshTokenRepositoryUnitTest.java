@@ -287,6 +287,21 @@ class RefreshTokenRepositoryUnitTest {
             FAMILY_ID.toString(), FAMILY_ID.toString().toUpperCase(java.util.Locale.ROOT)),
         VALID_JSON.replace("2026-12-13T07:00:00Z", "invalid-time"),
         VALID_JSON.replace("2026-12-13T07:01:00Z", "2026-12-13T07:00:00Z"),
-        VALID_JSON.replace("2026-12-13T07:01:00Z", "2026-12-21T07:00:00Z"));
+        VALID_JSON.replace("2026-12-13T07:01:00Z", "2026-12-21T07:00:00Z"),
+
+        // Family IDの型検証
+        VALID_JSON.replace("\"" + FAMILY_ID + "\"", "123"),
+        VALID_JSON.replace("\"" + FAMILY_ID + "\"", "null"),
+        VALID_JSON.replace("\"" + FAMILY_ID + "\"", "[]"),
+
+        // 発行日時の型検証
+        VALID_JSON.replace("\"2026-12-13T07:00:00Z\"", "123"),
+        VALID_JSON.replace("\"2026-12-13T07:00:00Z\"", "null"),
+        VALID_JSON.replace("\"2026-12-13T07:00:00Z\"", "{}"),
+
+        // 有効期限の型検証
+        VALID_JSON.replace("\"2026-12-13T07:01:00Z\"", "123"),
+        VALID_JSON.replace("\"2026-12-13T07:01:00Z\"", "null"),
+        VALID_JSON.replace("\"2026-12-13T07:01:00Z\"", "[]"));
   }
 }
