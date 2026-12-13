@@ -1,12 +1,13 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43、#48、#52
+- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56
 - 関連設計: [会員・認証データベース設計書](database-design.md)
 - 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
 - 関連設計: [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
 - 関連設計: [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
-- 対象: CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信
+- 関連設計: [JWT Access Token設計・実装ガイド](jwt-access-token.md)
+- 対象: CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
@@ -29,7 +30,8 @@ PENDINGからACTIVEへ変更し、
 メール認証完了日時を記録する。
 
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
-未認証アカウントの安全な所有権回復、ログイン、JWT、Refresh TokenおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
+未認証アカウントの安全な所有権回復、ログイン、JWT認証Filter、Refresh TokenおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
+Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
 
 Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limitingを実装した。
 不正登録対策およびその他の必要なセキュリティ対策が完了するまでは、
@@ -599,6 +601,12 @@ IP・メールアドレス単位のRate Limiting、HMAC、Fixed Window、Retry-A
 
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
+### Issue #56
+
+JWT Access Tokenの内部発行・検証、設定値の検証、署名およびClaim検証、例外処理、単体・統合テストを実装した。
+
+- [JWT Access Token設計・実装ガイド](jwt-access-token.md)
+
 ## 13. 関連ソース
 
 - [Authドメイン](../../backend/src/main/java/com/sisa/domain/auth/)
@@ -864,3 +872,27 @@ Retry-Afterは残りミリ秒を秒単位へ切り上げた値である。
 503および500でも認証処理を許可しない。
 
 詳細：[認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
+
+## 17. JWT Access Token内部基盤
+
+### 17.1 実装範囲
+
+Issue #56は内部コンポーネントの実装であり、ログインAPIやJWT認証Filterを追加しない。既存の公開API、CSRF設定、会員登録・メール認証・再発行のレスポンスは変更しない。
+
+| メソッド | 戻り値 | 内容 |
+| --- | --- | --- |
+| `issueAccessToken(Long userId)` | `IssuedAccessToken` | HS256署名済みAccess Tokenの発行 |
+| `verifyAccessToken(String tokenValue)` | `VerifiedAccessToken` | JWT検証および会員ID・JWT ID・発行日時・有効期限の取得 |
+
+Bearer形式によるHTTP認証は後続Issueで実装する。発行前の会員状態確認、検証後の会員存在確認・認可は呼び出し側の責務である。
+
+### 17.2 エラーコード（内部基盤）
+
+| HTTP Status | Error Code | 条件 |
+| ---: | --- | --- |
+| 401 | AUTH_ACCESS_TOKEN_INVALID | null・空白・不正形式・署名不一致・期限切れ・Claim検証失敗等 |
+| 500 | AUTH_ACCESS_TOKEN_VALIDATION_FAILED | 想定外の内部検証処理エラー |
+
+上記は `BusinessException` に設定されるステータスとコードであり、本IssueではJWT専用HTTPエンドポイントを提供しない。将来のFilterでのHTTP応答およびWWW-Authenticateヘッダーは後続Issueで定義する。
+
+詳細：[JWT Access Token設計・実装ガイド](jwt-access-token.md)
