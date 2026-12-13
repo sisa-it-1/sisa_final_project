@@ -270,7 +270,7 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 | 永続化テスト14件                  | 実装済み・PR #32 CI成功 |
 | メール会員登録API | #34で実装済み |
 | メール送信・Redis認証コード・再送 | #37・#39・#43・#48・#52で実装済み |
-| Localログイン・JWT・Refresh Token | #56・#60・#62で実装済み（Filter・公開更新APIは未実装） |
+| Localログイン・JWT・Refresh Token | #56・#60・#62・#64で実装済み（公開更新APIは未実装） |
 | Google OAuth2 / OIDC・手動連携    | 未実装                  |
 | 組織・店舗所属との連携            | 後続ドメインで実装      |
 
@@ -286,3 +286,5 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 - [プロジェクトREADME](../../README.md)
 
 Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
+
+<!-- issue64-docs:v1 -->

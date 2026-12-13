@@ -18,8 +18,10 @@ import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.controller.AuthController;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
 import com.sisa.domain.auth.service.LoginService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
@@ -47,7 +49,8 @@ import org.springframework.test.web.servlet.MvcResult;
   GlobalExceptionHandler.class,
   AuthRateLimitConfig.class,
   AuthRateLimitFilter.class,
-  ClientIpResolver.class
+  ClientIpResolver.class,
+  BearerTokenResolver.class
 })
 @DisplayName("CSRFトークンAPIテスト")
 class CsrfControllerTest {
@@ -72,6 +75,10 @@ class CsrfControllerTest {
   @MockitoBean private AuthService authService;
 
   @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private AuthenticatedUserService authenticatedUserService;
+
+  @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
 

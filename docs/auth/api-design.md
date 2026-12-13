@@ -1,7 +1,7 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56、#60、#62
+- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56、#60、#62、#64
 - 関連設計: [会員・認証データベース設計書](database-design.md)
 - 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
 - 関連設計: [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
@@ -9,7 +9,8 @@
 - 関連設計: [JWT Access Token設計・実装ガイド](jwt-access-token.md)
 - 関連設計: [Refresh Token設計・実装ガイド](refresh-token.md)
 - 関連設計: [Localログイン設計・実装ガイド](local-login.md)
-- 対象: Localログイン、CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤、Redis Refresh Token内部基盤
+- 関連設計: [JWT認証設計・実装ガイド](jwt-authentication.md)
+- 対象: JWT認証、ログイン会員情報取得、Localログイン、CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤、Redis Refresh Token内部基盤
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
@@ -32,7 +33,7 @@ PENDINGからACTIVEへ変更し、
 メール認証完了日時を記録する。
 
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
-未認証アカウントの安全な所有権回復、JWT認証Filter、Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDCは後続Issueで実装する。Issue #62でLocalログインおよびToken配送を実装した。
+未認証アカウントの安全な所有権回復、Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDCは後続Issueで実装する。Issue #62でLocalログインおよびToken配送、Issue #64でJWT認証Filterおよび会員情報取得APIを実装した。
 Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
 Issue #60ではRedis Refresh Tokenの内部発行・検証・個別失効基盤を実装した。公開APIの追加はない。
 
@@ -49,7 +50,7 @@ Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limi
 | リクエスト        | JSON（POST）                                              |
 | 正常レスポンス    | `application/json`                                        |
 | エラーレスポンス  | `application/problem+json`（RFC 9457）                    |
-| 認証              | 下記の公開APIは未認証アクセスを許可                       |
+| 認証              | 公開APIは未認証アクセスを許可し、保護APIはBearer認証が必要                       |
 | CSRF              | CookieCsrfTokenRepository、POSTではCookieとトークンを送信 |
 | DB                | MySQL / InnoDB、Flyway V1                                 |
 
@@ -62,6 +63,7 @@ Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limi
 | POST   | `/api/auth/verify-email`             | 不要 | 必要     | 200 OK      |
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要     | 200 OK      |
 | POST   | `/api/auth/login` | 不要 | 必要 | 200 OK |
+| GET | `/api/auth/me` | 必要 | 不要 | 200 OK |
 
 その他のAPIは既存のアクセス制御に従う。
 
@@ -102,7 +104,7 @@ HTTP 200 OK
 - Cookieはブラウザー等のクライアントで保持する。JavaScriptからCookieを読み取る必要はない。
 - JSONの `token` を `headerName` で指定されたヘッダーに設定する。
 - Spring SecurityのXOR処理により、Cookie値とJSONトークン値は異なる場合がある。Cookieの値をそのままヘッダーへ転記しない。
-- ログイン前にCSRF取得APIを利用する。認証状態変更時の再取得・更新方針はJWT認証Filter・ログアウト等の実装時に追加検討する。
+- ログイン前にCSRF取得APIを利用する。認証状態変更時の再取得・更新方針はRefresh Token更新・ログアウト等の実装時に追加検討する。
 - トークンをログや永続ストレージに記録しない。本番環境ではHTTPS、Cookie属性、オリジン制御等を別途確認する。
 
 ## 5. 会員登録API
@@ -627,6 +629,12 @@ Local認証、試行制限、Access Token・Refresh Token発行、Cookie配送�
 
 - [Localログイン設計・実装ガイド](local-login.md)
 
+### Issue #64
+
+JWT認証Filter、現在のDB会員状態確認、SecurityContextへの登録および `GET /api/auth/me` を実装した。
+
+- [JWT認証設計・実装ガイド](jwt-authentication.md)
+
 ## 13. 関連ソース
 
 - [Authドメイン](../../backend/src/main/java/com/sisa/domain/auth/)
@@ -905,7 +913,7 @@ Issue #56は内部コンポーネントの実装であり、ログインAPIやJW
 | `issueAccessToken(Long userId)` | `IssuedAccessToken` | HS256署名済みAccess Tokenの発行 |
 | `verifyAccessToken(String tokenValue)` | `VerifiedAccessToken` | JWT検証および会員ID・JWT ID・発行日時・有効期限の取得 |
 
-Bearer形式によるHTTP認証は後続Issueで実装する。発行前の会員状態確認、検証後の会員存在確認・認可は呼び出し側の責務である。
+Bearer形式によるHTTP認証と検証後の会員状態確認はIssue #64で実装済み。業務認可は各ドメインの責務である。
 
 ### 17.2 エラーコード（内部基盤）
 
@@ -914,7 +922,7 @@ Bearer形式によるHTTP認証は後続Issueで実装する。発行前の会�
 | 401 | AUTH_ACCESS_TOKEN_INVALID | null・空白・不正形式・署名不一致・期限切れ・Claim検証失敗等 |
 | 500 | AUTH_ACCESS_TOKEN_VALIDATION_FAILED | 想定外の内部検証処理エラー |
 
-上記は `BusinessException` に設定されるステータスとコードであり、本IssueではJWT専用HTTPエンドポイントを提供しない。将来のFilterでのHTTP応答およびWWW-Authenticateヘッダーは後続Issueで定義する。
+上記は `BusinessException` に設定されるステータスとコードであり、本IssueではJWT専用HTTPエンドポイントを提供しない。Issue #64でFilterのHTTP応答およびWWW-Authenticateヘッダーを実装した。
 
 詳細：[JWT Access Token設計・実装ガイド](jwt-access-token.md)
 
@@ -1019,8 +1027,49 @@ Access TokenはDB/Redisに保存しない。Refresh Token原文はRedis/MySQLに
 
 IPは30回/1分、正規化メールは5回/5分。成功・失敗を問わず有効な試行を集計し、成功時に初期化しない。IP制限はCSRF・入力検証より先、メール制限は入力検証後。Redis Lua Script、HMAC-SHA256、Fixed Windowを再利用し、Redis障害時はFail Closedとする。永続的アカウントロックではない。
 
-JWT認証Filter・SecurityContextへの登録、`/api/auth/me`、Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント認可は未実装。Access Tokenの発行だけでは保護APIにアクセスできない。RotationとReuse Detection実装前に公開更新APIを提供しない。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
 詳細：[Localログイン設計・実装ガイド](local-login.md)
+
+## 20. ログイン会員情報取得API
+
+### 20.1 リクエスト
+
+```http
+GET /api/auth/me
+Authorization: Bearer <access-token>
+```
+
+認証必須。GETのためCSRF Token不要。Body・Query Parameterは不要。会員IDは認証済みPrincipalから取得する。
+
+### 20.2 正常応答（HTTP 200）
+
+`Content-Type: application/json`、`Cache-Control: no-store`。
+
+```json
+{
+  "userId": 1,
+  "email": "user@example.com",
+  "displayName": "テストユーザー",
+  "status": "ACTIVE"
+}
+```
+
+`MeResponse` は上記4フィールドのみを返す。Password、Hash、Token、内部認証情報、所属・権限情報は含めない。
+
+### 20.3 エラー応答
+
+| HTTP | Error Code | 条件 |
+| --- | --- | --- |
+| 401 | SECURITY_UNAUTHORIZED | Token未指定 |
+| 401 | AUTH_ACCESS_TOKEN_INVALID | 不正・期限切れToken、無効な会員 |
+| 500 | AUTH_ACCESS_TOKEN_VALIDATION_FAILED | JWT検証基盤の内部障害 |
+| 500 | COMMON_INTERNAL_SERVER_ERROR | 会員取得等の内部障害 |
+
+401では `WWW-Authenticate: Bearer` を返す。共通認可・CSRFエラーは403 `SECURITY_ACCESS_DENIED`。認証成功は業務権限を保証しない。
+
+詳細：[JWT認証設計・実装ガイド](jwt-authentication.md)
+
+<!-- issue64-docs:v1 -->

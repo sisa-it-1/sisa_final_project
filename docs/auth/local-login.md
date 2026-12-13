@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-JWT認証Filter・SecurityContextへの登録、`/api/auth/me`、Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント認可は未実装。Access Tokenの発行だけでは保護APIにアクセスできない。RotationとReuse Detection実装前に公開更新APIを提供しない。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -241,3 +241,11 @@ Dummy Hashと統一401は列挙・時間差への対策の一部であり、完�
 - [Auth実装](../../backend/src/main/java/com/sisa/domain/auth/)
 - [Authテスト](../../backend/src/test/java/com/sisa/domain/auth/)
 - [README](../../README.md)
+
+## 11. Issue #64との連携
+
+ログインで発行されたAccess Tokenを `Authorization: Bearer <access-token>` で送信すると保護APIを利用できる。現在の会員情報は `GET /api/auth/me` で取得する。第8章はIssue #62時点の計測記録として保持する。
+
+- [JWT認証設計・実装ガイド](jwt-authentication.md)
+
+<!-- issue64-docs:v1 -->

@@ -595,7 +595,7 @@ Transactional Outbox、メッセージキュー、
 - 未認証アカウントの安全な復旧
 - 第三者による先行登録への対策
 - アカウント列挙への対策
-- JWT認証Filter・Refresh Token公開更新API・Rotation・ログアウト
+- Refresh Token公開更新API・Rotation・ログアウト（JWT認証FilterはIssue #64で実装済み）
 - Google OAuth2 / OIDC認証
 
 公開APIとして必要なセキュリティ対策が完了するまで、
@@ -626,3 +626,5 @@ Transactional Outbox、メッセージキュー、
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
 Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
+
+<!-- issue64-docs:v1 -->

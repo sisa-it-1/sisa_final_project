@@ -162,7 +162,7 @@ DecoderがJWT形式および署名を検証する。Headerのalg・typ、Issuer�
 
 null・空白および `BadJwtException`（Claim検証失敗を含む）は401相当とし、それ以外の想定外のRuntimeExceptionは500相当のBusinessExceptionに変換する。ライブラリの例外分類に従うため、内部原因の完全な識別を保証するものではない。
 
-検証時の例外の原文・Causeを外部へ伝播せず、内部エラーログは例外クラス名のみを記録する。詳細な障害調査が難しくなるトレードオフがある。JWT認証FilterでのHTTPレスポンス、WWW-Authenticateは後続Issueの対象である。
+検証時の例外の原文・Causeを外部へ伝播せず、内部エラーログは例外クラス名のみを記録する。詳細な障害調査が難しくなるトレードオフがある。JWT認証FilterでのHTTPレスポンス、WWW-AuthenticateはIssue #64で実装済み。
 
 ## 10. テスト設計
 
@@ -224,7 +224,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 ## 12. 制約事項・後続課題
 
 - Refresh Token更新API、Rotation、Reuse Detectionおよびログアウト。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62で実装済み。
-- JWT認証Filter、会員状態確認、SecurityContextおよびテナント・店舗単位の認可。
+- テナント・店舗単位の認可。JWT認証Filter、会員状態確認、SecurityContextはIssue #64で実装済み。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
 - ログインの試行制限はIssue #62で実装済み。アカウント列挙への追加対策、安全な所有権回復等。
@@ -244,6 +244,14 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 14. Issue #62との連携
 
-Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証Filterは未実装。第11章はIssue #56時点の計測記録として保持する。
+Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証FilterはIssue #64で実装済み。第11章はIssue #56時点の計測記録として保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
+
+## 15. Issue #64との連携
+
+`JwtTokenProvider.verifyAccessToken` をJWT認証Filterで再利用し、検証後にMySQLの現在の会員状態を確認する。既発行Token自体の即時失効とは区別する。
+
+- [JWT認証設計・実装ガイド](jwt-authentication.md)
+
+<!-- issue64-docs:v1 -->
