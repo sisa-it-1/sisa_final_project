@@ -1,14 +1,14 @@
 package com.sisa.domain.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.entity.LocalCredential;
@@ -101,6 +101,8 @@ class SignupIntegrationTest {
   private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("認証コード：([0-9]{6})");
 
   private static final String LOGIN_URL = "/api/auth/login";
+
+  private static final String ME_URL = "/api/auth/me";
 
   private static final String LOGIN_IP = "192.0.2.121";
 
@@ -640,6 +642,35 @@ class SignupIntegrationTest {
     assertThat(verifiedRefreshToken.userId()).isEqualTo(userId);
 
     assertThat(verifiedRefreshToken.familyId()).isNotNull();
+
+    // ログインAPIで発行されたAccess Tokenによる認証を検証する。
+    mockMvc
+        .perform(get(ME_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+        .andExpect(jsonPath("$.*", hasSize(4)))
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.email").value(email))
+        .andExpect(jsonPath("$.displayName").value(DISPLAY_NAME))
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath());
+
+    // Refresh TokenをAccess Tokenとして使用することはできない。
+    mockMvc
+        .perform(get(ME_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + issuedRefreshToken))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+        .andExpect(jsonPath("$.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+
+    // 前のリクエストの認証情報は引き継がれない。
+    mockMvc
+        .perform(get(ME_URL))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
   }
 
   private ResultActions performSignup(String requestedEmail) throws Exception {
