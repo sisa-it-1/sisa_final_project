@@ -1,0 +1,107 @@
+package com.sisa.global.security;
+
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.domain.auth.jwt.VerifiedAccessToken;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
+import com.sisa.global.error.BusinessException;
+import com.sisa.global.error.CommonErrorCode;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+@Slf4j
+@RequiredArgsConstructor
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+  private final BearerTokenResolver bearerTokenResolver;
+
+  private final JwtTokenProvider jwtTokenProvider;
+
+  private final AuthenticatedUserService authenticatedUserService;
+
+  private final SecurityErrorResponseWriter errorResponseWriter;
+
+  @Override
+  protected void doFilterInternal(
+      HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+      throws ServletException, IOException {
+
+    Optional<String> token;
+
+    try {
+
+      token = bearerTokenResolver.resolve(request);
+
+      if (token.isPresent()) {
+
+        authenticate(token.get());
+      }
+
+    } catch (BusinessException exception) {
+
+      SecurityContextHolder.clearContext();
+
+      errorResponseWriter.write(request, response, exception.getErrorCode());
+
+      return;
+
+    } catch (RuntimeException exception) {
+
+      SecurityContextHolder.clearContext();
+
+      log.error(
+          "Unexpected JWT authentication failure. " + "Exception type: {}",
+          exception.getClass().getSimpleName());
+
+      errorResponseWriter.write(request, response, CommonErrorCode.INTERNAL_SERVER_ERROR);
+
+      return;
+    }
+
+    if (token.isEmpty()) {
+
+      filterChain.doFilter(request, response);
+
+      return;
+    }
+
+    try {
+
+      filterChain.doFilter(request, response);
+
+    } finally {
+
+      SecurityContextHolder.clearContext();
+    }
+  }
+
+  private void authenticate(String token) {
+
+    VerifiedAccessToken verifiedToken = jwtTokenProvider.verifyAccessToken(token);
+
+    AuthenticatedUser principal =
+        Objects.requireNonNull(
+            authenticatedUserService.load(verifiedToken.userId()),
+            "Authenticated principal must not be null.");
+
+    UsernamePasswordAuthenticationToken authentication =
+        UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of());
+
+    SecurityContext context = SecurityContextHolder.createEmptyContext();
+
+    context.setAuthentication(authentication);
+
+    SecurityContextHolder.setContext(context);
+  }
+}
