@@ -88,6 +88,12 @@ app:
         email:
           max-requests: 5
           window: 10m
+    jwt:
+      secret: ${JWT_ACCESS_TOKEN_SECRET}
+      issuer: tsunagu-work
+      audience: tsunagu-work-api
+      access-token-ttl: 15m
+      clock-skew: 30s
 
 management:
   endpoints:

@@ -27,6 +27,7 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | コーディング規約   | Google Java Format        | 1.36.1                          |
 | エディタ設定       | EditorConfig              | 共通編集設定                    |
 | バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
+| バックエンド | Spring Security OAuth2 JOSE / Nimbus JOSE + JWT | Spring Bootの依存関係管理に準拠 |
 | インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
 Javaのビルド用・実行用イメージは
@@ -236,13 +237,33 @@ Docker ComposeではNginxの固定IPアドレスを
 Proxyを使用しないIntelliJ IDEAからの直接起動では、
 信頼Proxyの設定は不要です。
 
+###### JWT Access Token用秘密鍵の設定（Issue #56）
+
+メール認証用・Rate Limiting用とは異なる独立した秘密鍵を生成します。
+
+```bash
+openssl rand -base64 32
+```
+
+生成した値を `.env` に追加します。
+
+```dotenv
+JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
+```
+
+- Base64形式、デコード後32バイト以上とする。
+- 既存の `.env` を上書きしない。秘密鍵をGit、ログ、チャット等に公開しない。
+- 同じAccess Tokenを検証するBackendでは同じJWT秘密鍵を設定する。
+- 鍵を変更すると旧鍵で署名したAccess Tokenは検証できなくなる。
+- 起動のたびに再生成せず、テスト専用の固定鍵を開発・本番環境で使用しない。
+
 ##### 2-4. 既存の開発環境を使用している場合
 
 既存の開発環境を使用しているメンバーは、
 `.env.example` に追加された環境変数を
 各自の `.env` に反映してください。
 
-Issue #39およびIssue #54の変更を取得した後は、
+Issue #39、#54および#56の変更を取得した後は、
 以下の環境変数を確認してください。
 
 | 環境変数                        | 説明                               | 必須 |
@@ -250,6 +271,7 @@ Issue #39およびIssue #54の変更を取得した後は、
 | EMAIL_VERIFICATION_HMAC_SECRET  | メール認証コード保護用のHMAC秘密鍵 | 必須 |
 | AUTH_RATE_LIMIT_HMAC_SECRET     | Rate Limiting用のHMAC秘密鍵        | 必須 |
 | AUTH_RATE_LIMIT_TRUSTED_PROXIES | 信頼できるProxyのIPアドレス        | 任意 |
+| JWT_ACCESS_TOKEN_SECRET | JWT Access Token署名・検証用秘密鍵 | 必須 |
 
 既存の `.env` を `.env.example` で上書きせず、
 不足している環境変数のみを追加してください。
@@ -266,13 +288,15 @@ IntelliJ IDEAからSpring Bootを直接起動する場合は、
 既存のDataSource・Redis・SMTPの設定に加え、
 実行構成の環境変数にも以下の項目を追加してください。
 
-````dotenv
+```dotenv
 EMAIL_VERIFICATION_HMAC_SECRET=メール認証用秘密鍵
 AUTH_RATE_LIMIT_HMAC_SECRET=Rate Limiting用秘密鍵
+JWT_ACCESS_TOKEN_SECRET=JWT用秘密鍵
 ```
 
 Docker ComposeとIntelliJ IDEAで同じRedisを使用する場合は、
 同一のHMAC秘密鍵を設定してください。
+同じAccess Tokenを検証する場合はJWT秘密鍵も一致させてください。
 
 Docker Composeを利用する場合は、
 プロジェクトルートの `.env` に設定した値が
@@ -609,122 +633,90 @@ cd backend
 
 #### 最新のテスト実行結果
 
-2026-12-12、Issue #54の認証関連API Rate Limiting実装後、
-バックエンドの全テストおよびGradle Buildを実行しました。
-
-実行コマンド：
+2026-12-13、Issue #56のJWT Access Token発行・検証基盤実装後のバックエンド全体のローカル計測結果です。
 
 ```bash
 cd backend
-
 ./gradlew spotlessCheck
 ./gradlew clean build jacocoTestReport
 ```
 
-単体テスト、APIテスト、Securityテスト、
-MySQL・Redis統合テストおよび
-Mailpitを利用した全体連携統合テストを含みます。
+既存の単体・API・Security・MySQL・Redis・Mailpit連携テストに加え、JWT設定値、発行・検証、署名・Payload改ざん、必須Claim、時刻境界、例外・ログおよびSpring Contextのテストを含みます。
 
-Issue #54では以下のテストを追加・拡張しました。
+| 項目 | 結果 |
+| --- | ---: |
+| Total | 877 |
+| Passed | 877 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| 成功率 | 100.00% |
 
-- HMAC識別子の生成および設定値検証
-- Redis Lua Scriptによる回数管理
-- IPおよびメールアドレス単位のRate Limiting
-- 同時リクエストに対する制限
-- 信頼ProxyおよびIPヘッダーの検証
-- CSRF検証との処理順序
-- HTTP 429およびRetry-After
-- Redis障害時のFail Closed
-- 実Redis接続障害およびタイムアウト
-- Connection resetに対する回帰テスト
-- 既存認証機能の回帰テスト
-
-最終的なテスト件数および実行時間については、
-GradleテストレポートおよびGitHub Actionsを参照してください。
-
-| 項目     | 結果 |
-| -------- | ---: |
-| Total    |  681 |
-| Passed   |  681 |
-| Failures |    0 |
-| Errors   |    0 |
-| Skipped  |    0 |
-| 成功率   | 100% |
-
-ローカルのGradle XMLテストレポートから集計した。
+ローカルGradle XMLから集計した結果です。PRのCI結果とは区別します。
 
 #### テスト実行結果の推移
 
-| 関連Issue                          | テスト件数 | 失敗 | 成功率 |
-| ---------------------------------- | ---------: | ---: | -----: |
-| #48 メールアドレス認証・会員有効化 |        250 |    0 |   100% |
-| #52 認証コード再発行・再送信       |        411 |    0 |   100% |
-| #54 認証関連API Rate Limiting      |        681 |    0 |   100% |
+| 関連Issue | テスト件数 | 失敗 | 成功率 |
+| --- | ---: | ---: | ---: |
+| #48 メールアドレス認証・会員有効化 | 250 | 0 | 100% |
+| #52 認証コード再発行・再送信 | 411 | 0 | 100% |
+| #54 認証関連API Rate Limiting | 681 | 0 | 100% |
+| #56 JWT Access Token発行・検証基盤 | 877 | 0 | 100.00% |
 
-Issue #48完了時点と比較して、
-テスト件数は161件増加しました。
-
-上記はローカル開発環境での実行結果です。
-
-最新の実行結果については、
-GradleのテストレポートおよびGitHub Actionsを参照してください。
+Issue #54完了時点との差は+196件です。上記はバックエンド全体のローカル計測値であり、JWT単独の追加テスト数ではありません。
 
 #### コードカバレッジ
 
-JaCoCoを使用してバックエンドの
-コードカバレッジを計測します。
+JaCoCoを使用してバックエンドのコードカバレッジを計測します。
 
-2026-12-12、Issue #54実装完了後の計測結果：
+2026-12-13、Issue #56実装後の計測結果：
 
-| 項目                 | カバー済み | 全体 | 未実行 | カバレッジ |
-| -------------------- | ---------: | ---: | -----: | ---------: |
-| Instruction Coverage |       3054 | 3125 |     71 |     97.73% |
-| Branch Coverage      |        255 |  272 |     17 |     93.75% |
-| Line Coverage        |        695 |  715 |     20 |     97.20% |
-| Method Coverage      |        163 |  165 |      2 |     98.79% |
-| Class Coverage       |         63 |   63 |      0 |    100.00% |
+| 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
+| --- | ---: | ---: | ---: | ---: |
+| Instruction Coverage | 3654 | 3726 | 72 | 98.07% |
+| Branch Coverage | 338 | 356 | 18 | 94.94% |
+| Line Coverage | 815 | 835 | 20 | 97.60% |
+| Complexity Coverage | 364 | 384 | 20 | 94.79% |
+| Method Coverage | 196 | 198 | 2 | 98.99% |
+| Class Coverage | 69 | 69 | 0 | 100.00% |
 
 認証関連パッケージの主な計測結果：
 
-| パッケージ                        | Instruction Coverage | Branch Coverage |
-| --------------------------------- | -------------------: | --------------: |
-| com.sisa.domain.auth.repository   |                 100% |            100% |
-| com.sisa.domain.auth.config       |                 100% |            100% |
-| com.sisa.domain.auth.validation   |                 100% |            100% |
-| com.sisa.domain.auth.controller   |                 100% |             N/A |
-| com.sisa.domain.auth.service      |                  99% |             97% |
-| com.sisa.domain.auth.verification |                  96% |            100% |
-| com.sisa.domain.auth.dto.request  |                  96% |            100% |
-| com.sisa.domain.auth.ratelimit    |                  96% |            100% |
-| com.sisa.global.security          |                  98% |             86% |
-| com.sisa.global.error             |                  88% |             63% |
+| パッケージ | Instruction Coverage | Branch Coverage |
+| --- | ---: | ---: |
+| com.sisa.domain.auth.config | 100.00% | 100.00% |
+| com.sisa.domain.auth.controller | 100.00% | N/A |
+| com.sisa.domain.auth.dto.request | 96.61% | 100.00% |
+| com.sisa.domain.auth.dto.response | 100.00% | N/A |
+| com.sisa.domain.auth.entity | 100.00% | N/A |
+| com.sisa.domain.auth.error | 96.43% | 50.00% |
+| com.sisa.domain.auth.jwt | 99.73% | 98.08% |
+| com.sisa.domain.auth.ratelimit | 96.07% | 100.00% |
+| com.sisa.domain.auth.repository | 100.00% | 100.00% |
+| com.sisa.domain.auth.service | 99.75% | 97.30% |
+| com.sisa.domain.auth.validation | 100.00% | 100.00% |
+| com.sisa.domain.auth.verification | 96.13% | 100.00% |
+| com.sisa.global.error | 88.81% | 63.16% |
+| com.sisa.global.security | 98.57% | 86.36% |
 
-テスト実行後、カバレッジレポートが自動生成されます。
+JWT関連クラスの計測結果：
 
-HTMLレポート：
+| クラス | Instruction | Branch | Line |
+| --- | ---: | ---: | ---: |
+| JwtProperties | 100.00% | 100.00% | 100.00% |
+| JwtConfig | 100.00% | 100.00% | 100.00% |
+| JwtTokenProvider | 100.00% | 100.00% | 100.00% |
+| IssuedAccessToken | 100.00% | N/A | 100.00% |
+| VerifiedAccessToken | 100.00% | N/A | 100.00% |
+| AccessTokenClaimsValidator | 99.47% | 97.73% | 100.00% |
 
-`backend/build/reports/jacoco/test/html/index.html`
+HTMLレポート：`backend/build/reports/jacoco/test/html/index.html`
 
-XMLレポート：
+XMLレポート：`backend/build/reports/jacoco/test/jacocoTestReport.xml`
 
-`backend/build/reports/jacoco/test/jacocoTestReport.xml`
+カバレッジ率はXMLのカウンターから算出します。N/Aは対象分岐なしを示します。JaCoCoはJavaバイトコードを計測し、Redis Lua Scriptを直接計測しません。Lua Scriptは実Redis統合テストで検証します。
 
-全体のカバレッジ率は実行済み件数と全体件数から
-小数点以下第2位まで算出しています。
-
-パッケージ単位のカバレッジ率は
-JaCoCo HTMLレポートの表示値を記載しています。
-
-JaCoCoはJavaバイトコードのカバレッジを
-計測するものであり、
-Redis Lua Scriptのカバレッジを直接計測しません。
-
-Redis Lua Scriptについては、
-実際のRedisコンテナを利用した統合テストによって
-動作を検証しています。
-
-現時点では最低カバレッジ率による
-ビルド制限は設定していません。
+現時点では最低カバレッジ率によるビルド制限は設定していません。高いカバレッジは脆弱性が存在しないことを保証するものではありません。
 
 ### フロントエンドのチェック
 
@@ -1302,7 +1294,7 @@ cd backend
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
 - メールアドレス・パスワードによるログイン
-- JWT Access Token
+- JWT認証Filter（Access Token発行・検証基盤はIssue #56で実装済み）
 - RedisによるRefresh Token管理
 - Refresh Token Rotation
 - ログアウト
@@ -1405,9 +1397,10 @@ JPAマッピングおよびテスト内容については、
 Redisによる認証コード管理および認証メール送信処理を
 実装しています。
 
-メールアドレス認証API、会員ステータスの有効化、
-ログイン、JWTおよびGoogle OAuth2 / OIDC認証については、
-後続Issueで実装します。
+メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
+認証コード再発行はIssue #52、Rate LimitingはIssue #54、
+JWT Access Token発行・検証基盤はIssue #56で実装済みです。
+ログイン、JWT認証Filter、Refresh TokenおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2342,3 +2335,20 @@ API・Security統合テストおよび
 ### 関連Issue
 
 - #54 認証関連APIのRate Limitingおよび不正リクエスト対策の実装
+
+## JWT Access Token発行・検証基盤
+
+Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利用するJWT Access Tokenの内部発行・検証基盤を実装しました。
+
+- Spring Security OAuth2 JOSE / Nimbus JOSE + JWT、HS256、TTL 15分、Clock Skew 30秒。
+- `sub` は正のLong会員IDの文字列、`jti` はUUID、`token_use` は `access`。
+- `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
+- 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
+- 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
+- JWTはMySQL・Redisへ保存しない。ログインAPI、Refresh Token、JWT認証Filterは未実装であり、公開APIの追加・変更はない。
+
+設定：`JWT_ACCESS_TOKEN_SECRET`（Base64、デコード後32バイト以上）。既存のHMAC秘密鍵と共用しない。
+
+詳細：[JWT Access Token設計・実装ガイド](docs/auth/jwt-access-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#56
