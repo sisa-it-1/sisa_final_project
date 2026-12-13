@@ -29,8 +29,11 @@ function HomePage() {
         toast.success("バックエンドに接続できました")
         return
       }
-    } catch {
-      // Keep network and server error details out of the UI.
+    } catch (error) {
+      if (error.kind === "cancelled") {
+        setStatus("idle")
+        return
+      }
     }
 
     setStatus("failure")
