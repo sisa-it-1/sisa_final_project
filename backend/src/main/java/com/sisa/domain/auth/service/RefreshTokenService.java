@@ -7,12 +7,14 @@ import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenMetadata;
+import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.global.error.BusinessException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.ClosedChannelException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -91,12 +93,71 @@ public class RefreshTokenService {
     }
   }
 
+  public VerifiedRefreshToken verifyRefreshToken(String tokenValue) {
+
+    validateTokenFormat(tokenValue);
+
+    Optional<VerifiedRefreshToken> result;
+
+    try {
+
+      String tokenHash = hasher.hash(tokenValue);
+
+      result =
+          repository
+              .find(tokenHash)
+              .filter(metadata -> isValidAt(metadata, clock.instant()))
+              .map(
+                  metadata ->
+                      new VerifiedRefreshToken(
+                          metadata.userId(),
+                          metadata.familyId(),
+                          metadata.issuedAt(),
+                          metadata.expiresAt()));
+
+    } catch (RuntimeException exception) {
+
+      throw translateOperationFailure(exception);
+    }
+
+    return result.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
+  }
+
+  public boolean revokeRefreshToken(String tokenValue) {
+
+    validateTokenFormat(tokenValue);
+
+    try {
+
+      String tokenHash = hasher.hash(tokenValue);
+
+      return repository.delete(tokenHash);
+
+    } catch (RuntimeException exception) {
+
+      throw translateOperationFailure(exception);
+    }
+  }
+
   private static void validateUserId(Long userId) {
 
     if (userId == null || userId <= 0) {
 
       throw new IllegalArgumentException("User ID must be a positive integer.");
     }
+  }
+
+  private static void validateTokenFormat(String tokenValue) {
+
+    if (!RefreshTokenGenerator.isValidToken(tokenValue)) {
+
+      throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
+    }
+  }
+
+  private static boolean isValidAt(RefreshTokenMetadata metadata, Instant now) {
+
+    return !metadata.issuedAt().isAfter(now) && now.isBefore(metadata.expiresAt());
   }
 
   private static BusinessException translateOperationFailure(RuntimeException exception) {
