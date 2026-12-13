@@ -21,8 +21,6 @@ and desktop. Japanese is the default UI language. Also support Korean.
 - For routine frontend tasks, edit only the assigned files under `frontend/**`.
   Treat everything outside it as read-only. If a backend change is needed,
   report the required change and why. Leave implementation to the maintainer.
-- Issue #66, commit 1 only, permits creation or modification of
-  `frontend/AGENTS.md` alone. Later tasks follow their own approved scope.
 - These instructions guide agent behavior. They do not enforce filesystem
   access controls. Never read or print `.env` contents or actual secret keys.
 
@@ -32,10 +30,9 @@ and desktop. Japanese is the default UI language. Also support Korean.
   Axios, and ESLint. Check `package.json` for declared dependencies and scripts,
   `package-lock.json` for resolved versions, and the root `.nvmrc` and frontend
   `Dockerfile` for Node.js. Both currently specify Node.js 26.15.0.
-- The selected stack also includes Tailwind CSS, shadcn/ui, Lucide React,
+- FE-01 uses Tailwind CSS, shadcn/ui components, Radix UI, Lucide React,
   Sonner, React Router, TanStack Query, React Hook Form, Zod, i18next, and
-  react-i18next. These are planned at the start of FE-01. Check the manifests
-  before use and add each only within an assigned task.
+  react-i18next. Reuse the shared components and form patterns in [README.md](README.md).
 - Consider Recharts and date-fns only when later features need them. Vitest
   and React Testing Library are planned for future automated tests.
 - Use JavaScript and JSX exclusively. Do not introduce TypeScript or TSX.
@@ -43,7 +40,8 @@ and desktop. Japanese is the default UI language. Also support Korean.
 
 ## Architecture
 
-Use a feature-based architecture. The following tree is a target layout.
+Use `src/features/health/` as the working example of feature-based architecture.
+The target layout below also includes future features.
 Create files and directories only as needed. Avoid empty directories and
 unused boilerplate. Extend the existing React project in place.
 
@@ -120,11 +118,12 @@ behavior. Keep application providers and routing under `src/app/`.
 
 ## Authentication and Security
 
-Verify `SecurityConfig`, `PublicApiEndpoints`, `CsrfController`, `AuthController`,
+Before implementing authentication, verify the latest backend contract on `main`.
+Check request and response DTOs, `SecurityConfig`, `PublicApiEndpoints`, `CsrfController`, `AuthController`,
 and the login and JWT integration tests before changing authentication.
 Preserve backend CSRF protection even for public POST endpoints.
 
-### Current login flow
+### Planned frontend login flow
 
 1. Call `GET /api/auth/csrf`. Read `headerName` and `token` from the JSON body.
    Let the browser retain the corresponding cookie.
@@ -144,8 +143,8 @@ Preserve backend CSRF protection even for public POST endpoints.
   Never send credentials to unrelated external origins.
 - The backend sets the refresh token in an HttpOnly cookie. Never try to
   read the raw token in JavaScript or persist a copy in browser storage.
-- The current backend exposes no public refresh or logout API. Do not assume
-  either exists or invent one. Until refresh support is available, a full
+- Verify refresh and logout endpoints against current controllers and tests
+  on `main`. Never assume or invent either API. Without refresh support, a full
   reload may require another login. Keep access tokens in memory even then.
 - Route guards improve user experience. The backend must enforce authorization
   on every protected operation. Authentication alone grants no company,
@@ -179,10 +178,10 @@ and decoration. A later issue will define the detailed design system.
   the Compose project name `sisa_final_project`. Avoid port, network, volume,
   and container conflicts.
 - Prefer an independent Vite development server on an available port with a
-  same-origin development proxy to the existing backend. The initial Vite
-  configuration has no proxy. Check the running environment before choosing
-  a target. Nginx forwards `/api/` and maps `/api/health` to `/actuator/health`.
-  Preserve that mapping when testing health through a direct backend proxy.
+  same-origin proxy. Vite forwards `/api/` to the existing Nginx at
+  `http://127.0.0.1:28080` by default. Set `DEV_API_PROXY_TARGET` only for a
+  different trusted Nginx address. Preserve the Nginx mapping from
+  `/api/health` to `/actuator/health`.
 
 ## Git Workflow
 
