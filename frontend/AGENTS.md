@@ -167,7 +167,22 @@ clear visual hierarchy, and reusable common components. Associate labels
 with form controls, support keyboard navigation, and keep focus visible.
 Make workflows responsive and usable on mobile. Show actionable errors,
 loading feedback, and meaningful empty states. Avoid unnecessary animation
-and decoration. A later issue will define the detailed design system.
+and decoration.
+
+- Reuse the blue and zinc light theme, semantic CSS variables in `src/index.css`,
+  and existing shadcn/ui components. Avoid repeated hex values in features.
+  Pair status colors with text or icons. Check Japanese and Korean wrapping,
+  keyboard focus, and touch targets on narrow screens.
+- Use PublicLayout and AppLayout as separate layout routes. Keep one main
+  landmark and preserve the skip link. Compose AuthLayout inside a public
+  page. Use PageHeader on application pages. Both supply the page heading.
+- Pass one navigation array to AppLayout for the desktop sidebar and mobile
+  drawer. Use unique paths to implemented routes only. Hidden links never
+  replace backend authorization.
+- Keep the media query in MobileNavigation synchronized with Tailwind's
+  `lg` breakpoint (64rem). Preserve Radix Dialog naming, focus trapping,
+  Escape handling, focus restoration, and background scroll locking.
+  Verify cleanup on route changes and when switching to desktop.
 
 ## Parallel Development
 
