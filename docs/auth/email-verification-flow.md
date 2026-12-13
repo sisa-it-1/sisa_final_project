@@ -1558,7 +1558,7 @@ Issue #48では以下の機能を実装対象外とする。
 | API単位のRate Limiting | #54で実装済み |
 | 未認証アカウントの安全な復旧             | 未実装          |
 | メールアドレス・パスワードによるログイン | #62で実装済み |
-| JWT Access Token | #56で内部基盤実装済み（Filter未実装） |
+| JWT Access Token | #56で内部基盤、#64で認証Filter実装済み |
 | Redis Refresh Token | #60で内部基盤実装済み（公開更新API未実装） |
 | Refresh Token Rotation                   | 未実装          |
 | ログアウト                               | 未実装          |
@@ -1715,3 +1715,5 @@ Issue #48では以下の機能を実装対象外とする。
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
 Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
+
+<!-- issue64-docs:v1 -->

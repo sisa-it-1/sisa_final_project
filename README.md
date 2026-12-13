@@ -646,6 +646,101 @@ cd backend
 
 #### 最新のテスト実行結果
 
+Issue #64のJWT認証・会員情報取得API実装後のバックエンド全体のローカルGradle XML集計結果です（Commit `2b23fc5`）。PRのCI結果とは区別します。
+
+```bash
+cd backend
+./gradlew spotlessCheck
+./gradlew clean build jacocoTestReport
+```
+
+| 項目 | 結果 |
+| --- | --- |
+| Test classes | 77 |
+| Total | 1385 |
+| Passed | 1385 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| 成功率 | 100.00% |
+| Issue #62との差 | +148 |
+
+主な認証・回帰テスト：
+
+| テストクラス | 成功 / 全体 |
+| --- | --- |
+| AuthenticatedUserTest | 24 / 24 |
+| BearerTokenResolverTest | 49 / 49 |
+| AuthenticatedUserServiceTest | 14 / 14 |
+| JwtAuthenticationFilterTest | 17 / 17 |
+| SecurityConfigTest | 47 / 47 |
+| MeControllerTest | 9 / 9 |
+| JwtAuthenticationIntegrationTest | 13 / 13 |
+| JwtAuthenticationFailureIntegrationTest | 1 / 1 |
+| SignupIntegrationTest | 7 / 7 |
+| AuthControllerTest | 66 / 66 |
+| LoginControllerTest | 14 / 14 |
+| CsrfControllerTest | 6 / 6 |
+| AuthRateLimitFilterTest | 18 / 18 |
+| AuthRateLimitIntegrationTest | 30 / 30 |
+| AuthRateLimitRedisFailureIntegrationTest | 1 / 1 |
+| LoginIntegrationTest | 18 / 18 |
+
+#### 最新のコードカバレッジ（Issue #64）
+
+| 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
+| --- | --- | --- | --- | --- |
+| Instruction | 5408 | 5533 | 125 | 97.74% |
+| Branch | 517 | 545 | 28 | 94.86% |
+| Line | 1248 | 1280 | 32 | 97.50% |
+| Complexity | 544 | 574 | 30 | 94.77% |
+| Method | 291 | 293 | 2 | 99.32% |
+| Class | 97 | 97 | 0 | 100.00% |
+
+認証関連パッケージの計測結果：
+
+| パッケージ | Instruction | Branch |
+| --- | --- | --- |
+| com.sisa.domain.auth.dto.request | 97.33% | 100.00% |
+| com.sisa.global.error | 88.81% | 63.16% |
+| com.sisa.global.mail.service | 100.00% | N/A |
+| com.sisa.domain.auth.token | 97.42% | 100.00% |
+| com.sisa.domain.auth.ratelimit | 96.22% | 100.00% |
+| com.sisa.global.common.entity | 100.00% | N/A |
+| com.sisa.global.security | 99.11% | 92.22% |
+| com.sisa.global.mail.config | 100.00% | N/A |
+| com.sisa.domain.auth.entity | 100.00% | N/A |
+| com.sisa.global.config | 100.00% | N/A |
+| com.sisa.domain.auth.dto.response | 100.00% | N/A |
+| com.sisa.domain.auth.config | 100.00% | 100.00% |
+| com.sisa.domain.auth.repository | 99.15% | 98.92% |
+| com.sisa.domain.auth.service | 99.86% | 98.47% |
+| com.sisa.domain.auth.error | 97.30% | 50.00% |
+| com.sisa.domain.auth.controller | 100.00% | N/A |
+| com.sisa.domain.auth.jwt | 99.73% | 98.08% |
+| com.sisa.domain.auth.validation | 100.00% | 100.00% |
+| com.sisa.domain.auth.verification | 96.13% | 100.00% |
+| com.sisa.global.mail.error | 100.00% | N/A |
+
+JWT認証関連クラス：
+
+| クラス | Instruction | Branch | Line |
+| --- | --- | --- | --- |
+| AuthenticatedUser | 100.00% | 100.00% | 100.00% |
+| BearerTokenResolver | 100.00% | 96.15% | 100.00% |
+| JwtAuthenticationFilter | 100.00% | 100.00% | 100.00% |
+| SecurityConfig | 100.00% | N/A | 100.00% |
+| PublicApiEndpoints | 100.00% | N/A | 100.00% |
+| AuthenticatedUserService | 100.00% | 100.00% | 100.00% |
+| AuthController | 100.00% | N/A | 100.00% |
+| MeResponse | 100.00% | N/A | 100.00% |
+| JwtTokenProvider | 100.00% | 100.00% | 100.00% |
+| AccessTokenClaimsValidator | 99.47% | 97.73% | 100.00% |
+
+未実行箇所および詳細は [JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) を参照してください。高いカバレッジは脆弱性が存在しないことを保証しません。
+
+#### Issue #62時点のテスト実行記録（履歴）
+
 2026-12-13、Issue #62のLocalログイン実装後のバックエンド全体のローカル計測結果です（Commit `a19214f`）。
 
 ```bash
@@ -686,10 +781,11 @@ RefreshTokenCookieFactoryTest等は複数グループに含まれるため、グ
 | #56 JWT Access Token発行・検証基盤 | 877 | 0 | 100.00% |
 | #60 Redis Refresh Token管理基盤 | 1102 | 0 | 100.00% |
 | #62 メールアドレス・パスワードによるログイン | 1237 | 0 | 100.00% |
+| #64 JWT認証Filter・ログイン会員情報取得API | 1385 | 0 | 100.00% |
 
-Issue #60完了時点との差は+135件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
+Issue #62と#60の差は+135件、Issue #64と#62の差は+148件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
 
-#### コードカバレッジ
+#### Issue #62時点のコードカバレッジ（履歴）
 
 JaCoCoを使用してバックエンドのコードカバレッジを計測します。
 
@@ -1207,7 +1303,7 @@ cd backend
 ### 基本方針
 
 - Spring Securityによるアクセス制御を行う。
-- JWT認証を前提としたステートレスな構成を採用する。
+- JWT Access Tokenによるステートレス認証を行う（Issue #64）。
 - デフォルトのフォームログインを無効にする。
 - HTTP Basic認証を無効にする。
 - デフォルトの認証ユーザー生成を無効にする。
@@ -1222,7 +1318,11 @@ global/security/
 ├── SecurityErrorCode.java
 ├── SecurityErrorResponseWriter.java
 ├── CustomAuthenticationEntryPoint.java
-└── CustomAccessDeniedHandler.java
+├── CustomAccessDeniedHandler.java
+├── AuthenticatedUser.java
+├── BearerTokenResolver.java
+├── PublicApiEndpoints.java
+└── JwtAuthenticationFilter.java
 ```
 
 | クラス                         | 役割                           |
@@ -1232,6 +1332,10 @@ global/security/
 | SecurityErrorResponseWriter    | エラーレスポンスの生成         |
 | CustomAuthenticationEntryPoint | 認証エラーの処理               |
 | CustomAccessDeniedHandler      | アクセス拒否エラーの処理       |
+| AuthenticatedUser | 不変の認証Principal |
+| BearerTokenResolver | Authorization Header解析 |
+| PublicApiEndpoints | 公開APIのMethod・Path管理 |
+| JwtAuthenticationFilter | JWT検証・会員状態確認・SecurityContext設定 |
 
 ### APIアクセス制御
 
@@ -1243,12 +1347,13 @@ global/security/
 | POST   | `/api/auth/verify-email`             | 不要 | 必要                     |
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
 | POST   | `/api/auth/login` | 不要 | 必要 |
+| GET | `/api/auth/me` | 必要 | 不要 |
 | その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
 
 公開APIはHTTPメソッドおよびパスを個別に指定します。
 会員登録、メール認証、再発行、ログインAPIは未認証アクセスを許可しますが、
 POSTでは有効なCSRFトークンが必要です。
-permitAllはCSRF検証を無効化しません。
+permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象外です。保護APIではAuthorization HeaderのBearer Tokenを検証します。
 
 ### 認証・認可エラー
 
@@ -1259,6 +1364,9 @@ RFC 9457に準拠したエラーレスポンスを返却します。
 | ---------------- | ---------------------- |
 | 401 Unauthorized | SECURITY_UNAUTHORIZED  |
 | 403 Forbidden    | SECURITY_ACCESS_DENIED |
+| 401 Unauthorized | AUTH_ACCESS_TOKEN_INVALID |
+| 500 Internal Server Error | AUTH_ACCESS_TOKEN_VALIDATION_FAILED |
+| 500 Internal Server Error | COMMON_INTERNAL_SERVER_ERROR |
 
 レスポンス例：
 
@@ -1268,7 +1376,7 @@ RFC 9457に準拠したエラーレスポンスを返却します。
     "title": "Unauthorized",
     "status": 401,
     "detail": "Authentication is required.",
-    "instance": "/api/users/me",
+    "instance": "/api/auth/me",
     "code": "SECURITY_UNAUTHORIZED"
 }
 ```
@@ -1354,7 +1462,6 @@ Issue #62でLocalログインとIP・メール単位の試行制限を実装済�
 
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
-- JWT認証Filter（Access Token発行・検証基盤はIssue #56で実装済み）
 - Refresh Token更新API、RotationおよびReuse Detection（Redis内部管理基盤はIssue #60で実装済み）
 - ログアウト
 - Google OAuth2 / OIDC認証
@@ -1459,7 +1566,7 @@ Redisによる認証コード管理および認証メール送信処理を
 メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
 認証コード再発行はIssue #52、Rate LimitingはIssue #54、
 JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
-LocalログインはIssue #62で実装済みです。JWT認証Filter、Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
+LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2401,7 +2508,7 @@ Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利�
 - `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
 - 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
 - 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
-- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。Refresh Token更新APIおよびJWT認証Filterは未実装。
+- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。JWT認証FilterはIssue #64で実装済み。Refresh Token更新APIは未実装。
 
 設定：`JWT_ACCESS_TOKEN_SECRET`（Base64、デコード後32バイト以上）。既存のHMAC秘密鍵と共用しない。
 
@@ -2440,10 +2547,33 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-JWT認証Filter・SecurityContextへの登録、`/api/auth/me`、Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント認可は未実装。Access Tokenの発行だけでは保護APIにアクセスできない。RotationとReuse Detection実装前に公開更新APIを提供しない。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
 詳細：[Localログイン設計・実装ガイド](docs/auth/local-login.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
 関連Issue：#62
+
+## JWT認証Filter・ログイン会員情報取得API
+
+Issue #64で `GET /api/auth/me` を実装しました。認証済み会員の現在の情報を返し、同一リクエストでDBを再取得しません。
+
+```http
+GET /api/auth/me
+Authorization: Bearer <access-token>
+```
+
+HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`displayName`、`status` のみです。
+
+- JWT署名・Claims検証後、MySQLで会員の存在・ACTIVE・メール認証済みを毎回確認します。
+- Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal` と `principal.userId()` を使用します。
+- クライアント指定の会員IDを認証情報として信頼しません。テナント・店舗・業務の認可は各ドメインで別途実施します。
+- MySQL障害時はFail Closed。Redis障害のみでは正常なJWT認証を妨げません。
+- Refresh Token更新・Rotation・Reuse Detection・ログアウト等は後続課題です。
+
+詳細：[JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#64
+
+<!-- issue64-docs:v1 -->

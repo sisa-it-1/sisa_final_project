@@ -232,7 +232,7 @@ SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。
 
 ## 12. 制約事項・後続課題
 
-- JWT認証Filter、SecurityContext、保護APIでの会員状態確認。Localログインとその会員状態確認・試行制限はIssue #62で実装済み。
+- JWT認証Filter、SecurityContext、保護APIでの会員状態確認はIssue #64で実装済み。Localログインとその会員状態確認・試行制限はIssue #62で実装済み。
 - Refresh Token更新API、原子的なRotation、Reuse Detection、Family単位の失効および最大セッション期間。
 - ログアウト・全端末失効・本番HTTPS・CookieおよびCSRF方針の追加検証。ログイン時のCookie配送はIssue #62で実装済み。
 - 個別失効は既発行Access Tokenの即時失効を意味しない。検証と削除は独立した処理であり、競合を含めた安全な更新は後続の原子的Rotationで実装する。
@@ -257,3 +257,11 @@ SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。
 Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び出す。`RefreshTokenCookieFactory` はHttpOnly、SameSite=Lax、Path=/api/auth、Secureデフォルトtrue、残存秒数のMax-Ageで配送する。Cookie生成等の失敗時は個別失効を試みる。公開更新API・Rotation・Reuse Detectionは未実装。第11章のIssue #60計測記録は保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
+
+## 15. Issue #64との連携
+
+保護APIのAccess Token認証はRedis Refresh Token管理基盤に依存しない。Opaque Refresh TokenをBearer Access Tokenとして受け付けない。更新API・Rotation・Reuse Detection・Family一括失効は後続課題。
+
+- [JWT認証設計・実装ガイド](jwt-authentication.md)
+
+<!-- issue64-docs:v1 -->
