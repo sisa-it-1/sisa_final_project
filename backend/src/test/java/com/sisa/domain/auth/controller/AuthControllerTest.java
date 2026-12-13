@@ -20,6 +20,7 @@ import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.LoginService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
@@ -92,6 +93,8 @@ class AuthControllerTest {
   @MockitoBean private AuthService authService;
 
   @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private LoginService loginService;
 
   @ParameterizedTest
   @EnumSource(VerificationDeliveryStatus.class)

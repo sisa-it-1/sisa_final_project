@@ -20,6 +20,7 @@ import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.LoginService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.GlobalExceptionHandler;
@@ -71,6 +72,8 @@ class CsrfControllerTest {
   @MockitoBean private AuthService authService;
 
   @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private LoginService loginService;
 
   @Test
   @DisplayName("未認証ユーザーがCSRFトークンを取得できる")

@@ -171,10 +171,10 @@ class RateLimitIdentifierHasherTest {
         .isInstanceOf(NullPointerException.class);
   }
 
-  private static RateLimitIdentifierHasher createHasher(String secret) {
+  private RateLimitIdentifierHasher createHasher(String secret) {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(secret, List.of(), POLICY, POLICY, POLICY);
+        new AuthRateLimitProperties(secret, List.of(), POLICY, POLICY, POLICY, POLICY);
 
     return new RateLimitIdentifierHasher(properties);
   }

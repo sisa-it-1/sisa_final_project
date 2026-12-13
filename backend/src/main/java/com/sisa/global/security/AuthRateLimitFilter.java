@@ -34,6 +34,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
       PathPatternRequestMatcher.withDefaults()
           .matcher(HttpMethod.POST, "/api/auth/resend-verification-code");
 
+  private static final RequestMatcher LOGIN_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login");
+
   private final AuthRateLimitService rateLimitService;
 
   private final ClientIpResolver clientIpResolver;
@@ -91,15 +94,23 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
   private static AuthRateLimitEndpoint resolveEndpoint(HttpServletRequest request) {
 
     if (SIGNUP_MATCHER.matches(request)) {
+
       return AuthRateLimitEndpoint.SIGNUP;
     }
 
     if (VERIFY_EMAIL_MATCHER.matches(request)) {
+
       return AuthRateLimitEndpoint.VERIFY_EMAIL;
     }
 
     if (RESEND_MATCHER.matches(request)) {
+
       return AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE;
+    }
+
+    if (LOGIN_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.LOGIN;
     }
 
     return null;

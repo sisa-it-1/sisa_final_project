@@ -78,8 +78,12 @@ public class AuthRateLimitService {
 
     return switch (endpoint) {
       case SIGNUP -> properties.signup();
+
       case VERIFY_EMAIL -> properties.verifyEmail();
+
       case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode();
+
+      case LOGIN -> properties.login();
     };
   }
 

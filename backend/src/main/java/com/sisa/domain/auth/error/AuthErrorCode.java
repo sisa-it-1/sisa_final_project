@@ -82,7 +82,12 @@ public enum AuthErrorCode implements ErrorCode {
   REFRESH_TOKEN_OPERATION_FAILED(
       HttpStatus.INTERNAL_SERVER_ERROR,
       "AUTH_REFRESH_TOKEN_OPERATION_FAILED",
-      "Refresh token operation failed.");
+      "Refresh token operation failed."),
+
+  LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "AUTH_LOGIN_FAILED", "Invalid email or password."),
+
+  LOGIN_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGIN_OPERATION_FAILED", "Login operation failed.");
 
   private final HttpStatus status;
   private final String code;
