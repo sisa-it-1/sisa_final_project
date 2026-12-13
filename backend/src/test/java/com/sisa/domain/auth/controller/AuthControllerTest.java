@@ -17,9 +17,11 @@ import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
 import com.sisa.domain.auth.service.LoginService;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
@@ -55,7 +57,8 @@ import org.springframework.test.web.servlet.MockMvc;
   GlobalExceptionHandler.class,
   AuthRateLimitConfig.class,
   AuthRateLimitFilter.class,
-  ClientIpResolver.class
+  ClientIpResolver.class,
+  BearerTokenResolver.class
 })
 @DisplayName("会員・認証APIテスト")
 class AuthControllerTest {
@@ -93,6 +96,10 @@ class AuthControllerTest {
   @MockitoBean private AuthService authService;
 
   @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private AuthenticatedUserService authenticatedUserService;
+
+  @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
 
