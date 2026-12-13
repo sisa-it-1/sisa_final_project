@@ -103,7 +103,7 @@ JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
 
 ```mermaid
 flowchart TD
-    A["呼び出し元（将来のログイン処理）"] --> B["issueAccessToken(userId)"]
+    A["呼び出し元（Localログイン処理等）"] --> B["issueAccessToken(userId)"]
     B --> C["正の会員IDを検証"]
     C --> D["UTC時刻を秒単位に正規化・expとUUIDを設定"]
     D --> E["JwtEncoder / HS256"]
@@ -223,11 +223,11 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 12. 制約事項・後続課題
 
-- ログイン、Refresh Token更新API、Rotation、Reuse Detectionおよびログアウト。Redis Refresh Tokenの内部発行・検証・個別失効基盤はIssue #60で実装済み。
+- Refresh Token更新API、Rotation、Reuse Detectionおよびログアウト。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62で実装済み。
 - JWT認証Filter、会員状態確認、SecurityContextおよびテナント・店舗単位の認可。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
-- ログイン固有の試行制限、アカウント列挙対策、安全な所有権回復等。
+- ログインの試行制限はIssue #62で実装済み。アカウント列挙への追加対策、安全な所有権回復等。
 - 機密情報のログ検証は対象コンポーネントのテスト範囲に限定される。
 
 必要なセキュリティ対策が完了するまで開発・テスト環境での利用を前提とする。
@@ -241,3 +241,9 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 - [JWT設定](../../backend/src/main/java/com/sisa/domain/auth/config/)
 - [Authテスト](../../backend/src/test/java/com/sisa/domain/auth/)
 - [README](../../README.md)
+
+## 14. Issue #62との連携
+
+Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証Filterは未実装。第11章はIssue #56時点の計測記録として保持する。
+
+- [Localログイン設計・実装ガイド](local-login.md)

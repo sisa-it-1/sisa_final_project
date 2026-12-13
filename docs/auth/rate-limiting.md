@@ -47,7 +47,7 @@ IPアドレス単位およびメールアドレス単位で
 
 ### 3.2 対象外
 
-- ログインAPI固有のパスワード試行制限
+- ログインAPI固有のパスワード試行制限（Issue #54の対象外、#62で実装済み）
 - JWT Access Token
 - Redis Refresh Token
 - Google OAuth2 / OIDC
@@ -66,6 +66,7 @@ IPアドレス単位およびメールアドレス単位で
 | POST        | /api/auth/signup                   | 10回 / 1分 | 5回 / 10分  |
 | POST        | /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
 | POST        | /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
+| POST | /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -216,6 +217,7 @@ auth:rate-limit:email:{endpoint}:{identifierHash}
 | 会員登録         | signup                   |
 | メール認証       | verify-email             |
 | 認証コード再発行 | resend-verification-code |
+| Localログイン | login |
 
 ### 8.3 Redisデータ
 
@@ -880,7 +882,6 @@ Rate Limitingのみですべての攻撃を
 
 以下の課題については後続対応とする。
 
-- ログインAPI固有の試行制限
 - 分散IPからの大量リクエストへの対策
 - システム全体の認証メール送信数制限
 - 不正登録およびアカウント列挙対策
@@ -924,3 +925,16 @@ Rate Limitingのみですべての攻撃を
 | ---------- | ------------------------------------------------- | --------- |
 | 2026-12-12 | Rate Limiting設計・実装ガイド作成                 | #54       |
 | 2026-12-12 | 実Redis接続障害時の例外処理および回帰テストを反映 | #54       |
+| 2026-12-13 | Localログインへの試行制限適用 | #62 |
+
+## 24. Issue #62：Localログインへの適用
+
+IPは30回/1分、正規化メールは5回/5分。成功・失敗を問わず有効な試行を集計し、成功時に初期化しない。IP制限はCSRF・入力検証より先、メール制限は入力検証後。Redis Lua Script、HMAC-SHA256、Fixed Windowを再利用し、Redis障害時はFail Closedとする。永続的アカウントロックではない。
+
+Key：`auth:rate-limit:ip:login:{identifierHash}` / `auth:rate-limit:email:login:{identifierHash}`。
+
+ログインAPIの実Redis統合テストで成功・失敗の合算、IP・メール制限、並行リクエスト、制限超過時のToken未発行、CSRF・入力不正時のメールカウンター未消費、Redis障害時の503を確認した。
+
+Issue #62のRate Limiting関連テスト：229件成功（9クラス、ローカルXML）。第17章のIssue #54計測値は保持する。
+
+- [Localログイン設計・実装ガイド](local-login.md)
