@@ -9,7 +9,7 @@ export default function NotFoundPage() {
 
   return (
     <main className="relative grid min-h-svh place-items-center bg-zinc-50 px-4 py-20">
-      <LanguageSwitcher />
+      <LanguageSwitcher className="absolute top-4 right-4 sm:top-6 sm:right-6" />
       <div className="max-w-md text-center">
         <p className="text-6xl font-bold tracking-tight sm:text-7xl">404</p>
         <h1 className="mt-5 text-xl font-semibold sm:text-2xl">

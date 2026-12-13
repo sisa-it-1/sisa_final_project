@@ -2,7 +2,18 @@
   "common": {
     "language": "表示言語",
     "languageName": "日本語",
-    "notifications": "通知"
+    "notifications": "通知",
+    "loading": "読み込み中...",
+    "retry": "再試行する",
+    "required": "必須",
+    "error": {
+      "title": "エラーが発生しました",
+      "description": "しばらくしてからもう一度お試しください。"
+    },
+    "empty": {
+      "title": "データがありません",
+      "description": "表示できるデータはまだありません。"
+    }
   },
   "health": {
     "description": "開発環境の動作確認",

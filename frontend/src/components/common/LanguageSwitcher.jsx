@@ -1,15 +1,16 @@
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { languages } from "@/i18n"
 
-export function LanguageSwitcher() {
+export function LanguageSwitcher({ className }) {
   const { t, i18n } = useTranslation()
 
   return (
     <div
       role="group"
       aria-label={t("common.language")}
-      className="absolute top-4 right-4 flex gap-1 rounded-xl border bg-background p-1 sm:top-6 sm:right-6"
+      className={cn("inline-flex w-fit gap-1 rounded-xl border bg-background p-1", className)}
     >
       {languages.map(language => {
         const selected = i18n.resolvedLanguage === language
