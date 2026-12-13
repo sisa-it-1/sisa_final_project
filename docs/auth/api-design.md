@@ -1,13 +1,14 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56
+- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56、#60
 - 関連設計: [会員・認証データベース設計書](database-design.md)
 - 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
 - 関連設計: [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
 - 関連設計: [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 - 関連設計: [JWT Access Token設計・実装ガイド](jwt-access-token.md)
-- 対象: CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤
+- 関連設計: [Refresh Token設計・実装ガイド](refresh-token.md)
+- 対象: CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤、Redis Refresh Token内部基盤
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
@@ -30,8 +31,9 @@ PENDINGからACTIVEへ変更し、
 メール認証完了日時を記録する。
 
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
-未認証アカウントの安全な所有権回復、ログイン、JWT認証Filter、Refresh TokenおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
+未認証アカウントの安全な所有権回復、ログイン、JWT認証Filter、Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
 Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
+Issue #60ではRedis Refresh Tokenの内部発行・検証・個別失効基盤を実装した。公開APIの追加はない。
 
 Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limitingを実装した。
 不正登録対策およびその他の必要なセキュリティ対策が完了するまでは、
@@ -607,6 +609,12 @@ JWT Access Tokenの内部発行・検証、設定値の検証、署名およびC
 
 - [JWT Access Token設計・実装ガイド](jwt-access-token.md)
 
+### Issue #60
+
+RedisによるRefresh Tokenの内部発行・保存・検証・個別失効、TTL管理、Fail Closed、単体・実Redis統合・セキュリティテストを実装した。
+
+- [Refresh Token設計・実装ガイド](refresh-token.md)
+
 ## 13. 関連ソース
 
 - [Authドメイン](../../backend/src/main/java/com/sisa/domain/auth/)
@@ -896,3 +904,29 @@ Bearer形式によるHTTP認証は後続Issueで実装する。発行前の会�
 上記は `BusinessException` に設定されるステータスとコードであり、本IssueではJWT専用HTTPエンドポイントを提供しない。将来のFilterでのHTTP応答およびWWW-Authenticateヘッダーは後続Issueで定義する。
 
 詳細：[JWT Access Token設計・実装ガイド](jwt-access-token.md)
+
+## 18. Redis Refresh Token内部基盤
+
+### 18.1 実装範囲
+
+Issue #60は内部コンポーネントの実装であり、公開API、既存CSRF設定、Rate Limitingおよび既存認証APIのレスポンスは変更しない。
+
+| メソッド | 戻り値 | 内容 |
+| --- | --- | --- |
+| `issueRefreshToken(Long userId)` | `IssuedRefreshToken` | Opaque Tokenを生成し、Hash・Metadata・TTLの保存成功後に原文を返す |
+| `verifyRefreshToken(String tokenValue)` | `VerifiedRefreshToken` | 形式、Redis Key・TTL、Metadataの発行日時・有効期限を検証する |
+| `revokeRefreshToken(String tokenValue)` | `boolean` | 個別Keyを削除する。存在しない場合はfalse |
+
+会員の存在・ACTIVE状態・権限の確認は呼び出し側の責務である。検証と失効は別操作であり、原子的なRotationやReuse Detectionを提供しない。
+
+### 18.2 エラーコード（内部基盤）
+
+| HTTP Status | Error Code | 条件 |
+| ---: | --- | --- |
+| 401 | AUTH_REFRESH_TOKEN_INVALID | 不正形式、未発行、失効、期限切れ、未来の発行日時 |
+| 503 | AUTH_REFRESH_TOKEN_UNAVAILABLE | Redis接続障害・タイムアウト等 |
+| 500 | AUTH_REFRESH_TOKEN_OPERATION_FAILED | 不正なRedisデータ、内部障害、発行試行上限等 |
+
+不正な会員IDでの内部発行呼び出しはIllegalArgumentExceptionとする。上記HTTP StatusはBusinessExceptionのErrorCode定義であり、専用HTTP APIの実行結果ではない。
+
+詳細：[Refresh Token設計・実装ガイド](refresh-token.md)

@@ -223,7 +223,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 12. 制約事項・後続課題
 
-- ログイン・Refresh Token管理、Rotation、Reuse Detectionおよびログアウト。
+- ログイン、Refresh Token更新API、Rotation、Reuse Detectionおよびログアウト。Redis Refresh Tokenの内部発行・検証・個別失効基盤はIssue #60で実装済み。
 - JWT認証Filter、会員状態確認、SecurityContextおよびテナント・店舗単位の認可。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
@@ -235,6 +235,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 ## 13. 関連資料
 
 - [会員・認証API設計書](api-design.md)
+- [Refresh Token設計・実装ガイド](refresh-token.md)
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 - [JWT実装](../../backend/src/main/java/com/sisa/domain/auth/jwt/)
 - [JWT設定](../../backend/src/main/java/com/sisa/domain/auth/config/)
