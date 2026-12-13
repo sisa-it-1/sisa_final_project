@@ -8,11 +8,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.sisa.domain.auth.dto.request.ResendVerificationRequest;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
+import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.error.InitialVerificationCodeUnavailableException;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
@@ -21,6 +24,8 @@ import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -41,16 +46,19 @@ class AuthServiceTest {
 
   @Mock private SignupTransactionService signupTransactionService;
 
-  @Mock private EmailVerificationService emailVerificationService;
+  @Mock
+  private InitialEmailVerificationTransactionService initialEmailVerificationTransactionService;
 
   @Mock private VerificationMailService verificationMailService;
 
   @Mock private EmailVerificationTransactionService emailVerificationTransactionService;
 
+  @Mock private EmailVerificationResendTransactionService emailVerificationResendTransactionService;
+
   @InjectMocks private AuthService authService;
 
   @Test
-  @DisplayName("会員・認証サービス単体テスト")
+  @DisplayName("会員登録後に認証コードを発行してメールを送信する")
   void signsUpAndSendsVerificationEmail() {
 
     SignupRequest request = new SignupRequest("  USER@EXAMPLE.COM  ", RAW_PASSWORD, "  テストユーザー  ");
@@ -64,11 +72,14 @@ class AuthServiceTest {
     assertSignupResponse(response, VerificationDeliveryStatus.SENT);
 
     InOrder order =
-        inOrder(signupTransactionService, emailVerificationService, verificationMailService);
+        inOrder(
+            signupTransactionService,
+            initialEmailVerificationTransactionService,
+            verificationMailService);
 
     order.verify(signupTransactionService).signup(request);
 
-    order.verify(emailVerificationService).issueCode(USER_ID);
+    order.verify(initialEmailVerificationTransactionService).issueCode(USER_ID, EMAIL);
 
     order.verify(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
 
@@ -89,7 +100,7 @@ class AuthServiceTest {
 
     verify(signupTransactionService).signup(request);
 
-    verifyNoInteractions(emailVerificationService, verificationMailService);
+    verifyNoInteractions(initialEmailVerificationTransactionService, verificationMailService);
   }
 
   @Test
@@ -105,7 +116,7 @@ class AuthServiceTest {
 
     assertThatThrownBy(() -> authService.signup(request)).isSameAs(failure);
 
-    verifyNoInteractions(emailVerificationService, verificationMailService);
+    verifyNoInteractions(initialEmailVerificationTransactionService, verificationMailService);
   }
 
   @Test
@@ -116,14 +127,34 @@ class AuthServiceTest {
 
     mockSuccessfulSignup(request);
 
-    when(emailVerificationService.issueCode(USER_ID))
+    when(initialEmailVerificationTransactionService.issueCode(USER_ID, EMAIL))
         .thenThrow(new RedisConnectionFailureException("Redis connection failed."));
 
     SignupResponse response = authService.signup(request);
 
     assertSignupResponse(response, VerificationDeliveryStatus.NOT_SENT);
 
-    verify(emailVerificationService).issueCode(USER_ID);
+    verify(initialEmailVerificationTransactionService).issueCode(USER_ID, EMAIL);
+
+    verifyNoInteractions(verificationMailService);
+  }
+
+  @Test
+  @DisplayName("初回発行が拒否された場合はメールを送信せずNOT_SENTを返す")
+  void returnsNotSentWhenInitialIssuanceIsRejected() {
+
+    SignupRequest request = createSignupRequest();
+
+    mockSuccessfulSignup(request);
+
+    when(initialEmailVerificationTransactionService.issueCode(USER_ID, EMAIL))
+        .thenThrow(new InitialVerificationCodeUnavailableException());
+
+    SignupResponse response = authService.signup(request);
+
+    assertSignupResponse(response, VerificationDeliveryStatus.NOT_SENT);
+
+    verify(initialEmailVerificationTransactionService).issueCode(USER_ID, EMAIL);
 
     verifyNoInteractions(verificationMailService);
   }
@@ -136,14 +167,14 @@ class AuthServiceTest {
 
     mockSuccessfulSignup(request);
 
-    when(emailVerificationService.issueCode(USER_ID))
+    when(initialEmailVerificationTransactionService.issueCode(USER_ID, EMAIL))
         .thenThrow(new QueryTimeoutException("Redis command timed out."));
 
     SignupResponse response = authService.signup(request);
 
     assertSignupResponse(response, VerificationDeliveryStatus.NOT_SENT);
 
-    verify(emailVerificationService).issueCode(USER_ID);
+    verify(initialEmailVerificationTransactionService).issueCode(USER_ID, EMAIL);
 
     verifyNoInteractions(verificationMailService);
   }
@@ -158,7 +189,7 @@ class AuthServiceTest {
 
     IllegalStateException failure = new IllegalStateException("Unexpected code issuance failure.");
 
-    when(emailVerificationService.issueCode(USER_ID)).thenThrow(failure);
+    when(initialEmailVerificationTransactionService.issueCode(USER_ID, EMAIL)).thenThrow(failure);
 
     assertThatThrownBy(() -> authService.signup(request)).isSameAs(failure);
 
@@ -184,11 +215,14 @@ class AuthServiceTest {
     assertSignupResponse(response, VerificationDeliveryStatus.NOT_CONFIRMED);
 
     InOrder order =
-        inOrder(signupTransactionService, emailVerificationService, verificationMailService);
+        inOrder(
+            signupTransactionService,
+            initialEmailVerificationTransactionService,
+            verificationMailService);
 
     order.verify(signupTransactionService).signup(request);
 
-    order.verify(emailVerificationService).issueCode(USER_ID);
+    order.verify(initialEmailVerificationTransactionService).issueCode(USER_ID, EMAIL);
 
     order.verify(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
 
@@ -249,7 +283,9 @@ class AuthServiceTest {
     verify(emailVerificationTransactionService).verifyEmail(request);
 
     verifyNoInteractions(
-        signupTransactionService, emailVerificationService, verificationMailService);
+        signupTransactionService,
+        initialEmailVerificationTransactionService,
+        verificationMailService);
   }
 
   @Test
@@ -265,7 +301,9 @@ class AuthServiceTest {
     assertThatThrownBy(() -> authService.verifyEmail(request)).isSameAs(failure);
 
     verifyNoInteractions(
-        signupTransactionService, emailVerificationService, verificationMailService);
+        signupTransactionService,
+        initialEmailVerificationTransactionService,
+        verificationMailService);
   }
 
   @Test
@@ -281,12 +319,160 @@ class AuthServiceTest {
     assertThatThrownBy(() -> authService.verifyEmail(request)).isSameAs(failure);
 
     verifyNoInteractions(
-        signupTransactionService, emailVerificationService, verificationMailService);
+        signupTransactionService,
+        initialEmailVerificationTransactionService,
+        verificationMailService);
+  }
+
+  @Test
+  @DisplayName("認証コードを再発行してメールを送信する")
+  void resendsAndSendsVerificationEmail() {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    mockSuccessfulResend();
+
+    ResendVerificationResponse response = authService.resendVerificationCode(request);
+
+    assertResendResponse(response, VerificationDeliveryStatus.SENT);
+
+    InOrder order = inOrder(emailVerificationResendTransactionService, verificationMailService);
+
+    order
+        .verify(emailVerificationResendTransactionService)
+        .resendVerificationCode(EMAIL, RAW_PASSWORD);
+
+    order.verify(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
+
+    order.verifyNoMoreInteractions();
+
+    verifyNoInteractions(
+        signupTransactionService,
+        initialEmailVerificationTransactionService,
+        emailVerificationTransactionService);
+  }
+
+  @Test
+  @DisplayName("再発行後のメール送信障害時はNOT_CONFIRMEDを返す")
+  void returnsNotConfirmedWhenResendMailFails() {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    mockSuccessfulResend();
+
+    doThrow(new BusinessException(MailErrorCode.MAIL_SEND_FAILED))
+        .when(verificationMailService)
+        .sendVerificationCode(EMAIL, VERIFICATION_CODE);
+
+    ResendVerificationResponse response = authService.resendVerificationCode(request);
+
+    assertResendResponse(response, VerificationDeliveryStatus.NOT_CONFIRMED);
+
+    verify(emailVerificationResendTransactionService).resendVerificationCode(EMAIL, RAW_PASSWORD);
+
+    verify(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
   }
 
   private SignupRequest createSignupRequest() {
 
     return new SignupRequest(EMAIL, RAW_PASSWORD, DISPLAY_NAME);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AuthErrorCode.class,
+      names = {
+        "VERIFICATION_RESEND_FAILED",
+        "VERIFICATION_RESEND_COOLDOWN",
+        "VERIFICATION_RESEND_LIMIT_EXCEEDED",
+        "VERIFICATION_UNAVAILABLE"
+      })
+  @DisplayName("再発行に失敗した場合はメールを送信しない")
+  void doesNotSendMailWhenResendFails(AuthErrorCode errorCode) {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    BusinessException failure = new BusinessException(errorCode);
+
+    when(emailVerificationResendTransactionService.resendVerificationCode(EMAIL, RAW_PASSWORD))
+        .thenThrow(failure);
+
+    assertThatThrownBy(() -> authService.resendVerificationCode(request)).isSameAs(failure);
+
+    verifyNoInteractions(verificationMailService);
+  }
+
+  @Test
+  @DisplayName("再発行時の内部エラーをそのまま送出する")
+  void propagatesUnexpectedResendFailure() {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    IllegalStateException failure = new IllegalStateException("Unexpected resend failure.");
+
+    when(emailVerificationResendTransactionService.resendVerificationCode(EMAIL, RAW_PASSWORD))
+        .thenThrow(failure);
+
+    assertThatThrownBy(() -> authService.resendVerificationCode(request)).isSameAs(failure);
+
+    verifyNoInteractions(verificationMailService);
+  }
+
+  @Test
+  @DisplayName("再発行メール送信時の内部エラーをそのまま送出する")
+  void propagatesUnexpectedResendMailFailure() {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    mockSuccessfulResend();
+
+    IllegalStateException failure = new IllegalStateException("Unexpected mail delivery failure.");
+
+    doThrow(failure).when(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
+
+    assertThatThrownBy(() -> authService.resendVerificationCode(request)).isSameAs(failure);
+  }
+
+  @Test
+  @DisplayName("メール送信エラー以外のビジネス例外をそのまま送出する")
+  void propagatesOtherResendMailBusinessException() {
+
+    ResendVerificationRequest request = createResendRequest();
+
+    mockSuccessfulResend();
+
+    BusinessException failure = new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
+
+    doThrow(failure).when(verificationMailService).sendVerificationCode(EMAIL, VERIFICATION_CODE);
+
+    assertThatThrownBy(() -> authService.resendVerificationCode(request)).isSameAs(failure);
+  }
+
+  private ResendVerificationRequest createResendRequest() {
+
+    return new ResendVerificationRequest(EMAIL, RAW_PASSWORD);
+  }
+
+  private void mockSuccessfulResend() {
+
+    ResendVerificationTransactionResult result =
+        new ResendVerificationTransactionResult(
+            USER_ID, EMAIL, UserStatus.PENDING, VERIFICATION_CODE);
+
+    when(emailVerificationResendTransactionService.resendVerificationCode(EMAIL, RAW_PASSWORD))
+        .thenReturn(result);
+  }
+
+  private void assertResendResponse(
+      ResendVerificationResponse response, VerificationDeliveryStatus expectedDeliveryStatus) {
+
+    assertThat(response.userId()).isEqualTo(USER_ID);
+
+    assertThat(response.email()).isEqualTo(EMAIL);
+
+    assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+
+    assertThat(response.verificationDeliveryStatus()).isEqualTo(expectedDeliveryStatus);
   }
 
   private SignupTransactionResult createTransactionResult() {
@@ -301,7 +487,8 @@ class AuthServiceTest {
 
   private void mockSuccessfulCodeIssuance() {
 
-    when(emailVerificationService.issueCode(USER_ID)).thenReturn(VERIFICATION_CODE);
+    when(initialEmailVerificationTransactionService.issueCode(USER_ID, EMAIL))
+        .thenReturn(VERIFICATION_CODE);
   }
 
   private void assertSignupResponse(

@@ -63,6 +63,10 @@ class EmailVerificationIntegrationTest {
   private static final String DISPLAY_NAME = "テストユーザー";
   private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
 
+  private static final String COOLDOWN_KEY_PREFIX = "auth:email-verification:cooldown:";
+
+  private static final String RESEND_COUNT_KEY_PREFIX = "auth:email-verification:resend-count:";
+
   private final String email = "verify-integration-" + UUID.randomUUID() + "@example.com";
 
   @Autowired private AuthService authService;
@@ -103,7 +107,8 @@ class EmailVerificationIntegrationTest {
       return;
     }
 
-    redisTemplate.delete(redisKey());
+    redisTemplate.delete(
+        List.of(redisKey(), COOLDOWN_KEY_PREFIX + userId, RESEND_COUNT_KEY_PREFIX + userId));
 
     jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
 
