@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
+import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.global.error.GlobalExceptionHandler;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -25,19 +27,25 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.TestController.class)
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
   GlobalExceptionHandler.class,
-  SecurityConfigTest.TestController.class
+  SecurityConfigTest.TestController.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class
 })
 @DisplayName("認証・認可基盤テスト")
 class SecurityConfigTest {
@@ -45,6 +53,8 @@ class SecurityConfigTest {
   @Autowired private MockMvc mockMvc;
 
   @Autowired private PasswordEncoder passwordEncoder;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
 
   @Test
   @DisplayName("ヘルスチェックのパスには認証なしでアクセスできる")
@@ -196,43 +206,13 @@ class SecurityConfigTest {
   }
 
   @Test
-  @DisplayName("メール認証APIの公開後も他の認証APIには認証が必要である")
+  @DisplayName("再発行APIの公開後も他の認証APIには認証が必要である")
   void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
 
     mockMvc
-        .perform(post("/api/auth/resend-verification-code").with(csrf().asHeader()))
+        .perform(post("/api/auth/login").with(csrf().asHeader()))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
-  }
-
-  @TestComponent
-  @RestController
-  static class TestController {
-
-    @GetMapping("/actuator/health")
-    public Map<String, String> health() {
-      return Map.of("status", "UP");
-    }
-
-    @GetMapping("/test/security/protected")
-    public String getProtectedResource() {
-      return "OK";
-    }
-
-    @PostMapping("/test/security/protected")
-    public String createProtectedResource() {
-      return "OK";
-    }
-
-    @GetMapping("/test/security/authentication-error")
-    public void authenticationError() {
-      throw new BadCredentialsException("internal-authentication-error");
-    }
-
-    @GetMapping("/test/security/access-denied")
-    public void accessDenied() {
-      throw new AccessDeniedException("internal-access-denied-error");
-    }
   }
 
   @Test
@@ -269,5 +249,81 @@ class SecurityConfigTest {
         .perform(post("/api/auth/link/google").with(csrf().asHeader()))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("未認証ユーザーは有効なCSRFトークンで再発行APIにアクセスできる")
+  void allowsUnauthenticatedResendWithCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/resend-verification-code").with(csrf().asHeader()))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+  }
+
+  @Test
+  @DisplayName("GETメソッドによる再発行APIへの未認証アクセスを拒否する")
+  void rejectsGetResendWithoutAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/resend-verification-code"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがない再発行APIへのアクセスを拒否する")
+  void rejectsResendWithoutCsrfToken() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/resend-verification-code"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンによる再発行APIへのアクセスを拒否する")
+  void rejectsResendWithInvalidCsrfToken() throws Exception {
+
+    mockMvc
+        .perform(
+            post("/api/auth/resend-verification-code").with(csrf().asHeader().useInvalidToken()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @TestComponent
+  @RestController
+  static class TestController {
+
+    @GetMapping("/actuator/health")
+    public Map<String, String> health() {
+      return Map.of("status", "UP");
+    }
+
+    @GetMapping("/test/security/protected")
+    public String getProtectedResource() {
+      return "OK";
+    }
+
+    @PostMapping("/test/security/protected")
+    public String createProtectedResource() {
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/resend-verification-code")
+    public String resendVerificationCode() {
+      return "OK";
+    }
+
+    @GetMapping("/test/security/authentication-error")
+    public void authenticationError() {
+      throw new BadCredentialsException("internal-authentication-error");
+    }
+
+    @GetMapping("/test/security/access-denied")
+    public void accessDenied() {
+      throw new AccessDeniedException("internal-access-denied-error");
+    }
   }
 }

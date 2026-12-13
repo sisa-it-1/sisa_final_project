@@ -105,7 +105,8 @@ class VerificationCodeHasherTest {
 
   private static VerificationCodeHasher createHasher(String secret) {
     EmailVerificationProperties properties =
-        new EmailVerificationProperties(Duration.ofMinutes(5), 5, secret);
+        new EmailVerificationProperties(
+            Duration.ofMinutes(5), 5, secret, Duration.ofSeconds(60), Duration.ofHours(1), 3);
 
     return new VerificationCodeHasher(properties);
   }

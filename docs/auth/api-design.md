@@ -1,11 +1,13 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43、#48
+- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56
 - 関連設計: [会員・認証データベース設計書](database-design.md)
 - 関連設計: [会員登録・メール認証連携設計書](signup-flow.md)
 - 関連設計: [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
-- 対象: CSRFトークン取得、会員登録、認証メール送信、メールアドレス認証および会員有効化
+- 関連設計: [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+- 関連設計: [JWT Access Token設計・実装ガイド](jwt-access-token.md)
+- 対象: CSRFトークン取得、会員登録、メール認証、会員有効化、認証コード再発行・再送信、Rate Limiting、JWT Access Token内部基盤
 - 状態: 実装仕様。実行結果はPRのCIおよびテスト報告を参照すること。
 
 ## 1. 目的と対象範囲
@@ -27,12 +29,12 @@ Issue #48ではメールアドレス認証APIを実装し、
 PENDINGからACTIVEへ変更し、
 メール認証完了日時を記録する。
 
-認証コード再発行・再送信API、
-未認証アカウントの安全な復旧、
-ログイン、JWT、Refresh Tokenおよび
-Google OAuth2 / OIDCについては後続Issueで実装する。
+Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
+未認証アカウントの安全な所有権回復、ログイン、JWT認証Filter、Refresh TokenおよびGoogle OAuth2 / OIDCは後続Issueで実装する。
+Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
 
-不正登録対策およびレート制限が完了するまでは、
+Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limitingを実装した。
+不正登録対策およびその他の必要なセキュリティ対策が完了するまでは、
 開発・テスト環境での利用に限定する。
 
 ## 2. 共通仕様
@@ -44,17 +46,18 @@ Google OAuth2 / OIDCについては後続Issueで実装する。
 | リクエスト        | JSON（POST）                                              |
 | 正常レスポンス    | `application/json`                                        |
 | エラーレスポンス  | `application/problem+json`（RFC 9457）                    |
-| 認証              | 下記2 APIは未認証アクセスを許可                           |
+| 認証              | 下記の公開APIは未認証アクセスを許可                       |
 | CSRF              | CookieCsrfTokenRepository、POSTではCookieとトークンを送信 |
 | DB                | MySQL / InnoDB、Flyway V1                                 |
 
 ## 3. API一覧
 
-| Method | Path                     | 認証 | CSRF検証 | 正常応答    |
-| ------ | ------------------------ | ---- | -------- | ----------- |
-| GET    | `/api/auth/csrf`         | 不要 | 不要     | 200 OK      |
-| POST   | `/api/auth/signup`       | 不要 | 必要     | 201 Created |
-| POST   | `/api/auth/verify-email` | 不要 | 必要     | 200 OK      |
+| Method | Path                                 | 認証 | CSRF検証 | 正常応答    |
+| ------ | ------------------------------------ | ---- | -------- | ----------- |
+| GET    | `/api/auth/csrf`                     | 不要 | 不要     | 200 OK      |
+| POST   | `/api/auth/signup`                   | 不要 | 必要     | 201 Created |
+| POST   | `/api/auth/verify-email`             | 不要 | 必要     | 200 OK      |
+| POST   | `/api/auth/resend-verification-code` | 不要 | 必要     | 200 OK      |
 
 その他のAPIは既存のアクセス制御に従う。
 
@@ -149,11 +152,11 @@ HTTP 201 Created
 
 ### 5.3 メール送信状態
 
-| 値            | 説明                                                                            |
-| ------------- | ------------------------------------------------------------------------------- |
-| SENT          | SMTPによるメール送信処理が正常に完了した                                        |
-| NOT_SENT      | 認証コード発行時のRedis接続障害またはタイムアウトによりメール送信を行っていない |
-| NOT_CONFIRMED | メール送信処理の結果を確認できない                                              |
+| 値            | 説明                                                            |
+| ------------- | --------------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                        |
+| NOT_SENT      | 初回発行拒否、Redis接続障害またはタイムアウトによりメール未送信 |
+| NOT_CONFIRMED | メール送信処理の結果を確認できない                              |
 
 SENTは受信者のメールボックスへの到達を
 保証するものではない。
@@ -166,7 +169,7 @@ NOT_CONFIRMEDの場合、SMTPサーバーがメールを
 
 ### 5.4 外部システム障害時の応答例
 
-Redis接続障害またはタイムアウトの場合：
+初回発行拒否、Redis接続障害またはタイムアウトの場合：
 
 HTTP 201 Created
 
@@ -213,9 +216,7 @@ verificationDeliveryStatusを基準に判定する。
 登録済みメールアドレスで再登録を行うと、
 409 Conflictが返却される。
 
-認証コード入力画面、認証APIとの連携および
-認証コード再送信操作については、
-後続Issueの実装に合わせて対応する。
+認証コード再発行操作はIssue #52のAPIを利用する。画面実装は後続課題とする。
 
 ## 6. 処理フローとトランザクション
 
@@ -226,6 +227,7 @@ sequenceDiagram
     participant A as AuthController
     participant B as AuthService
     participant T as SignupTransactionService
+    participant I as InitialEmailVerificationTransactionService
     participant D as MySQL
     participant V as EmailVerificationService
     participant R as Redis
@@ -234,71 +236,87 @@ sequenceDiagram
 
     C->>S: GET /api/auth/csrf
     S-->>C: Cookie and JSON token
-
     C->>S: POST /api/auth/signup
     S->>A: CSRF verification OK
     A->>A: Bean Validation
     A->>B: signup(request)
-
     B->>T: signup(request)
     T->>D: Begin transaction
     T->>D: Check duplicate email
-
     alt Duplicate or database failure
         T->>D: Rollback
         T-->>B: Exception
         B-->>A: Exception
         A-->>C: 409 or 500
-
-    else Database registration succeeds
+    else Registration succeeds
         T->>T: Encode password
-        T->>D: Insert users
-        T->>D: Insert local_credentials
+        T->>D: Insert users and local_credentials
         T->>D: Commit
         T-->>B: SignupTransactionResult
-
-        B->>V: issueCode(userId)
-        V->>R: Save HMAC and TTL
-
-        alt Redis connection failure or timeout
-            V-->>B: Exception
+        B->>I: issueCode(userId, email)
+        I->>D: Begin new transaction / SELECT FOR UPDATE
+        I->>I: Check user ID and PENDING status
+        alt Invalid user state
+            I->>D: Rollback
+            I-->>B: InitialVerificationCodeUnavailableException
             B->>B: NOT_SENT
-
-        else Code issued
-            R-->>V: Success
-            V-->>B: Verification code
-
-            B->>M: sendVerificationCode(email, code)
-            M->>P: SMTP send
-
-            alt Mail delivery failure
-                M-->>B: MAIL_SEND_FAILED
-                B->>B: NOT_CONFIRMED
-
-            else SMTP send succeeds
-                M-->>B: Success
-                B->>B: SENT
+        else Valid PENDING user
+            I->>V: issueCode(userId)
+            V->>V: Generate code and calculate HMAC
+            V->>R: Execute initial issue Lua Script
+            alt Existing verification or restriction data
+                R-->>V: Initial issue rejected
+                V-->>I: InitialVerificationCodeUnavailableException
+                I->>D: Rollback
+                I-->>B: InitialVerificationCodeUnavailableException
+                B->>B: NOT_SENT
+            else Redis connection failure or timeout
+                R-->>V: Infrastructure exception
+                V-->>I: Exception
+                I->>D: Rollback
+                I-->>B: Exception
+                B->>B: NOT_SENT
+            else Code issued
+                R-->>V: HMAC, attempts, TTL and cooldown saved
+                V-->>I: Verification code
+                I->>D: Commit
+                alt Transaction failure
+                    I-->>B: Exception
+                    Note over B,R: Redis updates are not automatically rolled back
+                    B-->>A: Exception
+                    A-->>C: 500
+                else Transaction completes
+                    I-->>B: Verification code
+                    Note over B,P: SMTP outside MySQL transaction
+                    B->>M: sendVerificationCode(email, code)
+                    M->>P: SMTP send
+                    alt MAIL_SEND_FAILED
+                        M-->>B: BusinessException
+                        B->>B: NOT_CONFIRMED
+                    else SMTP succeeds
+                        M-->>B: Success
+                        B->>B: SENT
+                    end
+                end
             end
         end
-
-        B-->>A: SignupResponse
-        A-->>C: 201 Created
+        opt No unhandled exception
+            B-->>A: SignupResponse
+            A-->>C: 201 Created
+        end
     end
 ```
 
 ### 6.1 トランザクション境界
 
-SignupTransactionService.signup()の
-同一トランザクション内でusersとlocal_credentialsを保存する。
-
-認証情報の保存に失敗した場合は、
-会員情報もロールバックする。
-
-AuthService.signup()にはPropagation.NEVERを設定し、
-既存のトランザクション内での実行を禁止する。
-
-SignupTransactionService.signup()が正常に返却された後、
-RedisおよびSMTPへのアクセスを実行する。
+SignupTransactionServiceでusersとlocal_credentialsを同一トランザクションに保存する。
+会員登録のコミット完了後、InitialEmailVerificationTransactionServiceで独立した
+トランザクションを開始し、対象会員の悲観的ロックを取得する。
+会員IDおよびPENDING状態を確認し、ロック保持中にRedisへ初回認証情報を保存する。
+関連Redis Keyが存在する場合は初回発行を拒否し、既存情報を上書きしない。
+初回発行トランザクションが正常に終了した後にSMTP送信を行う。
+AuthServiceにはPropagation.NEVERを設定し、既存トランザクション内からの呼び出しを禁止する。
+MySQLのロールバックによってRedis更新を自動的に取り消すことはできない。
 
 ### 6.2 メールアドレスの一意性
 
@@ -314,8 +332,8 @@ AUTH_EMAIL_ALREADY_EXISTSに変換する。
 
 ### 6.3 外部システム障害
 
-RedisConnectionFailureExceptionおよび
-QueryTimeoutExceptionはNOT_SENTに変換する。
+会員登録時の初回発行拒否、RedisConnectionFailureExceptionおよびQueryTimeoutExceptionはNOT_SENTに変換する。
+再発行時のRedis接続障害およびタイムアウトはHTTP 503に変換する。
 
 MAIL_SEND_FAILEDを持つBusinessExceptionは
 NOT_CONFIRMEDに変換する。
@@ -328,20 +346,29 @@ MySQLのコミット後に外部システム障害が発生しても、
 詳細については
 [会員登録・メール認証連携設計書](signup-flow.md)を参照する。
 
+Issue #54では業務処理前にRate Limitingを確認する。
+通信障害時は503 / AUTH_RATE_LIMIT_UNAVAILABLEを返し、AuthServiceを実行しない。
+これは会員登録コミット後のメール認証コード発行障害とは異なる。
+
 ## 7. エラーレスポンス
 
-| HTTP | code                                | 条件                                                           |
-| ---- | ----------------------------------- | -------------------------------------------------------------- |
-| 400  | COMMON_VALIDATION_FAILED            | リクエストの入力値が不正                                       |
-| 400  | COMMON_MALFORMED_JSON               | JSONの構文等が不正                                             |
-| 403  | SECURITY_ACCESS_DENIED              | CSRFトークンがない、または不正                                 |
-| 409  | AUTH_EMAIL_ALREADY_EXISTS           | メールアドレスが登録済み、または同時登録による対象一意制約違反 |
-| 500  | COMMON_INTERNAL_SERVER_ERROR        | 想定外の内部エラー                                             |
-| 400  | AUTH_EMAIL_VERIFICATION_FAILED      | 会員情報、パスワードまたは会員状態が不正                       |
-| 400  | AUTH_VERIFICATION_CODE_INVALID      | 認証コード不一致                                               |
-| 400  | AUTH_VERIFICATION_CODE_EXPIRED      | 認証コード期限切れまたは未発行                                 |
-| 429  | AUTH_VERIFICATION_ATTEMPTS_EXCEEDED | 認証失敗回数の上限到達                                         |
-| 503  | AUTH_VERIFICATION_UNAVAILABLE       | Redis接続障害またはタイムアウト                                |
+| HTTP | code                                    | 条件                                                           |
+| ---- | --------------------------------------- | -------------------------------------------------------------- |
+| 400  | COMMON_VALIDATION_FAILED                | リクエストの入力値が不正                                       |
+| 400  | COMMON_MALFORMED_JSON                   | JSONの構文等が不正                                             |
+| 403  | SECURITY_ACCESS_DENIED                  | CSRFトークンがない、または不正                                 |
+| 409  | AUTH_EMAIL_ALREADY_EXISTS               | メールアドレスが登録済み、または同時登録による対象一意制約違反 |
+| 500  | COMMON_INTERNAL_SERVER_ERROR            | 想定外の内部エラー                                             |
+| 400  | AUTH_EMAIL_VERIFICATION_FAILED          | 会員情報、パスワードまたは会員状態が不正                       |
+| 400  | AUTH_VERIFICATION_CODE_INVALID          | 認証コード不一致                                               |
+| 400  | AUTH_VERIFICATION_CODE_EXPIRED          | 認証コード期限切れまたは未発行                                 |
+| 429  | AUTH_VERIFICATION_ATTEMPTS_EXCEEDED     | 認証失敗回数の上限到達                                         |
+| 503  | AUTH_VERIFICATION_UNAVAILABLE           | Redis接続障害またはタイムアウト                                |
+| 400  | AUTH_VERIFICATION_RESEND_FAILED         | 会員情報・状態・認証情報・パスワード不正                       |
+| 429  | AUTH_VERIFICATION_RESEND_COOLDOWN       | 再発行間隔制限                                                 |
+| 429  | AUTH_VERIFICATION_RESEND_LIMIT_EXCEEDED | 再発行回数制限                                                 |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメールアドレス単位のリクエスト制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
 
 例: HTTP 409 Conflict
 
@@ -371,13 +398,13 @@ DBコミット後のエラーでは会員情報が既に登録されている
 
 ## 8. データベースへの反映
 
-| 保存先            | 正常登録時                                      |
-| ----------------- | ----------------------------------------------- |
-| users             | 1件追加。status=PENDING、email_verified_at=NULL |
-| local_credentials | 1件追加。BCryptハッシュを保存                   |
-| oauth_accounts    | 追加なし                                        |
-| Redis             | auth:email-verification:{userId}を追加          |
-| SMTP              | 登録されたメールアドレスへの認証メール送信      |
+| 保存先            | 正常登録時                                                                 |
+| ----------------- | -------------------------------------------------------------------------- |
+| users             | 1件追加。status=PENDING、email_verified_at=NULL                            |
+| local_credentials | 1件追加。BCryptハッシュを保存                                              |
+| oauth_accounts    | 追加なし                                                                   |
+| Redis             | 認証情報HashおよびCooldown Keyを追加（再発行回数は初回発行では加算しない） |
+| SMTP              | 登録されたメールアドレスへの認証メール送信                                 |
 
 Redisには認証コードのHMACと認証失敗回数を保存する。
 
@@ -389,28 +416,35 @@ Redisには認証コードのHMACと認証失敗回数を保存する。
 
 ## 9. クラス構成
 
-| クラス                              | 役割                                           |
-| ----------------------------------- | ---------------------------------------------- |
-| AuthController                      | HTTPリクエスト受付、入力値検証、レスポンス返却 |
-| AuthService                         | 会員登録およびメールアドレス認証の処理制御     |
-| SignupTransactionService            | 会員情報とローカル認証情報のDB保存             |
-| SignupTransactionResult             | DB保存処理の内部結果                           |
-| SignupRequest                       | 会員登録リクエストDTO                          |
-| SignupResponse                      | メール送信状態を含むAPIレスポンスDTO           |
-| AuthErrorCode                       | 認証ドメイン固有エラー                         |
-| EmailVerificationService            | 認証コードの発行および検証                     |
-| VerificationMailService             | 認証メールの構成および送信                     |
-| VerificationDeliveryStatus          | 認証メール送信状態の定義                       |
-| ValidPassword / PasswordValidator   | パスワード検証                                 |
-| CsrfController                      | CSRFトークン取得API                            |
-| SecurityConfig                      | アクセス制御およびCSRF対策                     |
-| VerifyEmailRequest                  | メール認証リクエストDTO                        |
-| VerifyEmailResponse                 | メール認証成功レスポンスDTO                    |
-| EmailVerificationTransactionService | メール認証および会員有効化トランザクション     |
-| UserRepository                      | 会員取得および悲観的ロック                     |
-| User                                | 会員ステータスおよび認証完了日時の管理         |
+| クラス                                                 | 役割                                           |
+| ------------------------------------------------------ | ---------------------------------------------- |
+| AuthController                                         | HTTPリクエスト受付、入力値検証、レスポンス返却 |
+| AuthService                                            | 会員登録・メール認証・再発行の処理制御         |
+| SignupTransactionService                               | 会員情報とローカル認証情報のDB保存             |
+| SignupTransactionResult                                | DB保存処理の内部結果                           |
+| SignupRequest                                          | 会員登録リクエストDTO                          |
+| SignupResponse                                         | メール送信状態を含むAPIレスポンスDTO           |
+| AuthErrorCode                                          | 認証ドメイン固有エラー                         |
+| EmailVerificationService                               | 認証コードの初回発行、再発行および検証         |
+| VerificationMailService                                | 認証メールの構成および送信                     |
+| VerificationDeliveryStatus                             | 認証メール送信状態の定義                       |
+| ValidPassword / PasswordValidator                      | パスワード検証                                 |
+| CsrfController                                         | CSRFトークン取得API                            |
+| SecurityConfig                                         | アクセス制御およびCSRF対策                     |
+| VerifyEmailRequest                                     | メール認証リクエストDTO                        |
+| VerifyEmailResponse                                    | メール認証成功レスポンスDTO                    |
+| EmailVerificationTransactionService                    | メール認証および会員有効化トランザクション     |
+| UserRepository                                         | 会員取得および悲観的ロック                     |
+| User                                                   | 会員ステータスおよび認証完了日時の管理         |
+| ResendVerificationRequest / ResendVerificationResponse | 再発行API DTO                                  |
+| InitialEmailVerificationTransactionService             | 初回発行トランザクション                       |
+| EmailVerificationResendTransactionService              | 再発行トランザクション                         |
+| ResendVerificationTransactionResult                    | 再発行内部結果                                 |
+| VerificationResendResult                               | Redis再発行結果                                |
 
 ## 10. テスト仕様
+
+Issue #43実装時点のテストケース数：
 
 | テストクラス                 | 件数 | 主な検証対象                                    |
 | ---------------------------- | ---: | ----------------------------------------------- |
@@ -455,6 +489,14 @@ cd backend
 | Errors   |    0 |
 | Skipped  |    0 |
 
+### Issue #52の追加・更新テスト
+
+ResendVerificationRequestTest、EmailVerificationRepositoryTest、EmailVerificationServiceTest、
+InitialEmailVerificationTransactionServiceTest、EmailVerificationResendTransactionServiceTest、
+AuthServiceTest、AuthControllerTest、SecurityConfigTest、EmailVerificationServiceIntegrationTest、
+AuthServiceIntegrationTest、EmailVerificationResendIntegrationTest、SignupIntegrationTest等で検証する。
+最新の実行結果とJaCoCoはGradleレポートおよびCIを参照する。
+
 ## 11. セキュリティおよび後続課題
 
 - メール認証が完了するまで会員をPENDING状態に維持する。
@@ -465,7 +507,9 @@ cd backend
 - 認証コードの最大失敗回数は5回とする。
 - パスワード、認証コード、秘密鍵をAPIレスポンスに含めない。
 - 外部システム障害のログに認証コードや機密情報を出力しない。
-- 認証コードの再送信およびAPI単位のレート制限は後続Issueで実装する。
+- 再発行間隔・回数制限はIssue #52で実装済み。
+- 認証関連APIのIP単位・メールアドレス単位のRate LimitingはIssue #54で実装済み。
+- ログインAPI固有のパスワード試行制限は後続課題である。
 - メールアドレスの存在を409で公開する仕様について、公開前にアカウント列挙対策を行う。
 - 第三者による先行登録を防止するため、メール所有権確認と安全なパスワード設定を結び付ける。
 - 未認証アカウントの再登録・復旧方針を定義する。
@@ -522,9 +566,7 @@ Redisによるメール認証コード管理基盤の実装が完了した。
 
 - [会員登録・メール認証連携設計書](signup-flow.md)
 
-メールアドレス認証API、認証コード再送信API、
-会員ステータスの変更および不正登録対策については、
-後続Issueで実装する。
+メールアドレス認証および会員有効化はIssue #48、認証コード再発行はIssue #52で実装済みである。
 
 ### Issue #48
 
@@ -540,13 +582,30 @@ Redisによるメール認証コード管理基盤の実装が完了した。
 - 認証エラーおよびRedis障害時の処理
 - 単体テスト、APIテストおよび統合テスト
 
-メールアドレス認証APIの実装は完了したが、
-認証コード再発行および安全な復旧機能は
-後続Issueで実装する。
+認証コード再発行はIssue #52で実装済みである。安全なアカウント所有権回復は後続課題である。
 
 詳細：
 
 - [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
+
+### Issue #52
+
+メール認証コード再発行・再送信API、Fixed Window方式の制限、初回発行・メール認証との競合制御、
+RedisおよびSMTP障害処理を実装した。
+
+- [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+
+### Issue #54
+
+IP・メールアドレス単位のRate Limiting、HMAC、Fixed Window、Retry-AfterおよびFail Closedを実装した。
+
+- [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
+
+### Issue #56
+
+JWT Access Tokenの内部発行・検証、設定値の検証、署名およびClaim検証、例外処理、単体・統合テストを実装した。
+
+- [JWT Access Token設計・実装ガイド](jwt-access-token.md)
 
 ## 13. 関連ソース
 
@@ -667,13 +726,12 @@ SUCCESSの場合でもMySQLトランザクションが
 - 入力エラー時は対象フィールドの修正を案内する。
 - 認証コード不一致時は再入力を案内する。
 - 認証コード期限切れまたは上限到達時は、
-  将来的な再発行機能への案内を行う。
+  Issue #52の再発行APIへの案内を行う。
 - CSRFエラー時はCSRF Cookieおよびトークンを確認する。
 - パスワードや認証コードを永続的に保存しない。
 - HTTP 500や通信切断時に無条件で自動再試行しない。
 
-認証コード再発行APIおよびログインAPIは
-後続Issueで実装する。
+ログインAPIおよびトークン発行は後続Issueで実装する。
 
 ### 14.8 制約事項
 
@@ -683,5 +741,158 @@ MySQLの会員状態変更は独立した処理である。
 MySQLがロールバックされた場合でも、
 Redisで消費された認証コードは復元されない。
 
-この状態からの安全な復旧処理は
-後続Issueで実装する。
+Issue #52で認証コード再発行・再送信APIを実装した。
+会員がPENDING状態で、登録時のパスワードおよび再発行制限の条件を満たす場合は、
+新しい認証コードを取得できる。消費済みコードの自動復元は行わない。
+第三者による先行登録に対する安全な所有権回復は後続課題とする。
+
+## 15. メール認証コード再発行API
+
+### 15.1 リクエスト
+
+POST `/api/auth/resend-verification-code`
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!"
+}
+```
+
+ログイン不要。CSRF Cookieおよび有効なCSRFトークンが必要である。
+
+### 15.2 入力値検証
+
+| フィールド | 必須 | 制約                                                                                            |
+| ---------- | ---- | ----------------------------------------------------------------------------------------------- |
+| email      | 必須 | 正規化後のメール形式、ASCII（0x21–0x7E）、最大254文字                                           |
+| password   | 必須 | ValidPassword（8コードポイント以上、UTF-8で72バイト以下、空白のみ・NUL・不正なUTF-8表現は不可） |
+
+メールアドレスはUser.normalizeEmail()で正規化する。パスワードは変更しない。
+
+### 15.3 正常応答
+
+HTTP 200 OK
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
+}
+```
+
+PENDING会員のみが対象であり、パスワードの照合を行う。再発行によって会員をACTIVEに変更しない。
+SMTP送信障害時はHTTP 200 / NOT_CONFIRMEDを返却し、Redis情報を維持する。
+SENTはSMTP処理成功を示し、最終配送を保証しない。NOT_SENTは会員登録APIの状態である。
+パスワード、認証コード、HMAC、Access TokenおよびRefresh Tokenは返却しない。
+
+### 15.4 再発行制限
+
+| 項目           | 内容                      |
+| -------------- | ------------------------- |
+| 再発行間隔     | 60秒                      |
+| 制限期間       | 最初の再発行成功から1時間 |
+| 最大再発行回数 | 3回                       |
+| 制限方式       | Fixed Window              |
+
+初回発行は間隔制限のみ設定し、再発行回数には含めない。
+再発行成功時には旧コードを無効化し、失敗回数とコードTTLを初期化する。
+再発行拒否時は既存情報およびTTLを変更しない。
+
+### 15.5 エラー応答
+
+| HTTP Status | Error Code                              | 条件                                                   |
+| ----------: | --------------------------------------- | ------------------------------------------------------ |
+|         400 | AUTH_VERIFICATION_RESEND_FAILED         | 会員なし、対象外の状態、認証情報なし、パスワード不一致 |
+|         400 | COMMON_VALIDATION_FAILED                | 入力値不正                                             |
+|         400 | COMMON_MALFORMED_JSON                   | JSON不正                                               |
+|         403 | SECURITY_ACCESS_DENIED                  | CSRF検証失敗                                           |
+|         429 | AUTH_VERIFICATION_RESEND_COOLDOWN       | 間隔制限                                               |
+|         429 | AUTH_VERIFICATION_RESEND_LIMIT_EXCEEDED | 回数制限                                               |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメール単位の制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
+|         503 | AUTH_VERIFICATION_UNAVAILABLE           | Redis接続障害・タイムアウト                            |
+|         500 | COMMON_INTERNAL_SERVER_ERROR            | 想定外の内部エラー                                     |
+
+### 15.6 クライアント側の処理方針
+
+- 期限切れや認証失敗回数上限到達時に再発行を案内する。
+- HTTP 429はエラーコードに応じて案内を区別する。
+- SMTP送信結果はverificationDeliveryStatusで判定する。
+- 通信障害時に無条件で自動再試行しない。
+- パスワードと認証コードを永続的に保存しない。
+- 既存の再発行間隔・回数制限ではRetry-Afterを提供しない。
+- Issue #54のAUTH_RATE_LIMIT_EXCEEDEDではRetry-Afterを提供する。
+
+詳細：[メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+
+## 16. 認証関連API Rate Limiting
+
+### 16.1 制限設定
+
+| Endpoint | IP単位 | メールアドレス単位 |
+| --- | --- | --- |
+| POST /api/auth/signup | 10回 / 1分 | 5回 / 10分 |
+| POST /api/auth/verify-email | 30回 / 1分 | 10回 / 10分 |
+| POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分 |
+
+### 16.2 処理順序
+
+IP制限 → CSRF → JSON解析・Bean Validation → メール制限 → AuthService。
+
+### 16.3 エラーレスポンス
+
+| HTTP | Error Code | 内容 |
+| --- | --- | --- |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IPまたはメール単位の制限超過 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE | Rate Limiting基盤の通信障害 |
+| 500 | COMMON_INTERNAL_SERVER_ERROR | 不正なRedisデータ・Luaエラー・その他の内部エラー |
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/problem+json
+Retry-After: 45
+```
+
+```json
+{
+  "type": "about:blank",
+  "title": "Too Many Requests",
+  "status": 429,
+  "detail": "Too many requests. Please try again later.",
+  "instance": "/api/auth/signup",
+  "code": "AUTH_RATE_LIMIT_EXCEEDED"
+}
+```
+
+Retry-Afterは残りミリ秒を秒単位へ切り上げた値である。
+既存の認証コード失敗回数、再発行間隔・回数制限にはRetry-Afterを設定しない。
+503および500でも認証処理を許可しない。
+
+詳細：[認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
+
+## 17. JWT Access Token内部基盤
+
+### 17.1 実装範囲
+
+Issue #56は内部コンポーネントの実装であり、ログインAPIやJWT認証Filterを追加しない。既存の公開API、CSRF設定、会員登録・メール認証・再発行のレスポンスは変更しない。
+
+| メソッド | 戻り値 | 内容 |
+| --- | --- | --- |
+| `issueAccessToken(Long userId)` | `IssuedAccessToken` | HS256署名済みAccess Tokenの発行 |
+| `verifyAccessToken(String tokenValue)` | `VerifiedAccessToken` | JWT検証および会員ID・JWT ID・発行日時・有効期限の取得 |
+
+Bearer形式によるHTTP認証は後続Issueで実装する。発行前の会員状態確認、検証後の会員存在確認・認可は呼び出し側の責務である。
+
+### 17.2 エラーコード（内部基盤）
+
+| HTTP Status | Error Code | 条件 |
+| ---: | --- | --- |
+| 401 | AUTH_ACCESS_TOKEN_INVALID | null・空白・不正形式・署名不一致・期限切れ・Claim検証失敗等 |
+| 500 | AUTH_ACCESS_TOKEN_VALIDATION_FAILED | 想定外の内部検証処理エラー |
+
+上記は `BusinessException` に設定されるステータスとコードであり、本IssueではJWT専用HTTPエンドポイントを提供しない。将来のFilterでのHTTP応答およびWWW-Authenticateヘッダーは後続Issueで定義する。
+
+詳細：[JWT Access Token設計・実装ガイド](jwt-access-token.md)

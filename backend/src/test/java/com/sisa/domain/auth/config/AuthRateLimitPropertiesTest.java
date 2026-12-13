@@ -1,0 +1,283 @@
+package com.sisa.domain.auth.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+@DisplayName("認証API Rate Limiting設定のバリデーションテスト")
+class AuthRateLimitPropertiesTest {
+
+  private static final String SECRET = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+  private static final LimitPolicy IP_POLICY = new LimitPolicy(10, Duration.ofMinutes(1));
+
+  private static final LimitPolicy EMAIL_POLICY = new LimitPolicy(5, Duration.ofMinutes(10));
+
+  private static final EndpointPolicy ENDPOINT_POLICY = new EndpointPolicy(IP_POLICY, EMAIL_POLICY);
+
+  private static ValidatorFactory validatorFactory;
+
+  private static Validator validator;
+
+  @BeforeAll
+  static void setUp() {
+    validatorFactory = Validation.buildDefaultValidatorFactory();
+
+    validator = validatorFactory.getValidator();
+  }
+
+  @AfterAll
+  static void tearDown() {
+    validatorFactory.close();
+  }
+
+  @Test
+  @DisplayName("正常なRate Limiting設定は許可される")
+  void acceptsValidProperties() {
+
+    AuthRateLimitProperties properties = createProperties();
+
+    assertThat(validator.validate(properties)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {" ", "invalid-secret!", "YWJj"})
+  @DisplayName("不正なHMAC秘密鍵を拒否する")
+  void rejectsInvalidHmacSecret(String secret) {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            secret, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("hmacSecretValid");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  @DisplayName("不正な最大リクエスト回数を拒否する")
+  void rejectsInvalidMaxRequests(int maxRequests) {
+
+    LimitPolicy policy = new LimitPolicy(maxRequests, Duration.ofMinutes(1));
+
+    assertThat(validator.validate(policy))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("maxRequests");
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidWindows")
+  @DisplayName("不正な制限期間を拒否する")
+  void rejectsInvalidWindow(Duration window) {
+
+    LimitPolicy policy = new LimitPolicy(10, window);
+
+    assertThat(validator.validate(policy))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("windowValid");
+  }
+
+  @Test
+  @DisplayName("制限期間が存在しない場合は拒否する")
+  void rejectsNullWindow() {
+
+    LimitPolicy policy = new LimitPolicy(10, null);
+
+    assertThat(validator.validate(policy))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("window");
+  }
+
+  @Test
+  @DisplayName("1ミリ秒の制限期間は許可される")
+  void acceptsMinimumWindow() {
+
+    LimitPolicy policy = new LimitPolicy(1, Duration.ofMillis(1));
+
+    assertThat(validator.validate(policy)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("最大許容範囲の制限期間は許可される")
+  void acceptsMaximumWindow() {
+
+    LimitPolicy policy = new LimitPolicy(10, Duration.ofMillis(9_007_199_254_740_991L));
+
+    assertThat(validator.validate(policy)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("必須のAPI設定が存在しない場合は拒否する")
+  void rejectsMissingEndpointPolicies() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(SECRET, List.of(), null, null, null);
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("signup", "verifyEmail", "resendVerificationCode");
+  }
+
+  @Test
+  @DisplayName("IPまたはEmail制限設定が存在しない場合は拒否する")
+  void rejectsMissingLimitPolicies() {
+
+    EndpointPolicy policy = new EndpointPolicy(null, null);
+
+    assertThat(validator.validate(policy))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("ip", "email");
+  }
+
+  @Test
+  @DisplayName("ネストされた制限設定も検証される")
+  void validatesNestedPolicies() {
+
+    EndpointPolicy invalidPolicy =
+        new EndpointPolicy(new LimitPolicy(0, Duration.ofMinutes(1)), EMAIL_POLICY);
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, List.of(), invalidPolicy, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("signup.ip.maxRequests");
+  }
+
+  @Test
+  @DisplayName("信頼するProxyが未設定の場合は空の一覧を使用する")
+  void usesEmptyTrustedProxiesByDefault() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, null, ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(properties.trustedProxies()).isEmpty();
+
+    assertThat(validator.validate(properties)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("空白のProxy設定を拒否する")
+  void rejectsBlankTrustedProxy() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, List.of(" "), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties)).isNotEmpty();
+  }
+
+  @Test
+  @DisplayName("Proxy一覧は外部から変更されない")
+  void defensivelyCopiesTrustedProxies() {
+
+    List<String> proxies = new ArrayList<>(List.of("192.0.2.10"));
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, proxies, ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    proxies.add("192.0.2.11");
+
+    assertThat(properties.trustedProxies()).containsExactly("192.0.2.10");
+  }
+
+  @Test
+  @DisplayName("HMAC秘密鍵を文字列表現に出力しない")
+  void hidesHmacSecretInToString() {
+
+    AuthRateLimitProperties properties = createProperties();
+
+    assertThat(properties.toString()).contains("hmacSecret=REDACTED").doesNotContain(SECRET);
+  }
+
+  private static AuthRateLimitProperties createProperties() {
+
+    return new AuthRateLimitProperties(
+        SECRET, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+  }
+
+  @Test
+  @DisplayName("31バイトのHMAC秘密鍵を拒否する")
+  void rejectsSecretBelowMinimumLength() {
+
+    String secret = Base64.getEncoder().encodeToString(new byte[31]);
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            secret, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("hmacSecretValid");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {32, 33, 64})
+  @DisplayName("32バイト以上のHMAC秘密鍵は許可される")
+  void acceptsValidHmacSecretLength(int length) {
+
+    String secret = Base64.getEncoder().encodeToString(new byte[length]);
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            secret, List.of(), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThat(validator.validate(properties)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("信頼するProxy一覧を直接変更できない")
+  void preventsModificationOfTrustedProxies() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET, List.of("192.0.2.10"), ENDPOINT_POLICY, ENDPOINT_POLICY, ENDPOINT_POLICY);
+
+    assertThatThrownBy(() -> properties.trustedProxies().add("192.0.2.11"))
+        .isInstanceOf(UnsupportedOperationException.class);
+
+    assertThat(properties.trustedProxies()).containsExactly("192.0.2.10");
+  }
+
+  @Test
+  @DisplayName("最大整数値のリクエスト回数設定を許可する")
+  void acceptsMaximumRequestCount() {
+
+    LimitPolicy policy = new LimitPolicy(Integer.MAX_VALUE, Duration.ofMinutes(1));
+
+    assertThat(validator.validate(policy)).isEmpty();
+  }
+
+  private static Stream<Duration> invalidWindows() {
+
+    return Stream.of(
+        Duration.ZERO,
+        Duration.ofSeconds(-1),
+        Duration.ofNanos(1),
+        Duration.ofNanos(1_500_000),
+        Duration.ofMillis(9_007_199_254_740_992L));
+  }
+}

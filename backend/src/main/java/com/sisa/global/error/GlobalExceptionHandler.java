@@ -1,5 +1,6 @@
 package com.sisa.global.error;
 
+import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.global.security.SecurityErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -20,6 +21,17 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+  @ExceptionHandler(AuthRateLimitExceededException.class)
+  public ResponseEntity<ProblemDetail> handleAuthRateLimitExceededException(
+      AuthRateLimitExceededException exception) {
+
+    ProblemDetail problem = createProblemDetail(exception.getErrorCode());
+
+    return ResponseEntity.status(exception.getErrorCode().getStatus())
+        .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
+        .body(problem);
+  }
 
   @ExceptionHandler(BusinessException.class)
   public ProblemDetail handleBusinessException(BusinessException exception) {

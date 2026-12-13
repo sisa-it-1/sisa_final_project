@@ -56,6 +56,7 @@ import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
@@ -70,6 +71,7 @@ class SignupIntegrationTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
   private static final String VERIFY_EMAIL_URL = "/api/auth/verify-email";
+  private static final String RESEND_URL = "/api/auth/resend-verification-code";
   private static final String MAILPIT_IMAGE = "ghcr.io/axllent/mailpit:v1.33.1";
 
   private static final int SMTP_PORT = 1025;
@@ -80,6 +82,10 @@ class SignupIntegrationTest {
   private static final String MAIL_FROM = "no-reply@example.com";
 
   private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
+
+  private static final String COOLDOWN_KEY_PREFIX = "auth:email-verification:cooldown:";
+
+  private static final String RESEND_COUNT_KEY_PREFIX = "auth:email-verification:resend-count:";
 
   private static final String MAIL_SUBJECT = "【Tsunagu-Work】メールアドレス認証コード";
 
@@ -113,13 +119,18 @@ class SignupIntegrationTest {
   void cleanUp() {
 
     try {
+
       userRepository
           .findByEmail(email)
           .ifPresent(
               user -> {
                 Long userId = user.getId();
 
-                redisTemplate.delete(createRedisKey(userId));
+                redisTemplate.delete(
+                    List.of(
+                        createRedisKey(userId),
+                        COOLDOWN_KEY_PREFIX + userId,
+                        RESEND_COUNT_KEY_PREFIX + userId));
 
                 jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
 
@@ -373,6 +384,128 @@ class SignupIntegrationTest {
     assertThat(findReceivedMails()).extracting(ReceivedMail::id).containsExactly(receivedMail.id());
   }
 
+  @Test
+  @DisplayName("会員登録から認証コード再発行およびメール認証完了まで正常に実行できる")
+  void completesSignupResendAndEmailVerification() throws Exception {
+
+    performSignup(email)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"));
+
+    User pendingUser = userRepository.findByEmail(email).orElseThrow();
+
+    long userId = pendingUser.getId();
+
+    assertPendingUserAndCredential(userId);
+
+    String key = createRedisKey(userId);
+
+    String cooldownKey = COOLDOWN_KEY_PREFIX + userId;
+
+    String countKey = RESEND_COUNT_KEY_PREFIX + userId;
+
+    List<ReceivedMail> initialMails = awaitReceivedMails();
+
+    assertThat(initialMails).hasSize(1);
+
+    ReceivedMail initialMail = initialMails.getFirst();
+
+    String initialCode = extractVerificationCode(initialMail.body());
+
+    assertThat(redisTemplate.opsForHash().get(key, "codeHash"))
+        .isEqualTo(codeHasher.hash(userId, initialCode));
+
+    // 初回発行直後の再発行を拒否する。
+    performResendVerification()
+        .andExpect(status().isTooManyRequests())
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_RESEND_COOLDOWN"));
+
+    assertThat(findReceivedMails()).extracting(ReceivedMail::id).containsExactly(initialMail.id());
+
+    assertThat(redisTemplate.hasKey(countKey)).isFalse();
+
+    // 再発行可能な状態を再現する。
+    redisTemplate.delete(cooldownKey);
+
+    performResendVerification()
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.email").value(email))
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.code").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath());
+
+    List<ReceivedMail> receivedMails = awaitReceivedMails(2);
+
+    assertThat(receivedMails).hasSize(2);
+
+    List<ReceivedMail> newMails =
+        receivedMails.stream().filter(mail -> !mail.id().equals(initialMail.id())).toList();
+
+    assertThat(newMails).hasSize(1);
+
+    ReceivedMail resentMail = newMails.getFirst();
+
+    assertThat(resentMail.from()).isEqualTo(MAIL_FROM);
+
+    assertThat(resentMail.recipients()).containsExactly(email);
+
+    assertThat(resentMail.subject()).isEqualTo(MAIL_SUBJECT);
+
+    String newCode = extractVerificationCode(resentMail.body());
+
+    assertThat(newCode).matches("[0-9]{6}").isNotEqualTo(initialCode);
+
+    assertThat(redisTemplate.opsForHash().entries(key))
+        .hasSize(2)
+        .containsEntry("codeHash", codeHasher.hash(userId, newCode))
+        .containsEntry("attempts", "0");
+
+    assertThat(redisTemplate.opsForValue().get(countKey)).isEqualTo("1");
+
+    assertPendingUserAndCredential(userId);
+
+    // 旧認証コードは使用できない。
+    performEmailVerification(initialCode)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_CODE_INVALID"));
+
+    // 新しい認証コードで会員を有効化する。
+    performEmailVerification(newCode)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andExpect(jsonPath("$.emailVerifiedAt").isNotEmpty());
+
+    User activeUser = userRepository.findById(userId).orElseThrow();
+
+    assertThat(activeUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+    assertThat(activeUser.getEmailVerifiedAt()).isNotNull();
+
+    assertThat(redisTemplate.hasKey(key)).isFalse();
+
+    // ACTIVE会員は再発行できない。
+    performResendVerification()
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_RESEND_FAILED"));
+
+    assertThat(findReceivedMails())
+        .extracting(ReceivedMail::id)
+        .containsExactlyInAnyOrder(initialMail.id(), resentMail.id());
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
+  }
+
   private ResultActions performSignup(String requestedEmail) throws Exception {
 
     String request =
@@ -390,6 +523,113 @@ class SignupIntegrationTest {
             .with(csrf().asHeader())
             .contentType(MediaType.APPLICATION_JSON)
             .content(request));
+  }
+
+  private ResultActions performResendVerification() throws Exception {
+
+    String request =
+        """
+        {
+          "email": "%s",
+          "password": "%s"
+        }
+        """
+            .formatted(email, RAW_PASSWORD);
+
+    return mockMvc.perform(
+        post(RESEND_URL)
+            .with(csrf().asHeader())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(request));
+  }
+
+  @Test
+  @DisplayName("再発行メール送信障害時も新しい認証情報と回数制限を維持する")
+  void preservesResendStateWhenSmtpFails() throws Exception {
+
+    performSignup(email)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("SENT"));
+
+    User user = userRepository.findByEmail(email).orElseThrow();
+
+    long userId = user.getId();
+
+    String key = createRedisKey(userId);
+
+    String cooldownKey = COOLDOWN_KEY_PREFIX + userId;
+
+    String countKey = RESEND_COUNT_KEY_PREFIX + userId;
+
+    List<ReceivedMail> originalMails = awaitReceivedMails();
+
+    assertThat(originalMails).hasSize(1);
+
+    ReceivedMail originalMail = originalMails.getFirst();
+
+    String initialCode = extractVerificationCode(originalMail.body());
+
+    String initialHash = codeHasher.hash(userId, initialCode);
+
+    redisTemplate.delete(cooldownKey);
+
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+
+              throw new MailSendException("Simulated resend SMTP failure.");
+            })
+        .when(javaMailSender)
+        .send(any(MimeMessage.class));
+
+    performResendVerification()
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("NOT_CONFIRMED"))
+        .andExpect(jsonPath("$.verificationCode").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.codeHash").doesNotHaveJsonPath());
+
+    assertPendingUserAndCredential(userId);
+
+    Map<Object, Object> verificationData = redisTemplate.opsForHash().entries(key);
+
+    assertThat(verificationData).hasSize(2).containsEntry("attempts", "0");
+
+    assertThat(verificationData.get("codeHash"))
+        .isInstanceOfSatisfying(
+            String.class,
+            hash -> assertThat(hash).matches("[0-9a-f]{64}").isNotEqualTo(initialHash));
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(300_000L);
+
+    assertThat(redisTemplate.opsForValue().get(countKey)).isEqualTo("1");
+
+    assertThat(redisTemplate.getExpire(countKey, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(3_600_000L);
+
+    assertThat(redisTemplate.opsForValue().get(cooldownKey)).isEqualTo("1");
+
+    assertThat(redisTemplate.getExpire(cooldownKey, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(60_000L);
+
+    // SMTP障害が発生しても再発行間隔制限は維持される。
+    performResendVerification()
+        .andExpect(status().isTooManyRequests())
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_RESEND_COOLDOWN"));
+
+    // SMTP障害が発生しても旧コードは無効である。
+    performEmailVerification(initialCode)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("AUTH_VERIFICATION_CODE_INVALID"));
+
+    assertThat(findReceivedMails()).extracting(ReceivedMail::id).containsExactly(originalMail.id());
+
+    assertPendingUserAndCredential(userId);
   }
 
   private ResultActions performEmailVerification(String verificationCode) throws Exception {
@@ -438,20 +678,26 @@ class SignupIntegrationTest {
 
   private List<ReceivedMail> awaitReceivedMails() throws Exception {
 
+    return awaitReceivedMails(1);
+  }
+
+  private List<ReceivedMail> awaitReceivedMails(int expectedCount) throws Exception {
+
     long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
 
     while (System.nanoTime() < deadline) {
 
       List<ReceivedMail> receivedMails = findReceivedMails();
 
-      if (!receivedMails.isEmpty()) {
+      if (receivedMails.size() >= expectedCount) {
+
         return receivedMails;
       }
 
       Thread.sleep(200);
     }
 
-    throw new AssertionError("No verification email was received by Mailpit.");
+    throw new AssertionError("Expected verification emails were not received by Mailpit.");
   }
 
   private List<ReceivedMail> findReceivedMails() throws Exception {
