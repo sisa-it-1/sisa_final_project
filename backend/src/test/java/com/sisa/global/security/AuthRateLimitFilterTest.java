@@ -19,6 +19,7 @@ import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.LoginService;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.DisplayName;
@@ -67,11 +68,14 @@ class AuthRateLimitFilterTest {
 
   @MockitoBean private AuthRateLimitService authRateLimitService;
 
+  @MockitoBean private LoginService loginService;
+
   @ParameterizedTest
   @CsvSource({
     "/api/auth/signup, SIGNUP",
     "/api/auth/verify-email, VERIFY_EMAIL",
-    "/api/auth/resend-verification-code, RESEND_VERIFICATION_CODE"
+    "/api/auth/resend-verification-code, RESEND_VERIFICATION_CODE",
+    "/api/auth/login, LOGIN"
   })
   @DisplayName("対象の認証APIにIP制限を一度だけ適用する")
   void checksRateLimitOnce(String path, AuthRateLimitEndpoint endpoint) throws Exception {
@@ -82,6 +86,7 @@ class AuthRateLimitFilterTest {
                 .with(
                     request -> {
                       request.setRemoteAddr(CLIENT_IP);
+
                       return request;
                     })
                 .with(csrf())
@@ -91,7 +96,7 @@ class AuthRateLimitFilterTest {
 
     verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
 
-    verifyNoInteractions(authService);
+    verifyNoInteractions(authService, loginService);
   }
 
   @Test

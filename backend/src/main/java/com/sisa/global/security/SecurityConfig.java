@@ -22,6 +22,7 @@ import org.springframework.security.web.csrf.CsrfFilter;
 public class SecurityConfig {
 
   private final CustomAuthenticationEntryPoint authenticationEntryPoint;
+
   private final CustomAccessDeniedHandler accessDeniedHandler;
 
   @Bean
@@ -56,6 +57,8 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/auth/resend-verification-code")
                     .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/login")
+                    .permitAll()
                     .anyRequest()
                     .authenticated());
 
@@ -76,6 +79,7 @@ public class SecurityConfig {
 
   @Bean
   public PasswordEncoder passwordEncoder() {
+
     return PasswordEncoderFactories.createDelegatingPasswordEncoder();
   }
 }

@@ -206,11 +206,11 @@ class SecurityConfigTest {
   }
 
   @Test
-  @DisplayName("再発行APIの公開後も他の認証APIには認証が必要である")
+  @DisplayName("ログインAPIの公開後も更新APIには認証が必要である")
   void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
 
     mockMvc
-        .perform(post("/api/auth/login").with(csrf().asHeader()))
+        .perform(post("/api/auth/refresh").with(csrf().asHeader()))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
   }
@@ -292,6 +292,46 @@ class SecurityConfigTest {
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
   }
 
+  @Test
+  @DisplayName("未認証ユーザーは有効なCSRFトークンでログインAPIにアクセスできる")
+  void allowsUnauthenticatedLoginWithCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login").with(csrf().asHeader()))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがないログインリクエストを拒否する")
+  void rejectsLoginWithoutCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンによるログインを拒否する")
+  void rejectsLoginWithInvalidCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login").with(csrf().asHeader().useInvalidToken()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("GETメソッドによるログインAPIへの未認証アクセスを拒否する")
+  void rejectsGetLoginWithoutAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/login"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
   @TestComponent
   @RestController
   static class TestController {
@@ -324,6 +364,12 @@ class SecurityConfigTest {
     @GetMapping("/test/security/access-denied")
     public void accessDenied() {
       throw new AccessDeniedException("internal-access-denied-error");
+    }
+
+    @PostMapping("/api/auth/login")
+    public String login() {
+
+      return "OK";
     }
   }
 }

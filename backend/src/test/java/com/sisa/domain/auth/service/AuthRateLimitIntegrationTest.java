@@ -122,6 +122,8 @@ class AuthRateLimitIntegrationTest {
 
   @MockitoSpyBean private AuthService authService;
 
+  @MockitoSpyBean private LoginService loginService;
+
   @MockitoSpyBean private AuthRateLimitRepository rateLimitRepository;
 
   @MockitoSpyBean private VerificationMailService verificationMailService;
@@ -219,7 +221,7 @@ class AuthRateLimitIntegrationTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = AuthRateLimitEndpoint.class, names = "LOGIN", mode = EnumSource.Mode.EXCLUDE)
+  @EnumSource(AuthRateLimitEndpoint.class)
   @DisplayName("不正なJSONや入力値ではメールアドレス単位の制限を消費しない")
   void skipsEmailRateLimitForInvalidRequests(AuthRateLimitEndpoint endpoint) throws Exception {
 
@@ -929,12 +931,12 @@ class AuthRateLimitIntegrationTest {
 
   private void assertNoBusinessProcessing() {
 
-    verifyNoInteractions(authService, verificationMailService, javaMailSender);
+    verifyNoInteractions(authService, loginService, verificationMailService, javaMailSender);
   }
 
   private void clearBusinessInvocations() {
 
-    clearInvocations(authService, verificationMailService, javaMailSender);
+    clearInvocations(authService, loginService, verificationMailService, javaMailSender);
   }
 
   private VerificationState verificationState(long userId) {
