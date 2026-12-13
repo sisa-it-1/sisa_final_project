@@ -40,6 +40,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
 
+  private static final String LOGIN_URL = "/api/auth/login";
+
   private final String email = "redis-failure-" + UUID.randomUUID() + "@example.com";
 
   @Autowired private MockMvc mockMvc;
@@ -52,6 +54,10 @@ class AuthRateLimitRedisFailureIntegrationTest {
   @Qualifier("redisContainer") private GenericContainer<?> redis;
 
   @MockitoSpyBean private AuthService authService;
+
+  @MockitoSpyBean private LoginService loginService;
+
+  @MockitoSpyBean private RefreshTokenService refreshTokenService;
 
   @MockitoBean private VerificationMailService verificationMailService;
 
@@ -72,6 +78,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
     assertSignupUnavailable();
 
+    assertLoginUnavailable();
+
     assertNoSideEffects();
 
     // テスト専用Redisコンテナを停止し、接続障害を発生させる。
@@ -80,6 +88,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertThat(redis.isRunning()).isFalse();
 
     assertSignupUnavailable();
+
+    assertLoginUnavailable();
 
     assertNoSideEffects();
   }
@@ -110,9 +120,42 @@ class AuthRateLimitRedisFailureIntegrationTest {
         .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
   }
 
+  private void assertLoginUnavailable() throws Exception {
+
+    String request =
+        """
+        {
+          "email": "%s",
+          "password": "TestPassword123!"
+        }
+        """
+            .formatted(email);
+
+    mockMvc
+        .perform(
+            post(LOGIN_URL)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(jsonPath("$.detail").value("Authentication is temporarily unavailable."))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(
+                        result.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream()
+                            .noneMatch(value -> value.startsWith("refresh_token=")))
+                    .isTrue());
+  }
+
   private void assertNoSideEffects() {
 
-    verifyNoInteractions(authService, verificationMailService);
+    verifyNoInteractions(authService, verificationMailService, loginService, refreshTokenService);
 
     Long userCount =
         jdbcTemplate.queryForObject(
