@@ -89,6 +89,10 @@ app:
     refresh-token:
       ttl: 7d
 
+    login:
+      cookie:
+        secure: true
+
 logging:
   level:
     org.flywaydb: INFO
