@@ -633,7 +633,7 @@ cd backend
 
 #### 最新のテスト実行結果
 
-2026-12-13、Issue #56のJWT Access Token発行・検証基盤実装後のバックエンド全体のローカル計測結果です。
+2026-12-13、Issue #60のRefresh Token管理基盤実装後のバックエンド全体のローカル計測結果です。
 
 ```bash
 cd backend
@@ -641,16 +641,18 @@ cd backend
 ./gradlew clean build jacocoTestReport
 ```
 
-既存の単体・API・Security・MySQL・Redis・Mailpit連携テストに加え、JWT設定値、発行・検証、署名・Payload改ざん、必須Claim、時刻境界、例外・ログおよびSpring Contextのテストを含みます。
+既存の単体・API・Security・MySQL・Redis・Mailpit連携テストとJWT検証に加え、Refresh Tokenの設定・生成・Hash・保存・発行・検証・失効、実Redis、同時実行およびログ保護のテストを含みます。
 
 | 項目 | 結果 |
 | --- | ---: |
-| Total | 877 |
-| Passed | 877 |
+| Total | 1102 |
+| Passed | 1102 |
 | Failures | 0 |
 | Errors | 0 |
 | Skipped | 0 |
 | 成功率 | 100.00% |
+
+Refresh Token関連テスト：225/225件成功（Gradle XMLのテストクラス名から集計）。
 
 ローカルGradle XMLから集計した結果です。PRのCI結果とは区別します。
 
@@ -662,23 +664,24 @@ cd backend
 | #52 認証コード再発行・再送信 | 411 | 0 | 100% |
 | #54 認証関連API Rate Limiting | 681 | 0 | 100% |
 | #56 JWT Access Token発行・検証基盤 | 877 | 0 | 100.00% |
+| #60 Redis Refresh Token管理基盤 | 1102 | 0 | 100.00% |
 
-Issue #54完了時点との差は+196件です。上記はバックエンド全体のローカル計測値であり、JWT単独の追加テスト数ではありません。
+Issue #56完了時点との差は+225件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
 
 #### コードカバレッジ
 
 JaCoCoを使用してバックエンドのコードカバレッジを計測します。
 
-2026-12-13、Issue #56実装後の計測結果：
+2026-12-13、Issue #60実装後の計測結果：
 
 | 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
 | --- | ---: | ---: | ---: | ---: |
-| Instruction Coverage | 3654 | 3726 | 72 | 98.07% |
-| Branch Coverage | 338 | 356 | 18 | 94.94% |
-| Line Coverage | 815 | 835 | 20 | 97.60% |
-| Complexity Coverage | 364 | 384 | 20 | 94.79% |
-| Method Coverage | 196 | 198 | 2 | 98.99% |
-| Class Coverage | 69 | 69 | 0 | 100.00% |
+| Instruction Coverage | 4429 | 4514 | 85 | 98.12% |
+| Branch Coverage | 431 | 450 | 19 | 95.78% |
+| Line Coverage | 998 | 1022 | 24 | 97.65% |
+| Complexity Coverage | 451 | 472 | 21 | 95.55% |
+| Method Coverage | 237 | 239 | 2 | 99.16% |
+| Class Coverage | 78 | 78 | 0 | 100.00% |
 
 認証関連パッケージの主な計測結果：
 
@@ -689,11 +692,12 @@ JaCoCoを使用してバックエンドのコードカバレッジを計測し�
 | com.sisa.domain.auth.dto.request | 96.61% | 100.00% |
 | com.sisa.domain.auth.dto.response | 100.00% | N/A |
 | com.sisa.domain.auth.entity | 100.00% | N/A |
-| com.sisa.domain.auth.error | 96.43% | 50.00% |
+| com.sisa.domain.auth.error | 97.01% | 50.00% |
 | com.sisa.domain.auth.jwt | 99.73% | 98.08% |
 | com.sisa.domain.auth.ratelimit | 96.07% | 100.00% |
-| com.sisa.domain.auth.repository | 100.00% | 100.00% |
-| com.sisa.domain.auth.service | 99.75% | 97.30% |
+| com.sisa.domain.auth.repository | 99.15% | 98.92% |
+| com.sisa.domain.auth.service | 99.81% | 98.15% |
+| com.sisa.domain.auth.token | 96.41% | 100.00% |
 | com.sisa.domain.auth.validation | 100.00% | 100.00% |
 | com.sisa.domain.auth.verification | 96.13% | 100.00% |
 | com.sisa.global.error | 88.81% | 63.16% |
@@ -709,6 +713,20 @@ JWT関連クラスの計測結果：
 | IssuedAccessToken | 100.00% | N/A | 100.00% |
 | VerifiedAccessToken | 100.00% | N/A | 100.00% |
 | AccessTokenClaimsValidator | 99.47% | 97.73% | 100.00% |
+
+Refresh Token関連クラスの計測結果：
+
+| クラス | Instruction | Branch | Line |
+| --- | ---: | ---: | ---: |
+| RefreshTokenConfig | 100.00% | N/A | 100.00% |
+| RefreshTokenProperties | 100.00% | 100.00% | 100.00% |
+| RefreshTokenGenerator | 100.00% | 100.00% | 100.00% |
+| RefreshTokenHasher | 79.41% | 100.00% | 77.78% |
+| RefreshTokenMetadata | 100.00% | 100.00% | 100.00% |
+| RefreshTokenRepository | 97.72% | 97.22% | 97.14% |
+| RefreshTokenService | 100.00% | 100.00% | 100.00% |
+| IssuedRefreshToken | 100.00% | N/A | 100.00% |
+| VerifiedRefreshToken | 100.00% | N/A | 100.00% |
 
 HTMLレポート：`backend/build/reports/jacoco/test/html/index.html`
 
@@ -1295,8 +1313,7 @@ cd backend
 - アカウント列挙への追加対策
 - メールアドレス・パスワードによるログイン
 - JWT認証Filter（Access Token発行・検証基盤はIssue #56で実装済み）
-- RedisによるRefresh Token管理
-- Refresh Token Rotation
+- Refresh Token更新API、RotationおよびReuse Detection（Redis内部管理基盤はIssue #60で実装済み）
 - ログアウト
 - Google OAuth2 / OIDC認証
 - Googleアカウント連携
@@ -1399,8 +1416,8 @@ Redisによる認証コード管理および認証メール送信処理を
 
 メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
 認証コード再発行はIssue #52、Rate LimitingはIssue #54、
-JWT Access Token発行・検証基盤はIssue #56で実装済みです。
-ログイン、JWT認証Filter、Refresh TokenおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
+JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
+ログイン、JWT認証Filter、Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2345,10 +2362,29 @@ Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利�
 - `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
 - 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
 - 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
-- JWTはMySQL・Redisへ保存しない。ログインAPI、Refresh Token、JWT認証Filterは未実装であり、公開APIの追加・変更はない。
+- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。ログインAPI、Refresh Token更新API、JWT認証Filterは未実装であり、公開APIの追加・変更はない。
 
 設定：`JWT_ACCESS_TOKEN_SECRET`（Base64、デコード後32バイト以上）。既存のHMAC秘密鍵と共用しない。
 
 詳細：[JWT Access Token設計・実装ガイド](docs/auth/jwt-access-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
 関連Issue：#56
+
+## Redis Refresh Token管理基盤
+
+Issue #60ではLocalログインおよびGoogle OAuth2 / OIDCから将来共通利用するRefresh Tokenの内部管理基盤を実装しました。
+
+- SecureRandomで32バイトの乱数を生成し、Base64 URL-safe（Paddingなし、43文字）のOpaque Tokenに変換する。
+- SHA-256で64文字の小文字16進数Hashを生成し、原文はRedis・MySQLに保存しない。
+- Redis Keyは `auth:refresh-token:v1:{tokenHash}`。Valueは会員ID、Family ID、発行日時、有効期限のJSONとする。
+- TTLはデフォルト7日、1秒〜7日の整数秒。保存とTTL設定は原子的に行い、既存Keyを上書きしない。
+- `RefreshTokenService.issueRefreshToken(Long)`、`verifyRefreshToken(String)`、`revokeRefreshToken(String)` を提供する。
+- Redis TTLとMetadataの時刻条件を検証し、検証によってTTLを延長しない。Redis障害時はFail Closedとする。
+- 複数の独立したToken Familyを許可する。個別失効はAccess Tokenの即時失効を意味しない。
+- 公開API、Rotation、Reuse Detection、Family単位の一括失効、ログアウトおよびCookieによる配送は後続Issueの対象とする。
+
+設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリは不要です。
+
+詳細：[Refresh Token設計・実装ガイド](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#60
