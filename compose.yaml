@@ -36,7 +36,7 @@ services:
       start_period: 30s
 
   redis:
-    image: redis:8.4.9-alpine
+    image: redis:8.12.1-alpine
     restart: unless-stopped
 
     environment:
