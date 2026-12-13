@@ -1,6 +1,7 @@
 package com.sisa.domain.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
+import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
@@ -71,7 +73,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
       "app.auth.rate-limit.verify-email.ip.max-requests=8",
       "app.auth.rate-limit.verify-email.email.max-requests=8",
       "app.auth.rate-limit.resend-verification-code.ip.max-requests=8",
-      "app.auth.rate-limit.resend-verification-code.email.max-requests=6"
+      "app.auth.rate-limit.resend-verification-code.email.max-requests=6",
+      "app.auth.rate-limit.login.ip.max-requests=30",
+      "app.auth.rate-limit.login.email.max-requests=5"
     })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -215,7 +219,7 @@ class AuthRateLimitIntegrationTest {
   }
 
   @ParameterizedTest
-  @EnumSource(AuthRateLimitEndpoint.class)
+  @EnumSource(value = AuthRateLimitEndpoint.class, names = "LOGIN", mode = EnumSource.Mode.EXCLUDE)
   @DisplayName("不正なJSONや入力値ではメールアドレス単位の制限を消費しない")
   void skipsEmailRateLimitForInvalidRequests(AuthRateLimitEndpoint endpoint) throws Exception {
 
@@ -720,6 +724,76 @@ class AuthRateLimitIntegrationTest {
     assertPendingUser(pending.userId());
   }
 
+  @Test
+  @DisplayName("ログイン時のメールアドレス制限を実Redisで検証する")
+  void limitsLoginAttemptsByNormalizedEmail() {
+
+    AuthRateLimitEndpoint endpoint = AuthRateLimitEndpoint.LOGIN;
+
+    LimitPolicy policy = properties.login().email();
+
+    String key = rateLimitKey(endpoint, RateLimitScope.EMAIL, email);
+
+    String normalizedVariant = "  " + email.toUpperCase(Locale.ROOT) + "  ";
+
+    assertThat(policy.maxRequests()).isEqualTo(5);
+
+    assertThat(policy.window()).isEqualTo(Duration.ofMinutes(5));
+
+    for (int i = 0; i < 5; i++) {
+
+      String attemptedEmail = i % 2 == 0 ? email : normalizedVariant;
+
+      rateLimitService.checkEmail(endpoint, attemptedEmail);
+    }
+
+    assertCounter(key, 5, policy.window());
+
+    Long ttlBefore = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+
+    assertThatThrownBy(() -> rateLimitService.checkEmail(endpoint, normalizedVariant))
+        .isInstanceOfSatisfying(
+            AuthRateLimitExceededException.class,
+            exception -> {
+              assertThat(exception.getRetryAfterSeconds()).isPositive().isLessThanOrEqualTo(300L);
+            });
+
+    assertCounter(key, 5, policy.window());
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS))
+        .isPositive()
+        .isLessThanOrEqualTo(ttlBefore);
+  }
+
+  @Test
+  @DisplayName("ログイン制限と会員登録制限を独立して管理する")
+  void isolatesLoginAndSignupRateLimits() {
+
+    AuthRateLimitEndpoint login = AuthRateLimitEndpoint.LOGIN;
+
+    AuthRateLimitEndpoint signup = AuthRateLimitEndpoint.SIGNUP;
+
+    for (int i = 0; i < 5; i++) {
+
+      rateLimitService.checkEmail(login, email);
+    }
+
+    assertThatThrownBy(() -> rateLimitService.checkEmail(login, email))
+        .isInstanceOf(AuthRateLimitExceededException.class);
+
+    rateLimitService.checkEmail(signup, email);
+
+    String loginKey = rateLimitKey(login, RateLimitScope.EMAIL, email);
+
+    String signupKey = rateLimitKey(signup, RateLimitScope.EMAIL, email);
+
+    assertThat(loginKey).isNotEqualTo(signupKey);
+
+    assertCounter(loginKey, 5, properties.login().email().window());
+
+    assertCounter(signupKey, 1, properties.signup().email().window());
+  }
+
   private PendingUser registerUser() throws Exception {
 
     perform(
@@ -801,7 +875,7 @@ class AuthRateLimitIntegrationTest {
           """
               .formatted(requestEmail, password, code);
 
-      case RESEND_VERIFICATION_CODE ->
+      case RESEND_VERIFICATION_CODE, LOGIN ->
           """
           {
             "email": "%s",
@@ -879,6 +953,8 @@ class AuthRateLimitIntegrationTest {
       case VERIFY_EMAIL -> properties.verifyEmail();
 
       case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode();
+
+      case LOGIN -> properties.login();
     };
   }
 

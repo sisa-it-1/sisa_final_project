@@ -88,6 +88,15 @@ app:
         email:
           max-requests: 5
           window: 10m
+
+      login:
+        ip:
+          max-requests: 30
+          window: 1m
+        email:
+          max-requests: 5
+          window: 5m
+
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}
       issuer: tsunagu-work

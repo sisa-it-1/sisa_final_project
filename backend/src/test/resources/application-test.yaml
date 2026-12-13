@@ -71,6 +71,14 @@ app:
         email:
           max-requests: 10000
           window: 10m
+      login:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 5m
+
     jwt:
       secret: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
       issuer: tsunagu-work-test

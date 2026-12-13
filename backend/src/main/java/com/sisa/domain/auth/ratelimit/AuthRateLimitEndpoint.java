@@ -8,7 +8,8 @@ import lombok.RequiredArgsConstructor;
 public enum AuthRateLimitEndpoint {
   SIGNUP("signup"),
   VERIFY_EMAIL("verify-email"),
-  RESEND_VERIFICATION_CODE("resend-verification-code");
+  RESEND_VERIFICATION_CODE("resend-verification-code"),
+  LOGIN("login");
 
   private final String key;
 }

@@ -243,7 +243,7 @@ class ClientIpResolverTest {
   private static ClientIpResolver createResolver(List<String> trustedProxies) {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(SECRET, trustedProxies, POLICY, POLICY, POLICY);
+        new AuthRateLimitProperties(SECRET, trustedProxies, POLICY, POLICY, POLICY, POLICY);
 
     return new ClientIpResolver(properties);
   }

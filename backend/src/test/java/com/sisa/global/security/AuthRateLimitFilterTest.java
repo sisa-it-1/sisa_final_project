@@ -59,6 +59,8 @@ class AuthRateLimitFilterTest {
 
   private static final String TRUSTED_PROXY = "172.30.54.10";
 
+  private static final String LOGIN_URL = "/api/auth/login";
+
   @Autowired private MockMvc mockMvc;
 
   @MockitoBean private AuthService authService;
@@ -271,5 +273,86 @@ class AuthRateLimitFilterTest {
     mockMvc.perform(post("/api/other").with(csrf())).andExpect(status().isUnauthorized());
 
     verifyNoInteractions(authRateLimitService);
+  }
+
+  @Test
+  @DisplayName("ログインAPIにIP制限を一度だけ適用する")
+  void checksLoginIpRateLimitOnce() throws Exception {
+
+    mockMvc
+        .perform(
+            post(LOGIN_URL)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+
+                      return request;
+                    }))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.LOGIN, CLIENT_IP);
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("ログインIP制限超過時はCSRF検証より先に429を返す")
+  void rejectsLoginBeforeCsrfWhenRateLimited() throws Exception {
+
+    doThrow(new AuthRateLimitExceededException(45L))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.LOGIN, CLIENT_IP);
+
+    mockMvc
+        .perform(
+            post(LOGIN_URL)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+
+                      return request;
+                    }))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"))
+        .andExpect(jsonPath("$.instance").value(LOGIN_URL));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("ログインIP制限のRedis障害時は503を返す")
+  void rejectsLoginWhenRedisIsUnavailable() throws Exception {
+
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.LOGIN, CLIENT_IP);
+
+    mockMvc
+        .perform(
+            post(LOGIN_URL)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+
+                      return request;
+                    }))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+
+    verifyNoInteractions(authService);
+  }
+
+  @Test
+  @DisplayName("GETログインリクエストにはIP制限を適用しない")
+  void skipsGetLoginRequest() throws Exception {
+
+    mockMvc.perform(get(LOGIN_URL)).andExpect(status().isUnauthorized());
+
+    verifyNoInteractions(authRateLimitService);
+
+    verifyNoInteractions(authService);
   }
 }
