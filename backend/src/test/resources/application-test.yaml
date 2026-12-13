@@ -78,6 +78,9 @@ app:
       access-token-ttl: 15m
       clock-skew: 30s
 
+    refresh-token:
+      ttl: 7d
+
 logging:
   level:
     org.flywaydb: INFO
