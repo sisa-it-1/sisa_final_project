@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sisa.support.container.TestcontainersConfiguration;
+import jakarta.servlet.http.Cookie;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
   private static final String SIGNUP_URL = "/api/auth/signup";
 
   private static final String LOGIN_URL = "/api/auth/login";
+
+  private static final String REFRESH_URL = "/api/auth/refresh";
 
   private final String email = "redis-failure-" + UUID.randomUUID() + "@example.com";
 
@@ -80,6 +83,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
     assertLoginUnavailable();
 
+    assertRefreshUnavailable();
+
     assertNoSideEffects();
 
     // テスト専用Redisコンテナを停止し、接続障害を発生させる。
@@ -90,6 +95,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertSignupUnavailable();
 
     assertLoginUnavailable();
+
+    assertRefreshUnavailable();
 
     assertNoSideEffects();
   }
@@ -151,6 +158,26 @@ class AuthRateLimitRedisFailureIntegrationTest {
                         result.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream()
                             .noneMatch(value -> value.startsWith("refresh_token=")))
                     .isTrue());
+  }
+
+  private void assertRefreshUnavailable() throws Exception {
+
+    mockMvc
+        .perform(
+            post(REFRESH_URL)
+                .with(csrf().asHeader())
+                .cookie(new Cookie("refresh_token", "A".repeat(43))))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                    .noneMatch(value -> value.startsWith("refresh_token=")));
   }
 
   private void assertNoSideEffects() {

@@ -8,7 +8,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -245,7 +244,9 @@ class RefreshControllerTest {
 
     if (invalidCsrf) {
 
-      request.with(csrf().asHeader().useInvalidToken());
+      CsrfPair csrfPair = issueCsrfToken();
+
+      request.cookie(csrfPair.cookie()).header(CSRF_HEADER_NAME, "invalid-csrf-token");
     }
 
     mockMvc
