@@ -19,7 +19,13 @@ import org.springframework.web.multipart.MultipartFile;
 public class FileValidator {
 
   // 첨부파일 최대 용량: 5MiB
-  private static final int MAX_FILE_SIZE = 5 * 1024 * 1024;
+  // 설정 파일에서 가져온 최대 허용 용량
+  private final int maxFileSize;
+
+  /** 저장소 설정을 전달받는다. */
+  public FileValidator(StorageProperties properties) {
+    this.maxFileSize = Math.toIntExact(properties.maxFileSize().toBytes());
+  }
 
   // 과도하게 큰 이미지의 디코딩으로 인한 메모리 사용을 제한한다.
   private static final int MAX_DIMENSION = 8192;
@@ -34,7 +40,7 @@ public class FileValidator {
     }
 
     // 최대 허용 파일 용량을 초과하는 경우 거부한다.
-    if (file.getSize() > MAX_FILE_SIZE) {
+    if (file.getSize() > maxFileSize) {
       throw new BusinessException(ReportErrorCode.FILE_TOO_LARGE);
     }
 
@@ -92,9 +98,9 @@ public class FileValidator {
     try (InputStream input = file.getInputStream()) {
 
       // 최대 용량보다 1바이트 더 읽어 초과 여부를 확인한다.
-      byte[] content = input.readNBytes(MAX_FILE_SIZE + 1);
+      byte[] content = input.readNBytes(maxFileSize + 1);
 
-      if (content.length > MAX_FILE_SIZE) {
+      if (content.length > maxFileSize) {
         throw new BusinessException(ReportErrorCode.FILE_TOO_LARGE);
       }
 

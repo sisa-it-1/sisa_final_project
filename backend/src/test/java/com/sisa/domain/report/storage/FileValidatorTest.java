@@ -11,15 +11,19 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.util.unit.DataSize;
 
 /** 업무 보고서 사진 첨부 유효성 검사 테스트 (RPT-API-01). */
 class FileValidatorTest {
 
-  private final FileValidator validator = new FileValidator();
+  // 테스트에 사용할 저장소 설정을 직접 생성한다.
+  private final FileValidator validator =
+      new FileValidator(new StorageProperties(null, DataSize.ofMegabytes(5), Duration.ofHours(24)));
 
   // 최대 허용 파일 크기: 5MiB
   private static final int MAX_FILE_SIZE = 5 * 1024 * 1024;
