@@ -49,7 +49,7 @@ IPアドレス単位およびメールアドレス単位で
 
 - ログインAPI固有のパスワード試行制限（Issue #54の対象外、#62で実装済み）
 - JWT Access Token
-- Redis Refresh Token
+- Redis Refresh Token内部管理基盤（#60・#67）。公開更新APIのIP制限は#85で実装済み。
 - Google OAuth2 / OIDC
 - CAPTCHA
 - WAFおよびDDoS対策
@@ -67,6 +67,7 @@ IPアドレス単位およびメールアドレス単位で
 | POST        | /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
 | POST        | /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST | /api/auth/login | 30回 / 1分 | 5回 / 5分 |
+| POST | /api/auth/refresh | 60回 / 1分 | 対象外 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -218,6 +219,7 @@ auth:rate-limit:email:{endpoint}:{identifierHash}
 | メール認証       | verify-email             |
 | 認証コード再発行 | resend-verification-code |
 | Localログイン | login |
+| Refresh Token更新 | refresh |
 
 ### 8.3 Redisデータ
 
@@ -938,3 +940,11 @@ Key：`auth:rate-limit:ip:login:{identifierHash}` / `auth:rate-limit:email:login
 Issue #62のRate Limiting関連テスト：229件成功（9クラス、ローカルXML）。第17章のIssue #54計測値は保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
+
+## 25. Issue #85：Refresh APIへの適用
+
+POST /api/auth/refreshはIPのみ60回/1分（`app.auth.rate-limit.refresh.ip`）。`IpOnlyEndpointPolicy` を用い、メール単位制限は設定・実行しない。IP制限はCSRF・Cookie検証より先に適用する。Keyは `auth:rate-limit:ip:refresh:{identifierHash}`。制限超過は429とRetry-After、Redis通信障害は503 `AUTH_RATE_LIMIT_UNAVAILABLE` でRotationを行わない。
+
+実Redis・MySQL統合テストおよび既存Redis障害試験の拡張により検証済み。最新の集計は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
