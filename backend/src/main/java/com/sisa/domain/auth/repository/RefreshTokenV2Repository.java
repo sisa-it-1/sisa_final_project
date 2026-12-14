@@ -3,6 +3,7 @@ package com.sisa.domain.auth.repository;
 import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
 import com.sisa.domain.auth.token.RefreshTokenState;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import java.time.Instant;
@@ -22,6 +23,8 @@ public class RefreshTokenV2Repository {
 
   private static final RedisScript<String> ISSUE_SCRIPT = script("issue-refresh-token-v2.lua");
   private static final RedisScript<String> FIND_SCRIPT = script("find-refresh-token-v2.lua");
+  private static final RedisScript<String> ROTATE_SCRIPT = script("rotate-refresh-token-v2.lua");
+  private static final RedisScript<String> REVOKE_SCRIPT = script("revoke-refresh-family-v2.lua");
   private static final int MAX_SNAPSHOT_LENGTH = 1024;
 
   private final StringRedisTemplate redisTemplate;
@@ -114,6 +117,97 @@ public class RefreshTokenV2Repository {
     return Optional.of(
         new VerifiedRefreshToken(
             family.userId(), family.familyId(), token.issuedAt(), token.expiresAt()));
+  }
+
+  public RefreshTokenRotationResult rotate(String oldHash, String newHash, Instant now) {
+    String oldKey = RefreshTokenV2Codec.tokenKey(oldHash);
+    String newKey = RefreshTokenV2Codec.tokenKey(newHash);
+    long nowMillis = operationTime(now);
+    String initial = redisTemplate.opsForValue().get(oldKey);
+    if (initial == null) {
+      return rotationFailure(RefreshTokenRotationStatus.INVALID);
+    }
+    RefreshTokenRecord located = RefreshTokenV2Codec.decodeToken(initial);
+    String familyKey = RefreshTokenV2Codec.familyKey(located.familyId());
+    String result =
+        redisTemplate.execute(
+            ROTATE_SCRIPT, List.of(oldKey, familyKey, newKey), Long.toString(nowMillis));
+    if (result == null || result.length() > MAX_SNAPSHOT_LENGTH) {
+      throw invalidSnapshot();
+    }
+    switch (result) {
+      case "INVALID":
+        return rotationFailure(RefreshTokenRotationStatus.INVALID);
+      case "EXPIRED":
+        return rotationFailure(RefreshTokenRotationStatus.EXPIRED);
+      case "REVOKED":
+        return rotationFailure(RefreshTokenRotationStatus.REVOKED);
+      case "REUSE_DETECTED":
+        return rotationFailure(RefreshTokenRotationStatus.REUSE_DETECTED);
+      case "TOKEN_COLLISION":
+        return rotationFailure(RefreshTokenRotationStatus.TOKEN_COLLISION);
+      default:
+        break;
+    }
+    String[] fields = result.split("\n", -1);
+    if (fields.length != 3 || !"ROTATED".equals(fields[0])) {
+      throw invalidSnapshot();
+    }
+    RefreshTokenRecord token = RefreshTokenV2Codec.decodeToken(fields[1]);
+    RefreshTokenFamilyMetadata family = RefreshTokenV2Codec.decodeFamily(fields[2]);
+    Instant normalizedNow = Instant.ofEpochMilli(nowMillis);
+    if (!located.familyId().equals(token.familyId())
+        || !token.familyId().equals(family.familyId())
+        || token.state() != RefreshTokenState.ACTIVE
+        || !family.isActiveAt(normalizedNow)
+        || !family.currentTokenHash().equals(newHash)
+        || oldHash.equals(newHash)
+        || !token.issuedAt().equals(normalizedNow)
+        || token.issuedAt().isBefore(located.issuedAt())
+        || !token.expiresAt().equals(located.expiresAt())
+        || !token.expiresAt().equals(family.expiresAt())) {
+      throw invalidSnapshot();
+    }
+    return new RefreshTokenRotationResult(
+        RefreshTokenRotationStatus.ROTATED,
+        Optional.of(
+            new VerifiedRefreshToken(
+                family.userId(), family.familyId(), token.issuedAt(), token.expiresAt())));
+  }
+
+  public boolean revokeFamily(String tokenHash, Instant now) {
+    String tokenKey = RefreshTokenV2Codec.tokenKey(tokenHash);
+    long nowMillis = operationTime(now);
+    String initial = redisTemplate.opsForValue().get(tokenKey);
+    if (initial == null) {
+      return false;
+    }
+    RefreshTokenRecord located = RefreshTokenV2Codec.decodeToken(initial);
+    String result =
+        redisTemplate.execute(
+            REVOKE_SCRIPT,
+            List.of(tokenKey, RefreshTokenV2Codec.familyKey(located.familyId())),
+            Long.toString(nowMillis));
+    if (result == null) {
+      throw invalidSnapshot();
+    }
+    return switch (result) {
+      case "REVOKED_NOW" -> true;
+      case "INVALID", "EXPIRED", "REVOKED" -> false;
+      default -> throw invalidSnapshot();
+    };
+  }
+
+  private static long operationTime(Instant now) {
+    Objects.requireNonNull(now, "Current time must not be null.");
+    if (now.isBefore(Instant.EPOCH) || now.isAfter(Instant.ofEpochMilli(253402300799999L))) {
+      throw new IllegalArgumentException("Current time is outside the supported range.");
+    }
+    return now.toEpochMilli();
+  }
+
+  private static RefreshTokenRotationResult rotationFailure(RefreshTokenRotationStatus status) {
+    return new RefreshTokenRotationResult(status, Optional.empty());
   }
 
   private static IllegalStateException invalidSnapshot() {

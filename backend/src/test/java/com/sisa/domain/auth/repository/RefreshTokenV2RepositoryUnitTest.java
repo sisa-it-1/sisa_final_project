@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
 import com.sisa.domain.auth.token.RefreshTokenState;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import java.time.Instant;
@@ -204,6 +205,173 @@ class RefreshTokenV2RepositoryUnitTest {
     assertThatThrownBy(() -> repository.findActive(HASH, START))
         .isInstanceOf(IllegalStateException.class)
         .hasNoCause();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = RefreshTokenRotationStatus.class,
+      names = "ROTATED",
+      mode = EnumSource.Mode.EXCLUDE)
+  @DisplayName("Rotationの失敗結果にはToken情報を含めない")
+  void mapsRotationFailure(RefreshTokenRotationStatus status) {
+    stubRotation(status.name());
+    assertThat(repository.rotate(HASH, OTHER_HASH, START))
+        .isEqualTo(new RefreshTokenRotationResult(status, java.util.Optional.empty()));
+  }
+
+  @Test
+  @DisplayName("正常なRotation結果から検証済みToken情報を取得する")
+  void mapsRotationSuccess() {
+    String snapshot =
+        String.join(
+            "\n",
+            "ROTATED",
+            RefreshTokenV2Codec.encodeToken(token(RefreshTokenState.ACTIVE)),
+            RefreshTokenV2Codec.encodeFamily(family(RefreshTokenFamilyStatus.ACTIVE, OTHER_HASH)));
+    stubRotation(snapshot);
+    assertThat(repository.rotate(HASH, OTHER_HASH, START).token())
+        .contains(new VerifiedRefreshToken(1L, ID, START, END));
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.NullAndEmptySource
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"ROTATED", "UNKNOWN", "ROTATED\ninvalid\ninvalid"})
+  @DisplayName("不正なRotation結果を拒否する")
+  void rejectsInvalidRotationResult(String result) {
+    stubRotation(result);
+    assertThatThrownBy(() -> repository.rotate(HASH, OTHER_HASH, START))
+        .isInstanceOf(IllegalStateException.class)
+        .hasNoCause();
+  }
+
+  @Test
+  @DisplayName("Rotation結果の現在Hashが不一致の場合は拒否する")
+  void rejectsWrongRotationHash() {
+    stubRotation(
+        String.join(
+            "\n",
+            "ROTATED",
+            RefreshTokenV2Codec.encodeToken(token(RefreshTokenState.ACTIVE)),
+            RefreshTokenV2Codec.encodeFamily(family(RefreshTokenFamilyStatus.ACTIVE, HASH))));
+    assertThatThrownBy(() -> repository.rotate(HASH, OTHER_HASH, START))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  @DisplayName("不正な新規HashではRedisにアクセスしない")
+  void rejectsInvalidCandidate() {
+    assertThatThrownBy(() -> repository.rotate(HASH, "invalid", START))
+        .isInstanceOf(IllegalArgumentException.class);
+    verifyNoInteractions(redis);
+  }
+
+  @Test
+  @DisplayName("存在しないTokenではRotation Scriptを実行しない")
+  void skipsRotationForMissingToken() {
+    when(redis.opsForValue()).thenReturn(values);
+    assertThat(repository.rotate(HASH, OTHER_HASH, START).status())
+        .isEqualTo(RefreshTokenRotationStatus.INVALID);
+    org.mockito.Mockito.verify(redis, org.mockito.Mockito.never())
+        .execute(
+            ArgumentMatchers.<RedisScript<String>>any(),
+            ArgumentMatchers.<List<String>>any(),
+            ArgumentMatchers.<String>any());
+  }
+
+  @Test
+  @DisplayName("Rotation Scriptの通信障害を再試行しない")
+  void doesNotRetryRotationTimeout() {
+    when(redis.opsForValue()).thenReturn(values);
+    when(values.get(KEYS.get(0)))
+        .thenReturn(RefreshTokenV2Codec.encodeToken(token(RefreshTokenState.ACTIVE)));
+    List<String> keys = List.of(KEYS.get(0), KEYS.get(1), RefreshTokenV2Codec.tokenKey(OTHER_HASH));
+    when(redis.execute(
+            ArgumentMatchers.<RedisScript<String>>any(),
+            eq(keys),
+            eq(Long.toString(START.toEpochMilli()))))
+        .thenThrow(new QueryTimeoutException("Simulated timeout."));
+    assertThatThrownBy(() -> repository.rotate(HASH, OTHER_HASH, START))
+        .isInstanceOf(QueryTimeoutException.class);
+    org.mockito.Mockito.verify(redis)
+        .execute(
+            ArgumentMatchers.<RedisScript<String>>any(),
+            eq(keys),
+            eq(Long.toString(START.toEpochMilli())));
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"REVOKED_NOW", "REVOKED", "INVALID", "EXPIRED"})
+  @DisplayName("Family失効結果を正しく分類する")
+  void mapsRevocationResult(String result) {
+    stubRevoke(result);
+    assertThat(repository.revokeFamily(HASH, START)).isEqualTo("REVOKED_NOW".equals(result));
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.NullAndEmptySource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"UNKNOWN"})
+  @DisplayName("不明なFamily失効結果を拒否する")
+  void rejectsInvalidRevocationResult(String result) {
+    stubRevoke(result);
+    assertThatThrownBy(() -> repository.revokeFamily(HASH, START))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  @DisplayName("現在時刻が不正な場合はRedisにアクセスしない")
+  void rejectsInvalidOperationTime() {
+    assertThatThrownBy(() -> repository.rotate(HASH, OTHER_HASH, null))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> repository.revokeFamily(HASH, Instant.EPOCH.minusMillis(1)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> repository.rotate(HASH, OTHER_HASH, Instant.MAX))
+        .isInstanceOf(IllegalArgumentException.class);
+    verifyNoInteractions(redis);
+  }
+
+  @Test
+  @DisplayName("成功結果と失敗結果のToken有無を検証する")
+  void validatesRotationResultInvariant() {
+    assertThatThrownBy(
+            () ->
+                new RefreshTokenRotationResult(
+                    RefreshTokenRotationStatus.ROTATED, java.util.Optional.empty()))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                new RefreshTokenRotationResult(
+                    RefreshTokenRotationStatus.INVALID,
+                    java.util.Optional.of(new VerifiedRefreshToken(1L, ID, START, END))))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new RefreshTokenRotationResult(null, java.util.Optional.empty()))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(
+            () -> new RefreshTokenRotationResult(RefreshTokenRotationStatus.INVALID, null))
+        .isInstanceOf(NullPointerException.class);
+  }
+
+  private void stubRotation(String result) {
+    when(redis.opsForValue()).thenReturn(values);
+    when(values.get(KEYS.get(0)))
+        .thenReturn(RefreshTokenV2Codec.encodeToken(token(RefreshTokenState.ACTIVE)));
+    when(redis.execute(
+            ArgumentMatchers.<RedisScript<String>>any(),
+            eq(List.of(KEYS.get(0), KEYS.get(1), RefreshTokenV2Codec.tokenKey(OTHER_HASH))),
+            eq(Long.toString(START.toEpochMilli()))))
+        .thenReturn(result);
+  }
+
+  private void stubRevoke(String result) {
+    when(redis.opsForValue()).thenReturn(values);
+    when(values.get(KEYS.get(0)))
+        .thenReturn(RefreshTokenV2Codec.encodeToken(token(RefreshTokenState.ACTIVE)));
+    when(redis.execute(
+            ArgumentMatchers.<RedisScript<String>>any(),
+            eq(KEYS),
+            eq(Long.toString(START.toEpochMilli()))))
+        .thenReturn(result);
   }
 
   private void stubSnapshot(
