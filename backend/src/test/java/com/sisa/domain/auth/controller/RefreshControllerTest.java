@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.dto.response.LoginUserResponse;
 import com.sisa.domain.auth.dto.response.RefreshResponse;
@@ -33,13 +34,7 @@ import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
-import com.sisa.global.security.AuthRateLimitFilter;
-import com.sisa.global.security.BearerTokenResolver;
-import com.sisa.global.security.ClientIpResolver;
-import com.sisa.global.security.CustomAccessDeniedHandler;
-import com.sisa.global.security.CustomAuthenticationEntryPoint;
-import com.sisa.global.security.SecurityConfig;
-import com.sisa.global.security.SecurityErrorResponseWriter;
+import com.sisa.global.security.*;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
@@ -61,7 +56,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(controllers = AuthController.class)
+@WebMvcTest(controllers = {AuthController.class, CsrfController.class})
 @ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
@@ -95,6 +90,14 @@ class RefreshControllerTest {
   private static final String EMAIL = "user@example.com";
 
   private static final String DISPLAY_NAME = "テストユーザー";
+
+  private static final String CSRF_URL = "/api/auth/csrf";
+
+  private static final String CSRF_COOKIE_NAME = "XSRF-TOKEN";
+
+  private static final String CSRF_HEADER_NAME = "X-XSRF-TOKEN";
+
+  private static final String OTHER_REFRESH_TOKEN = "B" + "A".repeat(42);
 
   private static final ResponseCookie REFRESH_COOKIE =
       ResponseCookie.from(COOKIE_NAME, NEW_REFRESH_TOKEN)
@@ -133,7 +136,7 @@ class RefreshControllerTest {
         .thenReturn(new RefreshResult(response, REFRESH_COOKIE));
 
     MockHttpServletRequestBuilder request =
-        createRequest().with(csrf().asHeader()).cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN));
+        createRequestWithCsrf().cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN));
 
     if (authorization != null) {
 
@@ -157,8 +160,7 @@ class RefreshControllerTest {
             .andExpect(jsonPath("$.refreshTokenCookie").doesNotHaveJsonPath())
             .andReturn();
 
-    assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
-        .contains(REFRESH_COOKIE.toString());
+    assertIssuedRefreshCookie(result);
 
     assertThat(result.getResponse().getContentAsString())
         .doesNotContain(OLD_REFRESH_TOKEN, NEW_REFRESH_TOKEN);
@@ -182,8 +184,7 @@ class RefreshControllerTest {
 
     mockMvc
         .perform(
-            createRequest()
-                .with(csrf().asHeader())
+            createRequestWithCsrf()
                 .param("refreshToken", OLD_REFRESH_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
@@ -205,10 +206,7 @@ class RefreshControllerTest {
   void rejectsInvalidCookie() throws Exception {
 
     mockMvc
-        .perform(
-            createRequest()
-                .with(csrf().asHeader())
-                .cookie(new Cookie(COOKIE_NAME, "invalid-token")))
+        .perform(createRequestWithCsrf().cookie(new Cookie(COOKIE_NAME, "invalid-token")))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("AUTH_REFRESH_TOKEN_INVALID"))
         .andExpect(RefreshControllerTest::assertNoIssuedTokens);
@@ -224,8 +222,7 @@ class RefreshControllerTest {
 
     mockMvc
         .perform(
-            createRequest()
-                .with(csrf().asHeader())
+            createRequestWithCsrf()
                 .cookie(
                     new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN),
                     new Cookie(COOKIE_NAME, NEW_REFRESH_TOKEN)))
@@ -275,10 +272,7 @@ class RefreshControllerTest {
     when(refreshService.refresh(OLD_REFRESH_TOKEN)).thenThrow(new BusinessException(errorCode));
 
     mockMvc
-        .perform(
-            createRequest()
-                .with(csrf().asHeader())
-                .cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN)))
+        .perform(createRequestWithCsrf().cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN)))
         .andExpect(status().is(httpStatus))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.code").value(responseCode))
@@ -320,10 +314,7 @@ class RefreshControllerTest {
         .checkIp(AuthRateLimitEndpoint.REFRESH, CLIENT_IP);
 
     mockMvc
-        .perform(
-            createRequest()
-                .with(csrf().asHeader())
-                .cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN)))
+        .perform(createRequestWithCsrf().cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN)))
         .andExpect(status().isServiceUnavailable())
         .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
         .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
@@ -354,6 +345,188 @@ class RefreshControllerTest {
               return request;
             });
   }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName("実際に発行されたCSRF CookieとHeaderでTokenを更新する")
+  void refreshesWithIssuedCsrfToken(boolean conflictingToken) throws Exception {
+
+    CsrfPair csrfPair = issueCsrfToken();
+
+    LoginUserResponse user = new LoginUserResponse(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
+
+    RefreshResponse response = new RefreshResponse(ACCESS_TOKEN, "Bearer", 900L, user);
+
+    when(refreshService.refresh(OLD_REFRESH_TOKEN))
+        .thenReturn(new RefreshResult(response, REFRESH_COOKIE));
+
+    MockHttpServletRequestBuilder request =
+        createRequest()
+            .cookie(csrfPair.cookie(), new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN))
+            .header(CSRF_HEADER_NAME, csrfPair.token());
+
+    if (conflictingToken) {
+
+      request
+          .header(HttpHeaders.AUTHORIZATION, "Bearer " + OTHER_REFRESH_TOKEN)
+          .header("X-Refresh-Token", OTHER_REFRESH_TOKEN)
+          .param("refreshToken", OTHER_REFRESH_TOKEN)
+          .contentType(MediaType.APPLICATION_JSON)
+          .content(
+              """
+              {"refreshToken":"%s"}
+              """
+                  .formatted(OTHER_REFRESH_TOKEN));
+    }
+
+    MvcResult result =
+        mockMvc
+            .perform(request)
+            .andExpect(status().isOk())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+            .andExpect(jsonPath("$.accessToken").value(ACCESS_TOKEN))
+            .andExpect(jsonPath("$.tokenType").value("Bearer"))
+            .andExpect(jsonPath("$.expiresIn").value(900))
+            .andExpect(jsonPath("$.user.userId").value(USER_ID))
+            .andExpect(jsonPath("$.user.status").value("ACTIVE"))
+            .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+            .andReturn();
+
+    assertIssuedRefreshCookie(result);
+
+    assertThat(result.getResponse().getContentAsString())
+        .doesNotContain(OLD_REFRESH_TOKEN, NEW_REFRESH_TOKEN, OTHER_REFRESH_TOKEN);
+
+    InOrder order = inOrder(authRateLimitService, refreshService);
+
+    order.verify(authRateLimitService).checkIp(AuthRateLimitEndpoint.REFRESH, CLIENT_IP);
+
+    order.verify(refreshService).refresh(OLD_REFRESH_TOKEN);
+
+    verifyNoMoreInteractions(authRateLimitService, refreshService);
+
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"MISSING_COOKIE", "MISSING_HEADER", "INVALID_HEADER", "MISMATCHED_HEADER"})
+  @DisplayName("CSRF CookieまたはHeaderが欠落・不正な場合は更新を拒否する")
+  void rejectsInvalidIssuedCsrfToken(String scenario) throws Exception {
+
+    CsrfPair csrfPair = issueCsrfToken();
+
+    MockHttpServletRequestBuilder request =
+        createRequest().cookie(new Cookie(COOKIE_NAME, OLD_REFRESH_TOKEN));
+
+    switch (scenario) {
+      case "MISSING_COOKIE" -> request.header(CSRF_HEADER_NAME, csrfPair.token());
+
+      case "MISSING_HEADER" -> request.cookie(csrfPair.cookie());
+
+      case "INVALID_HEADER" ->
+          request.cookie(csrfPair.cookie()).header(CSRF_HEADER_NAME, "invalid-csrf-token");
+
+      case "MISMATCHED_HEADER" -> {
+        CsrfPair anotherPair = issueCsrfToken();
+
+        assertThat(csrfPair.cookie().getValue()).isNotEqualTo(anotherPair.cookie().getValue());
+
+        request.cookie(csrfPair.cookie()).header(CSRF_HEADER_NAME, anotherPair.token());
+      }
+
+      default -> throw new IllegalArgumentException("Unsupported CSRF test scenario.");
+    }
+
+    mockMvc
+        .perform(request)
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"))
+        .andExpect(RefreshControllerTest::assertNoIssuedTokens);
+
+    verifyIpRateLimit();
+
+    verifyNoInteractions(
+        refreshService, authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("Refresh TokenをHeaderのみで送信しても更新を許可しない")
+  void rejectsRefreshTokenProvidedOnlyInHeaders() throws Exception {
+
+    CsrfPair csrfPair = issueCsrfToken();
+
+    mockMvc
+        .perform(
+            createRequest()
+                .cookie(csrfPair.cookie())
+                .header(CSRF_HEADER_NAME, csrfPair.token())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + OLD_REFRESH_TOKEN)
+                .header("X-Refresh-Token", OLD_REFRESH_TOKEN))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("AUTH_REFRESH_TOKEN_INVALID"))
+        .andExpect(RefreshControllerTest::assertNoIssuedTokens);
+
+    verifyIpRateLimit();
+
+    verifyNoInteractions(
+        refreshService, authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  private static void assertIssuedRefreshCookie(MvcResult result) {
+
+    assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+        .filteredOn(value -> value.startsWith(COOKIE_NAME + "="))
+        .singleElement()
+        .satisfies(
+            value -> {
+              assertThat(value.split(";\\s*"))
+                  .contains(
+                      COOKIE_NAME + "=" + NEW_REFRESH_TOKEN,
+                      "Path=/api/auth",
+                      "Max-Age=480",
+                      "Secure",
+                      "HttpOnly",
+                      "SameSite=Lax");
+
+              assertThat(value).contains("; Expires=");
+
+              assertThat(value.split(";\\s*"))
+                  .noneMatch(attribute -> attribute.startsWith("Domain="));
+            });
+  }
+
+  private MockHttpServletRequestBuilder createRequestWithCsrf() throws Exception {
+
+    CsrfPair csrfPair = issueCsrfToken();
+
+    return createRequest().cookie(csrfPair.cookie()).header(CSRF_HEADER_NAME, csrfPair.token());
+  }
+
+  private CsrfPair issueCsrfToken() throws Exception {
+
+    MvcResult result =
+        mockMvc
+            .perform(get(CSRF_URL))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.headerName").value(CSRF_HEADER_NAME))
+            .andExpect(jsonPath("$.token").isNotEmpty())
+            .andReturn();
+
+    Cookie csrfCookie = result.getResponse().getCookie(CSRF_COOKIE_NAME);
+
+    String token = JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+
+    assertThat(csrfCookie).isNotNull();
+
+    assertThat(token).isNotBlank();
+
+    return new CsrfPair(csrfCookie, token);
+  }
+
+  private record CsrfPair(Cookie cookie, String token) {}
 
   private void verifyIpRateLimit() {
 
