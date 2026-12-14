@@ -12,13 +12,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+/** TranslationService のテスト。FakeTranslationClient を使うため、APIキーなしで実行できる。 */
 @DisplayName("翻訳サービステスト")
 class TranslationServiceTest {
 
   private FakeTranslationClient fakeClient;
   private TranslationService translationService;
 
-  // 테스트마다 새 가짜 번역기와 서비스를 만들어서 서로 영향을 주지 않게 해요
+  // テストごとに新しく作成し、テスト同士が影響し合わないようにする
   @BeforeEach
   void setUp() {
     fakeClient = new FakeTranslationClient();
@@ -30,7 +31,6 @@ class TranslationServiceTest {
   void translateSuccess() {
     TranslationResult result = translationService.translate("こんにちは", "ko");
 
-    // 번역문과 언어가 둘 다 맞는지 확인해요
     assertThat(result.translatedText()).isEqualTo("[ko] こんにちは");
     assertThat(result.targetLanguage()).isEqualTo(Language.KO);
   }
@@ -42,7 +42,7 @@ class TranslationServiceTest {
         .isInstanceOf(BusinessException.class)
         .hasFieldOrPropertyWithValue("errorCode", TranslationErrorCode.LANGUAGE_UNSUPPORTED);
 
-    // 잘못된 입력은 Azure까지 가기 전에 막아야 해요 (돈과 시간 절약)
+    // 不正な入力は外部APIを呼ぶ前に止める
     assertThat(fakeClient.getCallCount()).isZero();
   }
 

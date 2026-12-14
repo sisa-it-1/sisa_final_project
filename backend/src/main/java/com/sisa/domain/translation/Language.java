@@ -6,19 +6,24 @@ import java.util.Arrays;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
-// 번역할 수 있는 언어 목록. 3개 사용.
+/** 翻訳に対応している言語。 画面・APIから受け取った言語コード("ko"、"ja"、"en")をこの enum に変換して使う。 */
 @Getter
 @RequiredArgsConstructor
 public enum Language {
-  JA("ja"), // 일본어
-  KO("ko"), // 한국어
-  EN("en"); // 영어
+  JA("ja"),
+  KO("ko"),
+  EN("en");
 
-  // Azure에 보내는 언어 이름
+  /** Azure Translator に渡す言語コード */
   private final String code;
 
-  // 화면에서 온 "ko" 같은 글자를 Language로 바꿔요.
-  // 목록에 없는 언어(예: "fr")가 오면 400 오류를 내요.
+  /**
+   * 言語コードを Language に変換する。大文字・小文字は区別しない。
+   *
+   * @param code 言語コード("ko"、"ja"、"en")
+   * @return 対応する Language
+   * @throws BusinessException 対応していない言語、または null の場合(LANGUAGE_UNSUPPORTED)
+   */
   public static Language from(String code) {
     return Arrays.stream(values())
         .filter(language -> language.code.equalsIgnoreCase(code))
