@@ -2,16 +2,23 @@ package com.sisa.domain.report.repository;
 
 import com.sisa.domain.report.entity.ReportAttachment;
 import com.sisa.domain.report.entity.ReportAttachmentStatus;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 
 /** 업무 보고서 첨부파일의 저장 및 조회를 담당하는 Repository. */
 public interface ReportAttachmentRepository extends JpaRepository<ReportAttachment, Long> {
 
   // 회사 ID와 첨부파일 ID를 기준으로 특정 첨부파일을 조회한다.
   Optional<ReportAttachment> findByTenantIdAndId(Long tenantId, Long id);
+
+  // 첨부파일을 조회하면서 쓰기 잠금을 획득한다.
+  // 동일한 첨부파일의 중복 연결 및 동시 삭제를 방지하기 위해 사용한다.
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<ReportAttachment> findForUpdateByTenantIdAndId(Long tenantId, Long id);
 
   // 특정 보고서에 연결된 전체 첨부파일을 조회한다.
   List<ReportAttachment> findAllByTenantIdAndAssignmentIdAndReportIdOrderByIdAsc(
