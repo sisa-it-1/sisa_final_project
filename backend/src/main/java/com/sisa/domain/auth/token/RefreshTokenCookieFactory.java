@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class RefreshTokenCookieFactory {
 
-  private static final String COOKIE_NAME = "refresh_token";
+  static final String COOKIE_NAME = "refresh_token";
 
   private static final String COOKIE_PATH = "/api/auth";
 
