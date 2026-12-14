@@ -1,4 +1,6 @@
-# Refresh Token設計・実装ガイド
+# Refresh Token設計・実装ガイド（Issue #60・v1履歴）
+
+> **現在の実装はv2です。** Issue #67でRotation・Reuse Detection・Family単位の失効を実装し、既存ログインをv2へ切り替えました。最新の仕様・テスト結果は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照してください。以下はIssue #60時点の設計および計測記録です。旧v1 Repositoryとテストは保持していますが、現在のServiceは使用しません。
 
 ## 1. 基本情報
 
@@ -230,7 +232,7 @@ N/Aは対象分岐なし。JavaのJaCoCo計測でありLua Scriptは直接計測
 
 SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。高いCoverageはセキュリティの完全性を保証しない。最終Docker起動結果およびPR CIは別途確認する。
 
-## 12. 制約事項・後続課題
+## 12. 制約事項・後続課題（v1時点の記録）
 
 - JWT認証Filter、SecurityContext、保護APIでの会員状態確認はIssue #64で実装済み。Localログインとその会員状態確認・試行制限はIssue #62で実装済み。
 - Refresh Token更新API、原子的なRotation、Reuse Detection、Family単位の失効および最大セッション期間。
@@ -254,14 +256,20 @@ SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。
 
 ## 14. Issue #62との連携
 
-Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び出す。`RefreshTokenCookieFactory` はHttpOnly、SameSite=Lax、Path=/api/auth、Secureデフォルトtrue、残存秒数のMax-Ageで配送する。Cookie生成等の失敗時は個別失効を試みる。公開更新API・Rotation・Reuse Detectionは未実装。第11章のIssue #60計測記録は保持する。
+Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び出す。`RefreshTokenCookieFactory` はHttpOnly、SameSite=Lax、Path=/api/auth、Secureデフォルトtrue、残存秒数のMax-Ageで配送する。Cookie生成等の失敗時は個別失効を試みる。Issue #62時点では公開更新API・Rotation・Reuse Detectionは未実装であった。現在はIssue #67で内部Rotation等を実装済み（公開更新APIは未実装）。第11章のIssue #60計測記録は保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
 
 ## 15. Issue #64との連携
 
-保護APIのAccess Token認証はRedis Refresh Token管理基盤に依存しない。Opaque Refresh TokenをBearer Access Tokenとして受け付けない。更新API・Rotation・Reuse Detection・Family一括失効は後続課題。
+保護APIのAccess Token認証はRedis Refresh Token管理基盤に依存しない。Opaque Refresh TokenをBearer Access Tokenとして受け付けない。Issue #64時点では更新API・Rotation・Reuse Detection・Family一括失効は後続課題であった。内部基盤の現在仕様はIssue #67のガイドを参照する。
 
 - [JWT認証設計・実装ガイド](jwt-authentication.md)
 
 <!-- issue64-docs:v1 -->
+
+## 16. Issue #67との連携
+
+v2への移行により個別Key削除からFamily単位の失効へ変更した。旧v1 Tokenは受け付けず元のTTLで消滅する。詳細は [v2設計・実装ガイド](refresh-token-rotation.md)。
+
+<!-- issue67-docs:v1 -->
