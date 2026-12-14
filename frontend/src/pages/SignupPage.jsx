@@ -24,9 +24,16 @@ export default function SignupPage() {
       ) : t("signup.title")}
       description={t(delivery ? "signup.verification" : "signup.description")}
       actions={
-        <Button asChild variant="link" className="h-11">
-          <Link to="/">{t("signup.home")}</Link>
-        </Button>
+        <>
+          {delivery && (
+            <Button asChild className="min-h-11 w-full text-center whitespace-normal">
+              <Link to="/verify-email">{t("verifyEmail.continue")}</Link>
+            </Button>
+          )}
+          <Button asChild variant="link" className="h-11">
+            <Link to="/">{t("signup.home")}</Link>
+          </Button>
+        </>
       }
     >
       {delivery ? (

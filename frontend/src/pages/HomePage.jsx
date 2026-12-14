@@ -19,6 +19,12 @@ export default function HomePage() {
           <ArrowRight aria-hidden="true" />
         </Link>
       </Button>
+      <Button asChild variant="link" className="h-11 w-full">
+        <Link to="/verify-email">
+          {t("verifyEmail.title")}
+          <ArrowRight aria-hidden="true" />
+        </Link>
+      </Button>
     </div>
   )
 }

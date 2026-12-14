@@ -9,8 +9,8 @@ import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { signup } from "@/features/auth/api/authApi"
+import { setAuthValidationErrors } from "@/features/auth/lib/authFormErrors"
 import { signupSchema } from "@/features/auth/schemas/signupSchema"
-import { setServerErrors } from "@/lib/formErrors"
 import { PasswordInput } from "./PasswordInput"
 
 const serverFields = { displayName: "displayName", email: "email", password: "password" }
@@ -19,15 +19,7 @@ const serverFields = { displayName: "displayName", email: "email", password: "pa
 function showSignupError(error, setError) {
   if (error.kind === "cancelled") return
   if (error.kind === "validation") {
-    let focused = false
-    setServerErrors(error, (name, issue) => {
-      if (name === "root.server") {
-        setError(name, issue)
-      } else {
-        setError(name, { ...issue, message: "validation.invalid" }, { shouldFocus: !focused })
-        focused = true
-      }
-    }, serverFields, key => key)
+    setAuthValidationErrors(error, setError, serverFields)
     return
   }
 
