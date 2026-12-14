@@ -27,6 +27,7 @@ K-Moveの日本IT就職研修における最終チームプロジェクトです
 | コーディング規約   | Google Java Format        | 1.36.1                          |
 | エディタ設定       | EditorConfig              | 共通編集設定                    |
 | バックエンド       | Spring Mail               | Spring Bootの依存関係管理に準拠 |
+| バックエンド | Spring Security OAuth2 JOSE / Nimbus JOSE + JWT | Spring Bootの依存関係管理に準拠 |
 | インフラ           | Mailpit                   | 開発用SMTPサーバー              |
 
 Javaのビルド用・実行用イメージは
@@ -205,18 +206,83 @@ EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
 秘密鍵を変更した場合、
 変更前に発行されたメール認証コードは検証できなくなります。
 
+###### Rate Limiting用HMAC秘密鍵の設定（Issue #54）
+
+認証関連APIのRate Limitingでは、
+メールアドレスおよびIPアドレスの保護のため、
+専用のHMAC-SHA256秘密鍵を使用します。
+
+メール認証用とは異なる秘密鍵を生成してください。
+
+```bash
+openssl rand -base64 32
+```
+
+プロジェクトルートの `.env` に追加します。
+
+```dotenv
+AUTH_RATE_LIMIT_HMAC_SECRET=生成した秘密鍵
+AUTH_RATE_LIMIT_TRUSTED_PROXIES=172.30.54.10
+```
+
+- メール認証用HMAC秘密鍵とは異なる値を使用する。
+- デコード後32バイト以上のBase64形式とする。
+- 秘密鍵をGitHubにコミットしない。
+- 起動のたびに秘密鍵を再生成しない。
+- 同じRedisを利用する実行環境では同一用途の秘密鍵を使用する。
+
+Docker ComposeではNginxの固定IPアドレスを
+信頼できるProxyとして設定します。
+
+Proxyを使用しないIntelliJ IDEAからの直接起動では、
+信頼Proxyの設定は不要です。
+
+###### JWT Access Token用秘密鍵の設定（Issue #56）
+
+メール認証用・Rate Limiting用とは異なる独立した秘密鍵を生成します。
+
+```bash
+openssl rand -base64 32
+```
+
+生成した値を `.env` に追加します。
+
+```dotenv
+JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
+```
+
+- Base64形式、デコード後32バイト以上とする。
+- 既存の `.env` を上書きしない。秘密鍵をGit、ログ、チャット等に公開しない。
+- 同じAccess Tokenを検証するBackendでは同じJWT秘密鍵を設定する。
+- 鍵を変更すると旧鍵で署名したAccess Tokenは検証できなくなる。
+- 起動のたびに再生成せず、テスト専用の固定鍵を開発・本番環境で使用しない。
+
+###### Refresh Token Cookie設定（Issue #62）
+
+`AUTH_REFRESH_COOKIE_SECURE` は任意（未設定時true）。ローカルHTTPの場合のみ、既存 `.env` またはIntelliJ IDEAの実行構成に以下を追加する。
+
+```dotenv
+AUTH_REFRESH_COOKIE_SECURE=false
+```
+
+本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
+
 ##### 2-4. 既存の開発環境を使用している場合
 
 既存の開発環境を使用しているメンバーは、
 `.env.example` に追加された環境変数を
 各自の `.env` に反映してください。
 
-Issue #39の変更を取得した後は、
-以下の環境変数を追加する必要があります。
+Issue #39、#54、#56および#62の変更を取得した後は、
+以下の環境変数を確認してください。
 
-| 環境変数                       | 説明                               | 必須 |
-| ------------------------------ | ---------------------------------- | ---- |
-| EMAIL_VERIFICATION_HMAC_SECRET | メール認証コード保護用のHMAC秘密鍵 | 必須 |
+| 環境変数                        | 説明                               | 必須 |
+| ------------------------------- | ---------------------------------- | ---- |
+| EMAIL_VERIFICATION_HMAC_SECRET  | メール認証コード保護用のHMAC秘密鍵 | 必須 |
+| AUTH_RATE_LIMIT_HMAC_SECRET     | Rate Limiting用のHMAC秘密鍵        | 必須 |
+| AUTH_RATE_LIMIT_TRUSTED_PROXIES | 信頼できるProxyのIPアドレス        | 任意 |
+| JWT_ACCESS_TOKEN_SECRET | JWT Access Token署名・検証用秘密鍵 | 必須 |
+| AUTH_REFRESH_COOKIE_SECURE | Refresh Token CookieのSecure属性（デフォルトtrue） | 任意 |
 
 既存の `.env` を `.env.example` で上書きせず、
 不足している環境変数のみを追加してください。
@@ -234,11 +300,16 @@ IntelliJ IDEAからSpring Bootを直接起動する場合は、
 実行構成の環境変数にも以下の項目を追加してください。
 
 ```dotenv
-EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
+EMAIL_VERIFICATION_HMAC_SECRET=メール認証用秘密鍵
+AUTH_RATE_LIMIT_HMAC_SECRET=Rate Limiting用秘密鍵
+JWT_ACCESS_TOKEN_SECRET=JWT用秘密鍵
+# ローカルHTTPの場合のみ
+AUTH_REFRESH_COOKIE_SECURE=false
 ```
 
 Docker ComposeとIntelliJ IDEAで同じRedisを使用する場合は、
 同一のHMAC秘密鍵を設定してください。
+同じAccess Tokenを検証する場合はJWT秘密鍵も一致させてください。
 
 Docker Composeを利用する場合は、
 プロジェクトルートの `.env` に設定した値が
@@ -262,7 +333,7 @@ Docker Desktopを使用する場合は、
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
-```
+````
 
 初回はイメージと依存ライブラリのダウンロードに
 時間がかかる場合があります。
@@ -573,22 +644,234 @@ cd backend
 
 `backend/build/reports/tests/test/index.html`
 
-#### コードカバレッジ
+#### 最新のテスト実行結果
 
-JaCoCoを使用してコードカバレッジを計測します。
+Issue #64のJWT認証・会員情報取得API実装後のバックエンド全体のローカルGradle XML集計結果です（Commit `2b23fc5`）。PRのCI結果とは区別します。
 
-テスト実行後、カバレッジレポートが自動生成されます。
+```bash
+cd backend
+./gradlew spotlessCheck
+./gradlew clean build jacocoTestReport
+```
 
-HTMLレポート：
+| 項目 | 結果 |
+| --- | --- |
+| Test classes | 77 |
+| Total | 1385 |
+| Passed | 1385 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| 成功率 | 100.00% |
+| Issue #62との差 | +148 |
 
-`backend/build/reports/jacoco/test/html/index.html`
+主な認証・回帰テスト：
 
-XMLレポート：
+| テストクラス | 成功 / 全体 |
+| --- | --- |
+| AuthenticatedUserTest | 24 / 24 |
+| BearerTokenResolverTest | 49 / 49 |
+| AuthenticatedUserServiceTest | 14 / 14 |
+| JwtAuthenticationFilterTest | 17 / 17 |
+| SecurityConfigTest | 47 / 47 |
+| MeControllerTest | 9 / 9 |
+| JwtAuthenticationIntegrationTest | 13 / 13 |
+| JwtAuthenticationFailureIntegrationTest | 1 / 1 |
+| SignupIntegrationTest | 7 / 7 |
+| AuthControllerTest | 66 / 66 |
+| LoginControllerTest | 14 / 14 |
+| CsrfControllerTest | 6 / 6 |
+| AuthRateLimitFilterTest | 18 / 18 |
+| AuthRateLimitIntegrationTest | 30 / 30 |
+| AuthRateLimitRedisFailureIntegrationTest | 1 / 1 |
+| LoginIntegrationTest | 18 / 18 |
 
-`backend/build/reports/jacoco/test/jacocoTestReport.xml`
+#### 最新のコードカバレッジ（Issue #64）
 
-現時点では最低カバレッジ率による
-ビルド制限は設定していません。
+| 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
+| --- | --- | --- | --- | --- |
+| Instruction | 5408 | 5533 | 125 | 97.74% |
+| Branch | 517 | 545 | 28 | 94.86% |
+| Line | 1248 | 1280 | 32 | 97.50% |
+| Complexity | 544 | 574 | 30 | 94.77% |
+| Method | 291 | 293 | 2 | 99.32% |
+| Class | 97 | 97 | 0 | 100.00% |
+
+認証関連パッケージの計測結果：
+
+| パッケージ | Instruction | Branch |
+| --- | --- | --- |
+| com.sisa.domain.auth.dto.request | 97.33% | 100.00% |
+| com.sisa.global.error | 88.81% | 63.16% |
+| com.sisa.global.mail.service | 100.00% | N/A |
+| com.sisa.domain.auth.token | 97.42% | 100.00% |
+| com.sisa.domain.auth.ratelimit | 96.22% | 100.00% |
+| com.sisa.global.common.entity | 100.00% | N/A |
+| com.sisa.global.security | 99.11% | 92.22% |
+| com.sisa.global.mail.config | 100.00% | N/A |
+| com.sisa.domain.auth.entity | 100.00% | N/A |
+| com.sisa.global.config | 100.00% | N/A |
+| com.sisa.domain.auth.dto.response | 100.00% | N/A |
+| com.sisa.domain.auth.config | 100.00% | 100.00% |
+| com.sisa.domain.auth.repository | 99.15% | 98.92% |
+| com.sisa.domain.auth.service | 99.86% | 98.47% |
+| com.sisa.domain.auth.error | 97.30% | 50.00% |
+| com.sisa.domain.auth.controller | 100.00% | N/A |
+| com.sisa.domain.auth.jwt | 99.73% | 98.08% |
+| com.sisa.domain.auth.validation | 100.00% | 100.00% |
+| com.sisa.domain.auth.verification | 96.13% | 100.00% |
+| com.sisa.global.mail.error | 100.00% | N/A |
+
+JWT認証関連クラス：
+
+| クラス | Instruction | Branch | Line |
+| --- | --- | --- | --- |
+| AuthenticatedUser | 100.00% | 100.00% | 100.00% |
+| BearerTokenResolver | 100.00% | 96.15% | 100.00% |
+| JwtAuthenticationFilter | 100.00% | 100.00% | 100.00% |
+| SecurityConfig | 100.00% | N/A | 100.00% |
+| PublicApiEndpoints | 100.00% | N/A | 100.00% |
+| AuthenticatedUserService | 100.00% | 100.00% | 100.00% |
+| AuthController | 100.00% | N/A | 100.00% |
+| MeResponse | 100.00% | N/A | 100.00% |
+| JwtTokenProvider | 100.00% | 100.00% | 100.00% |
+| AccessTokenClaimsValidator | 99.47% | 97.73% | 100.00% |
+
+未実行箇所および詳細は [JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) を参照してください。高いカバレッジは脆弱性が存在しないことを保証しません。
+
+#### Issue #62時点のテスト実行記録（履歴）
+
+2026-12-13、Issue #62のLocalログイン実装後のバックエンド全体のローカル計測結果です（Commit `a19214f`）。
+
+```bash
+cd backend
+./gradlew spotlessCheck
+./gradlew clean build jacocoTestReport
+```
+
+| 項目 | 結果 |
+| --- | ---: |
+| Total | 1237 |
+| Passed | 1237 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| 成功率 | 100.00% |
+
+テストクラス数：70。
+
+| 対象 | クラス数 | 成功 / 全体 |
+| --- | ---: | ---: |
+| Localログイン | 10 | 111 / 111 |
+| Rate Limiting | 9 | 229 / 229 |
+| JWT Access Token | 7 | 196 / 196 |
+| Refresh Token | 14 | 244 / 244 |
+| 共通MVC・Security・Signup | 4 | 105 / 105 |
+
+RefreshTokenCookieFactoryTest等は複数グループに含まれるため、グループの件数は合算しません。Localログイン統合テスト18件、会員登録・Mailpit・メール認証・ログイン連携、実Redis障害および回帰テストを含みます。
+ローカルGradle XMLから集計した結果であり、PRのCI結果とは区別します。
+
+#### テスト実行結果の推移
+
+| 関連Issue | テスト件数 | 失敗 | 成功率 |
+| --- | ---: | ---: | ---: |
+| #48 メールアドレス認証・会員有効化 | 250 | 0 | 100% |
+| #52 認証コード再発行・再送信 | 411 | 0 | 100% |
+| #54 認証関連API Rate Limiting | 681 | 0 | 100% |
+| #56 JWT Access Token発行・検証基盤 | 877 | 0 | 100.00% |
+| #60 Redis Refresh Token管理基盤 | 1102 | 0 | 100.00% |
+| #62 メールアドレス・パスワードによるログイン | 1237 | 0 | 100.00% |
+| #64 JWT認証Filter・ログイン会員情報取得API | 1385 | 0 | 100.00% |
+
+Issue #62と#60の差は+135件、Issue #64と#62の差は+148件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
+
+#### Issue #62時点のコードカバレッジ（履歴）
+
+JaCoCoを使用してバックエンドのコードカバレッジを計測します。
+
+2026-12-13、Issue #62実装後の計測結果：
+
+| 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
+| --- | ---: | ---: | ---: | ---: |
+| Instruction Coverage | 5029 | 5154 | 125 | 97.57% |
+| Branch Coverage | 466 | 493 | 27 | 94.52% |
+| Line Coverage | 1151 | 1183 | 32 | 97.30% |
+| Complexity Coverage | 498 | 527 | 29 | 94.50% |
+| Method Coverage | 270 | 272 | 2 | 99.26% |
+| Class Coverage | 91 | 91 | 0 | 100.00% |
+
+認証関連パッケージの主な計測結果：
+
+| パッケージ | Instruction Coverage | Branch Coverage |
+| --- | ---: | ---: |
+| com.sisa.domain.auth.config | 100.00% | 100.00% |
+| com.sisa.domain.auth.controller | 100.00% | N/A |
+| com.sisa.domain.auth.dto.request | 97.33% | 100.00% |
+| com.sisa.domain.auth.dto.response | 100.00% | N/A |
+| com.sisa.domain.auth.entity | 100.00% | N/A |
+| com.sisa.domain.auth.error | 97.30% | 50.00% |
+| com.sisa.domain.auth.jwt | 99.73% | 98.08% |
+| com.sisa.domain.auth.ratelimit | 96.22% | 100.00% |
+| com.sisa.domain.auth.repository | 99.15% | 98.92% |
+| com.sisa.domain.auth.service | 99.85% | 98.37% |
+| com.sisa.domain.auth.token | 97.42% | 100.00% |
+| com.sisa.domain.auth.validation | 100.00% | 100.00% |
+| com.sisa.domain.auth.verification | 96.13% | 100.00% |
+| com.sisa.global.error | 88.81% | 63.16% |
+| com.sisa.global.security | 98.63% | 86.96% |
+
+Localログイン関連クラス：
+
+| クラス | Instruction | Branch | Line |
+| --- | ---: | ---: | ---: |
+| LoginCookieConfig | 100.00% | N/A | 100.00% |
+| LoginCookieProperties | 100.00% | N/A | 100.00% |
+| LoginRequest | 100.00% | 100.00% | 100.00% |
+| LoginResponse | 100.00% | N/A | 100.00% |
+| LoginUserResponse | 100.00% | N/A | 100.00% |
+| LocalCredentialRepository | N/A | N/A | N/A |
+| LocalAuthenticationResult | 100.00% | N/A | 100.00% |
+| LocalAuthenticationService | 100.00% | 100.00% | 100.00% |
+| LoginResult | 100.00% | N/A | 100.00% |
+| LoginService | 100.00% | 100.00% | 100.00% |
+| RefreshTokenCookieFactory | 100.00% | 100.00% | 100.00% |
+| AuthRateLimitService | 100.00% | 100.00% | 100.00% |
+| AuthRateLimitFilter | 100.00% | 100.00% | 100.00% |
+| AuthController | 100.00% | N/A | 100.00% |
+| SecurityConfig | 100.00% | N/A | 100.00% |
+
+JWT関連クラス：
+
+| クラス | Instruction | Branch | Line |
+| --- | ---: | ---: | ---: |
+| JwtProperties | 100.00% | 100.00% | 100.00% |
+| JwtConfig | 100.00% | 100.00% | 100.00% |
+| JwtTokenProvider | 100.00% | 100.00% | 100.00% |
+| IssuedAccessToken | 100.00% | N/A | 100.00% |
+| VerifiedAccessToken | 100.00% | N/A | 100.00% |
+| AccessTokenClaimsValidator | 99.47% | 97.73% | 100.00% |
+
+Refresh Token関連クラス：
+
+| クラス | Instruction | Branch | Line |
+| --- | ---: | ---: | ---: |
+| RefreshTokenConfig | 100.00% | N/A | 100.00% |
+| RefreshTokenProperties | 100.00% | 100.00% | 100.00% |
+| RefreshTokenGenerator | 100.00% | 100.00% | 100.00% |
+| RefreshTokenHasher | 79.41% | 100.00% | 77.78% |
+| RefreshTokenMetadata | 100.00% | 100.00% | 100.00% |
+| RefreshTokenRepository | 97.72% | 97.22% | 97.14% |
+| RefreshTokenService | 100.00% | 100.00% | 100.00% |
+| IssuedRefreshToken | 100.00% | N/A | 100.00% |
+| VerifiedRefreshToken | 100.00% | N/A | 100.00% |
+
+Issue #60以前の計測結果は各Issueの設計ドキュメントに保持します。
+
+HTMLレポート：`backend/build/reports/jacoco/test/html/index.html`
+
+XMLレポート：`backend/build/reports/jacoco/test/jacocoTestReport.xml`
+
+N/Aは計測対象の命令・分岐等がないことを示します。JaCoCoはJavaバイトコードを計測し、Redis Lua Scriptは実Redis統合テストで検証します。最低カバレッジ率によるビルド制限は未設定です。高いカバレッジは脆弱性が存在しないことを保証しません。
 
 ### フロントエンドのチェック
 
@@ -1020,7 +1303,7 @@ cd backend
 ### 基本方針
 
 - Spring Securityによるアクセス制御を行う。
-- JWT認証を前提としたステートレスな構成を採用する。
+- JWT Access Tokenによるステートレス認証を行う（Issue #64）。
 - デフォルトのフォームログインを無効にする。
 - HTTP Basic認証を無効にする。
 - デフォルトの認証ユーザー生成を無効にする。
@@ -1035,7 +1318,11 @@ global/security/
 ├── SecurityErrorCode.java
 ├── SecurityErrorResponseWriter.java
 ├── CustomAuthenticationEntryPoint.java
-└── CustomAccessDeniedHandler.java
+├── CustomAccessDeniedHandler.java
+├── AuthenticatedUser.java
+├── BearerTokenResolver.java
+├── PublicApiEndpoints.java
+└── JwtAuthenticationFilter.java
 ```
 
 | クラス                         | 役割                           |
@@ -1045,21 +1332,28 @@ global/security/
 | SecurityErrorResponseWriter    | エラーレスポンスの生成         |
 | CustomAuthenticationEntryPoint | 認証エラーの処理               |
 | CustomAccessDeniedHandler      | アクセス拒否エラーの処理       |
+| AuthenticatedUser | 不変の認証Principal |
+| BearerTokenResolver | Authorization Header解析 |
+| PublicApiEndpoints | 公開APIのMethod・Path管理 |
+| JwtAuthenticationFilter | JWT検証・会員状態確認・SecurityContext設定 |
 
 ### APIアクセス制御
 
-| Method | Endpoint           | 認証 | CSRF                     |
-| ------ | ------------------ | ---- | ------------------------ |
-| GET    | `/actuator/health` | 不要 | 不要                     |
-| GET    | `/api/auth/csrf`   | 不要 | 不要                     |
-| POST   | `/api/auth/signup` | 不要 | 必要                     |
-| その他 | その他のAPI        | 必要 | HTTPメソッドに応じて必要 |
+| Method | Endpoint                             | 認証 | CSRF                     |
+| ------ | ------------------------------------ | ---- | ------------------------ |
+| GET    | `/actuator/health`                   | 不要 | 不要                     |
+| GET    | `/api/auth/csrf`                     | 不要 | 不要                     |
+| POST   | `/api/auth/signup`                   | 不要 | 必要                     |
+| POST   | `/api/auth/verify-email`             | 不要 | 必要                     |
+| POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
+| POST   | `/api/auth/login` | 不要 | 必要 |
+| GET | `/api/auth/me` | 必要 | 不要 |
+| その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
 
-公開APIについては、HTTPメソッドおよびパスを
-個別に指定してアクセスを許可します。
-
-会員登録APIは未認証ユーザーでも利用できますが、
-有効なCSRFトークンが必要となります。
+公開APIはHTTPメソッドおよびパスを個別に指定します。
+会員登録、メール認証、再発行、ログインAPIは未認証アクセスを許可しますが、
+POSTでは有効なCSRFトークンが必要です。
+permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象外です。保護APIではAuthorization HeaderのBearer Tokenを検証します。
 
 ### 認証・認可エラー
 
@@ -1070,6 +1364,9 @@ RFC 9457に準拠したエラーレスポンスを返却します。
 | ---------------- | ---------------------- |
 | 401 Unauthorized | SECURITY_UNAUTHORIZED  |
 | 403 Forbidden    | SECURITY_ACCESS_DENIED |
+| 401 Unauthorized | AUTH_ACCESS_TOKEN_INVALID |
+| 500 Internal Server Error | AUTH_ACCESS_TOKEN_VALIDATION_FAILED |
+| 500 Internal Server Error | COMMON_INTERNAL_SERVER_ERROR |
 
 レスポンス例：
 
@@ -1079,7 +1376,7 @@ RFC 9457に準拠したエラーレスポンスを返却します。
     "title": "Unauthorized",
     "status": 401,
     "detail": "Authentication is required.",
-    "instance": "/api/users/me",
+    "instance": "/api/auth/me",
     "code": "SECURITY_UNAUTHORIZED"
 }
 ```
@@ -1161,16 +1458,11 @@ cd backend
 
 ### 今後の実装予定
 
-- メールアドレス認証API
-- PENDING会員の安全な有効化
-- 認証コード再発行・再送信API
-- 認証コード発行・再送信・検証のレート制限
+Issue #62でLocalログインとIP・メール単位の試行制限を実装済みです。
+
 - 未認証アカウントの安全な復旧および再登録
-- アカウント列挙への対策
-- メールアドレス・パスワードによるログイン
-- JWT Access Token
-- RedisによるRefresh Token管理
-- Refresh Token Rotation
+- アカウント列挙への追加対策
+- Refresh Token更新API、RotationおよびReuse Detection（Redis内部管理基盤はIssue #60で実装済み）
 - ログアウト
 - Google OAuth2 / OIDC認証
 - Googleアカウント連携
@@ -1271,9 +1563,10 @@ JPAマッピングおよびテスト内容については、
 Redisによる認証コード管理および認証メール送信処理を
 実装しています。
 
-メールアドレス認証API、会員ステータスの有効化、
-ログイン、JWTおよびGoogle OAuth2 / OIDC認証については、
-後続Issueで実装します。
+メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
+認証コード再発行はIssue #52、Rate LimitingはIssue #54、
+JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
+LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -1316,46 +1609,39 @@ SMTPによる認証メール送信を行います。
 ```mermaid
 flowchart TD
     A["AuthController"] --> B["AuthService"]
-    B --> C["SignupTransactionService"]
-
-    subgraph TX["MySQL Transaction"]
-        C --> D["UserRepository"]
-        C --> E["LocalCredentialRepository"]
-        D --> F[("MySQL")]
-        E --> F
-    end
-
-    C --> G["DB Commit"]
-    G --> H["EmailVerificationService"]
-    H --> I[("Redis")]
-    H --> J["VerificationMailService"]
-    J --> K["MailService"]
-    K --> L["SMTP / Mailpit"]
-    L --> M["SignupResponse"]
+    B --> T["SignupTransactionService"]
+    T --> U["UserRepository / LocalCredentialRepository"]
+    U --> DB[("MySQL")]
+    T -->|Commit / result| B
+    B --> I["InitialEmailVerificationTransactionService"]
+    B --> X["EmailVerificationResendTransactionService"]
+    B --> Y["EmailVerificationTransactionService"]
+    I --> L["UserRepository / SELECT FOR UPDATE"]
+    X --> L
+    Y --> L
+    L --> DB
+    I --> V["EmailVerificationService"]
+    X --> V
+    Y --> V
+    V --> G["VerificationCodeGenerator / VerificationCodeHasher"]
+    V --> E["EmailVerificationRepository"]
+    E --> LUA["Redis Lua Script"]
+    LUA --> R[("Redis")]
+    B -->|Transaction終了後| M["VerificationMailService"]
+    M --> MS["MailService"]
+    MS --> SMTP["SMTP / Mailpit"]
 ```
-
-AuthServiceは会員登録処理全体を管理します。
-
-SignupTransactionServiceは、
-会員情報および認証情報のデータベース保存を担当します。
-
-DBトランザクションが正常にコミットされた後、
-EmailVerificationServiceによる認証コード発行と
-VerificationMailServiceによる認証メール送信を行います。
 
 ### トランザクション管理
 
-usersおよびlocal_credentialsへの登録は
-同一トランザクション内で実行します。
-
-いずれかの保存処理が失敗した場合はロールバックし、
-認証コードの発行およびメール送信を行いません。
-
-AuthServiceにはPropagation.NEVERを設定し、
-既存のトランザクションへの参加を禁止しています。
-
-RedisおよびSMTPへのアクセスは
-MySQLトランザクションの外部で実行します。
+SignupTransactionServiceでusersとlocal_credentialsを同一トランザクションに保存します。
+会員登録のコミット完了後、InitialEmailVerificationTransactionServiceで独立した
+トランザクションを開始し、対象会員の悲観的ロックを取得します。
+会員IDおよびPENDING状態を確認し、ロック保持中にRedisへ初回認証情報を保存します。
+関連Redis Keyが存在する場合は初回発行を拒否し、既存情報を上書きしない。
+初回発行トランザクションが正常に終了した後にSMTP送信を行います。
+AuthServiceにはPropagation.NEVERを設定し、既存トランザクション内からの呼び出しを禁止します。
+MySQLのロールバックによってRedis更新を自動的に取り消すことはできない。
 
 ### 会員登録リクエスト
 
@@ -1388,11 +1674,11 @@ HTTP 201 Created
 
 ### メール送信状態
 
-| 状態          | 説明                                                        |
-| ------------- | ----------------------------------------------------------- |
-| SENT          | SMTPによるメール送信処理が正常に完了した                    |
-| NOT_SENT      | Redis接続障害やタイムアウトによりメール送信を実施していない |
-| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない              |
+| 状態          | 説明                                                            |
+| ------------- | --------------------------------------------------------------- |
+| SENT          | SMTPによるメール送信処理が正常に完了した                        |
+| NOT_SENT      | 初回発行拒否、Redis接続障害またはタイムアウトによりメール未送信 |
+| NOT_CONFIRMED | メール送信処理に失敗し、送信結果を確認できない                  |
 
 SENTは受信者のメールボックスへの到達を
 保証するものではありません。
@@ -1409,6 +1695,7 @@ SENTは受信者のメールボックスへの到達を
 | --------------------------- | ----------------------------------------------------------------------- |
 | メールアドレス重複          | 409 Conflictを返却し、認証コード発行およびメール送信を行わない          |
 | DB保存失敗                  | トランザクションをロールバックし、外部システムにアクセスしない          |
+| 初回発行拒否                | 既存情報を維持し、201 CreatedとNOT_SENTを返却する                       |
 | Redis接続障害・タイムアウト | PENDING会員を維持し、201 CreatedとNOT_SENTを返却する                    |
 | SMTP送信障害                | PENDING会員および認証情報を維持し、201 CreatedとNOT_CONFIRMEDを返却する |
 | 想定外の内部エラー          | 正常レスポンスへ変換せず、既存の例外処理へ委譲する                      |
@@ -1439,6 +1726,8 @@ MailpitのWeb UIから認証メールを確認できます。
 http://localhost:28025
 
 ### テスト
+
+Issue #43実装時点のテストケース数：
 
 | テストクラス                 | 種別               | 件数 |
 | ---------------------------- | ------------------ | ---: |
@@ -1492,20 +1781,18 @@ cd backend
 
 ### 注意事項
 
-会員登録APIとメール認証コード発行および
-メール送信処理の連携は実装済みです。
+会員登録APIと認証メール送信の連携はIssue #43、メールアドレス認証・会員有効化はIssue #48、
+認証コード再発行・再送信および間隔・回数制限はIssue #52で実装済みです。
 
-以下の機能は後続Issueで実装します。
+以下は後続課題です。
 
-- メールアドレス認証API
-- PENDINGからACTIVEへの安全な状態変更
-- 認証コード再送信API
-- 認証コード発行・再送信・検証のレート制限
-- 未認証アカウントの安全な復旧
-- アカウント列挙への対策
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
-上記のセキュリティ対策が完了するまでは、
-開発・テスト環境での利用を前提とします。
+必要な対策が完了するまでは、開発・テスト環境での利用を前提とします。
 
 ### 関連Issue
 
@@ -1608,6 +1895,7 @@ verificationDeliveryStatus: NOT_CONFIRMEDを返却します。
 
 したがって、会員登録時のメール送信障害は、
 通常、HTTP 503として直接返却されません。
+再発行APIのSMTP障害もHTTP 200 / NOT_CONFIRMEDとして返却し、Redisの認証情報および制限情報を維持します。
 
 ### テスト
 
@@ -1642,21 +1930,21 @@ SMTP統合テストを実行する場合はDockerを起動してください。
 
 ### 注意事項
 
-共通メール送信基盤およびRedisによる
-メール認証コード管理基盤を実装しています。
+共通メール送信基盤とRedis認証コード管理基盤を利用します。
+会員登録との連携はIssue #43、メール認証はIssue #48、再発行・再送信はIssue #52で実装済みです。
+SMTPはMySQLトランザクション終了後に実行し、障害時も発行済み認証情報および再発行制限を維持します。
+SMTP配送順序は保証しません。
 
-認証コード発行処理とメール送信処理は
-独立したサービスとして管理し、
-AuthServiceから順番に呼び出します。
+以下は後続課題です。
 
-会員登録APIとの連携はIssue #43で実装済みです。
-
-メールアドレス認証API、認証コード再送信API、
-レート制限および安全なアカウント復旧については、
-後続Issueで実装します。
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
 開発環境のMailpitを外部に公開しないでください。
-本番環境で利用するSMTPサービスは別途決定します。
+本番環境のSMTPサービスは別途決定します。
 
 ### 関連Issue
 
@@ -1687,20 +1975,25 @@ Redisを利用したメール認証コード管理基盤を実装しています
 
 ### 認証コードの仕様
 
-| 項目               | 内容               |
-| ------------------ | ------------------ |
-| 認証コード         | ASCII数字6桁       |
-| 生成方式           | SecureRandom       |
-| 保護方式           | HMAC-SHA256        |
-| 保存先             | Redis              |
-| データ構造         | Redis Hash         |
-| 有効期限           | 5分（300秒）       |
-| 最大認証失敗回数   | 5回                |
-| 同時実行制御       | Redis Lua Script   |
-| 認証成功時         | 認証情報を即時削除 |
-| 認証失敗時         | 失敗回数を加算     |
-| 再発行時           | 既存コードの無効化 |
-| 同一コードの再発行 | 拒否して再生成     |
+| 項目                   | 内容               |
+| ---------------------- | ------------------ |
+| 認証コード             | ASCII数字6桁       |
+| 生成方式               | SecureRandom       |
+| 保護方式               | HMAC-SHA256        |
+| 保存先                 | Redis              |
+| データ構造             | Redis Hash         |
+| 有効期限               | 5分（300秒）       |
+| 最大認証失敗回数       | 5回                |
+| 同時実行制御           | Redis Lua Script   |
+| 認証成功時             | 認証情報を即時削除 |
+| 認証失敗時             | 失敗回数を加算     |
+| 再発行時               | 既存コードの無効化 |
+| 同一コードの再発行     | 拒否して再生成     |
+| 再発行間隔             | 60秒               |
+| 再発行制限期間         | 1時間              |
+| 最大再発行回数         | 3回                |
+| 制限方式               | Fixed Window       |
+| 最大コード生成試行回数 | 5回                |
 
 ### パッケージ構成
 
@@ -1709,10 +2002,13 @@ domain/auth/
 ├── config/
 │   ├── EmailVerificationConfig.java
 │   └── EmailVerificationProperties.java
+├── error/
+│   └── InitialVerificationCodeUnavailableException.java
 ├── verification/
 │   ├── VerificationCodeGenerator.java
 │   ├── VerificationCodeHasher.java
-│   └── VerificationResult.java
+│   ├── VerificationResult.java
+│   └── VerificationResendResult.java
 ├── repository/
 │   └── EmailVerificationRepository.java
 └── service/
@@ -1720,6 +2016,7 @@ domain/auth/
 
 resources/redis/
 ├── issue-verification-code.lua
+├── resend-verification-code.lua
 └── verify-email-code.lua
 ```
 
@@ -1750,6 +2047,8 @@ resources/redis/
 
 ### テスト
 
+Issue #39実装時点のテストケース数：
+
 | テストクラス                            | 種別            | テスト件数 |
 | --------------------------------------- | --------------- | ---------: |
 | VerificationCodeGeneratorTest           | 単体テスト      |          8 |
@@ -1775,6 +2074,9 @@ cd backend
 統合テストを実行する前にDockerを起動してください。
 
 開発用Redisコンテナの事前起動は不要です。
+上記の件数はIssue #39実装時点の記録です。
+Issue #52ではRepository単体テストとRedis再発行統合テストを追加・更新しました。
+現在の実行結果はGradleレポートおよびCIを参照してください。
 
 ### 設計ドキュメント
 
@@ -1784,31 +2086,494 @@ cd backend
 
 ### 注意事項
 
-メール認証コード管理基盤と会員登録APIの連携は
-Issue #43で実装済みです。
+会員登録との連携はIssue #43、会員有効化はIssue #48、再発行APIおよび間隔・回数制限はIssue #52で実装済みです。
+初回発行と再発行はMySQLの悲観的ロックとRedis Lua Scriptで競合を制御します。
+MySQL、RedisおよびSMTP間の完全な原子性は保証しません。
 
-会員登録時にDBコミットが完了した後、
-認証コードを発行し、Redisに認証情報を保存します。
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
-Redisへの保存が正常に完了した場合のみ、
-SMTPによる認証メール送信を実行します。
+開発・テスト環境に限定します。
 
-認証コードの検証処理および再発行処理は
-内部サービスとして実装していますが、
-公開HTTP APIとしては提供していません。
+## メールアドレス認証・会員有効化
 
-以下の機能は後続Issueで実装します。
+Issue #48において、
+メールアドレス認証APIおよび会員有効化機能を実装しました。
+
+会員登録時に発行された認証コードと
+登録時に設定したパスワードを検証し、
+PENDING状態の会員をACTIVEへ変更します。
+
+### API一覧
+
+| Method | Endpoint                 | 説明                           |
+| ------ | ------------------------ | ------------------------------ |
+| GET    | `/api/auth/csrf`         | CSRFトークンの取得             |
+| POST   | `/api/auth/signup`       | 会員登録・認証メール送信       |
+| POST   | `/api/auth/verify-email` | メールアドレス認証・会員有効化 |
+
+### 実装内容
 
 - メールアドレス認証API
-- 認証コード再送信API
+- メールアドレスの正規化
+- リクエストの入力値検証
+- PENDING会員の確認
+- ローカル認証情報の取得
+- PasswordEncoderによるパスワード照合
+- Redisによる認証コード検証
+- 認証コードの有効期限および失敗回数の管理
+- 認証成功時のRedis認証情報削除
 - PENDINGからACTIVEへの状態変更
-- 発行・再送信・検証のレート制限
-- DBとRedis間の認証完了時の整合性管理
-- メール送信失敗時の安全な復旧
-- 同時再送信およびメール送信順序への対策
+- email_verified_atの保存
+- 悲観的ロックによる同時実行制御
+- Redis障害時の会員状態維持
+- 共通エラーレスポンスとの連携
+- Spring SecurityおよびCSRF検証との連携
+
+### リクエスト
+
+POST `/api/auth/verify-email`
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!",
+    "code": "012345"
+}
+```
+
+認証コードは先頭の0を保持するため、
+String型として取り扱います。
+
+### 正常レスポンス
+
+HTTP 200 OK
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "status": "ACTIVE",
+    "emailVerifiedAt": "2026-12-11T11:30:00"
+}
+```
+
+メール認証成功時にJWTやRefresh Tokenは発行しません。
+
+### 処理フロー
+
+```mermaid
+flowchart TD
+    A["メール認証リクエスト"] --> B["CSRF・入力値検証"]
+    B --> C["AuthService"]
+    C --> D["EmailVerificationTransactionService"]
+    D --> E["MySQL会員取得・行ロック"]
+    E --> F{"PENDING会員か"}
+    F -->|No| X["認証拒否"]
+    F -->|Yes| G{"パスワード一致"}
+    G -->|No| X
+    G -->|Yes| H["Redis認証コード検証"]
+    H --> I{"認証成功"}
+    I -->|No| X
+    I -->|Yes| J["Redis認証情報削除済み"]
+    J --> K["User.verifyEmail"]
+    K --> L["MySQL Commit"]
+    L --> M["200 OK / ACTIVE"]
+```
+
+### エラーコード
+
+| HTTP | Error Code                          | 内容                                     |
+| ---- | ----------------------------------- | ---------------------------------------- |
+| 400  | AUTH_EMAIL_VERIFICATION_FAILED      | 会員情報、パスワードまたは会員状態が不正 |
+| 400  | AUTH_VERIFICATION_CODE_INVALID      | 認証コード不一致                         |
+| 400  | AUTH_VERIFICATION_CODE_EXPIRED      | 認証コード期限切れまたは未発行           |
+| 429  | AUTH_VERIFICATION_ATTEMPTS_EXCEEDED | 認証失敗回数の上限到達                   |
+| 503  | AUTH_VERIFICATION_UNAVAILABLE       | 認証基盤の一時的な障害                   |
+| 403  | SECURITY_ACCESS_DENIED              | CSRF検証失敗                             |
+| 400  | COMMON_VALIDATION_FAILED            | 入力値検証失敗                           |
+| 400  | COMMON_MALFORMED_JSON               | 不正なJSON                               |
+| 500  | COMMON_INTERNAL_SERVER_ERROR        | 想定外の内部エラー                       |
+
+### トランザクションおよび同時実行制御
+
+AuthService.verifyEmail()にはPropagation.NEVERを設定し、
+既存トランザクション内での実行を禁止します。
+
+EmailVerificationTransactionServiceにおいて
+MySQLトランザクションを開始します。
+
+UserRepositoryのfindByEmailForUpdate()を利用し、
+PESSIMISTIC_WRITEによって同一会員に対する
+認証処理を直列化します。
+
+Redisの認証コード検証は、
+既存のLua Scriptによって原子的に実行します。
+
+認証成功時にはUser.verifyEmail()を呼び出し、
+JPAのDirty Checkingによって
+会員情報を更新します。
+
+### MySQLとRedis間の整合性
+
+MySQLとRedisの処理は独立しています。
+Redisで認証コードを消費した後にMySQLがロールバックされた場合、PENDING状態は維持されますが、消費済みコードは復元されません。
+Issue #52により、再発行条件を満たすPENDING会員は新しい認証コードを取得できます。
+再発行時にRedis更新後のDB障害が発生してもRedisの更新は自動的に取り消されません。
+
+- [メール認証コード再発行・再送信設計書](docs/auth/email-verification-resend-flow.md)
+
+### テスト
+
+以下のテストクラスを追加・更新しました。
+
+| テストクラス                            | 種別                                |
+| --------------------------------------- | ----------------------------------- |
+| VerifyEmailRequestTest                  | 入力値検証テスト                    |
+| EmailVerificationTransactionServiceTest | 単体テスト                          |
+| AuthServiceTest                         | 単体テスト                          |
+| AuthControllerTest                      | APIテスト                           |
+| SecurityConfigTest                      | Securityテスト                      |
+| EmailVerificationIntegrationTest        | MySQL・Redis統合テスト              |
+| SignupIntegrationTest                   | MySQL・Redis・Mailpit全体連携テスト |
+
+主な検証項目：
+
+- 正常なメール認証
+- 不正なパスワードおよび認証コード
+- 認証コードの期限切れ
+- 認証失敗回数の上限到達
+- 認証コードの再利用防止
+- PENDING以外の会員の認証拒否
+- 同時認証リクエスト
+- Redis接続障害およびタイムアウト
+- MySQLコミット直前の障害によるロールバック
+- 既存トランザクションからの呼び出し拒否
+- CSRF検証
+- 会員登録からメール受信、会員有効化までの全体連携
+
+2026-12-11時点のバックエンド全テスト実行結果：
+
+- Total: 250
+- Passed: 250
+- Failures: 0
+- Errors: 0
+- Skipped: 0
+
+### 設計ドキュメント
+
+- [メールアドレス認証・会員有効化設計書](docs/auth/email-verification-flow.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+- [会員登録・メール認証連携設計書](docs/auth/signup-flow.md)
+- [メール認証コード管理基盤 設計・実装ガイド](docs/auth/email-verification.md)
+
+### 制約事項
+
+メール認証はIssue #48、再発行APIおよび再発行制限はIssue #52で実装済みです。
+
+認証関連APIのIP単位およびメールアドレス単位の
+Rate LimitingはIssue #54で実装済みです。
+
+以下の項目は後続課題とします。
+
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
+- 分散IPからの大量リクエストへの追加対策
+- メールアドレス単位の制限を悪用した一時的なサービス利用妨害への対策
+
+会員レコードのロック中にパスワード照合およびRedisアクセスを行うため、
+高負荷時のロック競合に注意が必要です。
+
+SMTP送信はトランザクション外で実行します。
+
+Rate Limitingのみですべての不正リクエストを防止できるものではありません。
+必要なセキュリティ対策が完了するまでは開発・テスト環境に限定します。
+
+Rate Limitingの詳細については、以下の設計ドキュメントを参照してください。
+
+- [認証関連API Rate Limiting設計・実装ガイド](docs/auth/rate-limiting.md)
+
+## メール認証コード再発行・再送信
+
+Issue #52ではPENDING会員を対象とした認証コード再発行・再送信APIを実装しました。
+
+### API一覧
+
+| Method | Endpoint                             | 説明                     |
+| ------ | ------------------------------------ | ------------------------ |
+| POST   | `/api/auth/resend-verification-code` | 認証コード再発行・再送信 |
+
+ログインは不要ですが、有効なCSRFトークンが必要です。
+
+### 実装内容
+
+- PENDING会員およびローカルパスワードの確認
+- 新しい6桁のコード発行、HMAC-SHA256、旧コード無効化
+- 認証失敗回数およびコードTTLの初期化
+- 60秒の再発行間隔制限、Fixed Windowによる1時間以内の最大3回制限
+- Redis Lua Scriptによる原子的な処理
+- MySQLの悲観的ロックによる初回発行・再発行・メール認証の競合制御
+- DBトランザクション外のSMTP送信
+- RedisおよびSMTP障害時の例外処理
+
+### リクエスト
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!"
+}
+```
+
+### 正常レスポンス
+
+HTTP 200 OK
+
+```json
+{
+    "userId": 1,
+    "email": "user@example.com",
+    "status": "PENDING",
+    "verificationDeliveryStatus": "SENT"
+}
+```
+
+SMTP送信障害時はHTTP 200 / NOT_CONFIRMEDを返却します。
+Redis接続障害またはタイムアウト時はHTTP 503を返却し、メール送信を実行しません。
+
+### Redisデータ構造
+
+| Key                                             | 型     | TTL   |
+| ----------------------------------------------- | ------ | ----- |
+| `auth:email-verification:{userId}`              | Hash   | 5分   |
+| `auth:email-verification:cooldown:{userId}`     | String | 60秒  |
+| `auth:email-verification:resend-count:{userId}` | String | 1時間 |
+
+初回発行は再発行回数に含めません。制限期間は最初の再発行成功から開始し、後続の再発行で延長しません。
+
+### テスト
+
+DTO、Controller、Security、Service、Repositoryの単体・APIテスト、
+Redis Lua Script統合テスト、MySQL・Redisの同時実行テスト、Mailpitの全体連携テストを追加・更新しました。
+
+```bash
+cd backend
+./gradlew spotlessCheck
+./gradlew clean build jacocoTestReport
+```
+
+最新の実行件数およびカバレッジはGradleレポートとCIを参照してください。
+JaCoCoはLua Scriptのカバレッジを直接計測しません。
+
+### 設計ドキュメント
+
+- [メール認証コード再発行・再送信設計書](docs/auth/email-verification-resend-flow.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+- [メール認証コード管理基盤](docs/auth/email-verification.md)
+
+### 制約事項
+
+認証関連APIのIP単位およびメールアドレス単位のRate LimitingはIssue #54で実装済みです。
+
+ログインAPIの試行制限はIssue #62で実装済みです。安全な所有権回復等は後続課題です。
+必要な対策が完了するまでは開発・テスト環境に限定します。
 
 ### 関連Issue
 
 - #34 メールアドレス・パスワードによる会員登録APIの実装
 - #37 Spring MailおよびSMTPによるメール送信基盤の構築
 - #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
+- #48 メールアドレス認証APIおよび会員有効化機能の実装
+- #52 メール認証コード再発行および再送信APIの実装
+
+## 認証関連API Rate Limiting
+
+Issue #54では認証関連APIへの過剰なリクエストを
+抑制するため、Rate Limitingを実装しました。
+
+### 実装内容
+
+- IPアドレス単位のリクエスト制限
+- メールアドレス単位のリクエスト制限
+- APIごとに独立した制限設定
+- Redis Lua Scriptによる原子的な回数管理
+- Fixed Window方式
+- HMAC-SHA256による識別子の保護
+- 信頼できるReverse Proxyの設定
+- Spring Security Filter Chainとの統合
+- HTTP 429およびRetry-After
+- Redis障害時のFail Closed
+
+### 対象APIおよび制限設定
+
+| Endpoint                                | IP単位     | メール単位  |
+| --------------------------------------- | ---------- | ----------- |
+| POST /api/auth/signup                   | 10回 / 1分 | 5回 / 10分  |
+| POST /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
+| POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
+| POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
+
+### 処理順序
+
+```mermaid
+flowchart TD
+    A["HTTP Request"] --> B["IP Rate Limiting"]
+    B --> C["CSRF検証"]
+    C --> D["Bean Validation"]
+    D --> E["Email Rate Limiting"]
+    E --> F["AuthService / LoginService"]
+```
+
+IP単位の制限はCSRF検証より前に実行します。
+
+メールアドレス単位の制限は
+Bean Validation成功後、業務処理の前に実行します。
+
+### エラーレスポンス
+
+| HTTP | Error Code                   | 内容                        |
+| ---- | ---------------------------- | --------------------------- |
+| 429  | AUTH_RATE_LIMIT_EXCEEDED     | リクエスト制限超過          |
+| 503  | AUTH_RATE_LIMIT_UNAVAILABLE  | Rate Limiting基盤の通信障害 |
+| 500  | COMMON_INTERNAL_SERVER_ERROR | 想定外の内部エラー          |
+
+Rate Limitingの429レスポンスには
+Retry-Afterヘッダーを設定します。
+
+Redis障害時は認証処理を許可しません。
+
+実Redis障害統合テストで発生した
+Connection resetについても、
+Cause Chainによる例外判定を追加しています。
+
+### 環境変数
+
+```dotenv
+AUTH_RATE_LIMIT_HMAC_SECRET=生成した秘密鍵
+AUTH_RATE_LIMIT_TRUSTED_PROXIES=172.30.54.10
+```
+
+既存のメール認証用HMAC秘密鍵とは
+異なる秘密鍵を設定してください。
+
+### テスト
+
+実Redisを利用したLua Scriptの統合テスト、
+100件の同時リクエストに対する制限テスト、
+API・Security統合テストおよび
+実際のRedis通信障害テストを実装しました。
+
+2026-12-12のバックエンド全体のJaCoCo計測結果：
+
+| 項目        | カバレッジ |
+| ----------- | ---------: |
+| Instruction |     97.73% |
+| Branch      |     93.75% |
+| Line        |     97.20% |
+| Method      |     98.79% |
+| Class       |    100.00% |
+
+### 制約事項
+
+ログインAPIの試行制限はIssue #62で実装済みです。
+安全な未認証アカウント復旧、
+アカウント列挙対策およびシステム全体の
+メール送信数制限は後続課題です。
+
+必要なセキュリティ対策が完了するまでは、
+開発・テスト環境での利用を前提とします。
+
+### 設計ドキュメント
+
+- [認証関連API Rate Limiting設計・実装ガイド](docs/auth/rate-limiting.md)
+- [会員・認証API設計書](docs/auth/api-design.md)
+
+### 関連Issue
+
+- #54 認証関連APIのRate Limitingおよび不正リクエスト対策の実装
+
+## JWT Access Token発行・検証基盤
+
+Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利用するJWT Access Tokenの内部発行・検証基盤を実装しました。
+
+- Spring Security OAuth2 JOSE / Nimbus JOSE + JWT、HS256、TTL 15分、Clock Skew 30秒。
+- `sub` は正のLong会員IDの文字列、`jti` はUUID、`token_use` は `access`。
+- `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
+- 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
+- 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
+- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。JWT認証FilterはIssue #64で実装済み。Refresh Token更新APIは未実装。
+
+設定：`JWT_ACCESS_TOKEN_SECRET`（Base64、デコード後32バイト以上）。既存のHMAC秘密鍵と共用しない。
+
+詳細：[JWT Access Token設計・実装ガイド](docs/auth/jwt-access-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#56
+
+## Redis Refresh Token管理基盤
+
+Issue #60ではLocalログインおよびGoogle OAuth2 / OIDCから将来共通利用するRefresh Tokenの内部管理基盤を実装しました。
+
+- SecureRandomで32バイトの乱数を生成し、Base64 URL-safe（Paddingなし、43文字）のOpaque Tokenに変換する。
+- SHA-256で64文字の小文字16進数Hashを生成し、原文はRedis・MySQLに保存しない。
+- Redis Keyは `auth:refresh-token:v1:{tokenHash}`。Valueは会員ID、Family ID、発行日時、有効期限のJSONとする。
+- TTLはデフォルト7日、1秒〜7日の整数秒。保存とTTL設定は原子的に行い、既存Keyを上書きしない。
+- `RefreshTokenService.issueRefreshToken(Long)`、`verifyRefreshToken(String)`、`revokeRefreshToken(String)` を提供する。
+- Redis TTLとMetadataの時刻条件を検証し、検証によってTTLを延長しない。Redis障害時はFail Closedとする。
+- 複数の独立したToken Familyを許可する。個別失効はAccess Tokenの即時失効を意味しない。
+- Issue #62でログイン時のCookie配送を実装済み。公開更新API、Rotation、Reuse Detection、Family単位の一括失効、ログアウトは後続Issueの対象とする。
+
+設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリは不要です。
+
+詳細：[Refresh Token設計・実装ガイド](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#60
+
+## メールアドレス・パスワードによるログイン
+
+Issue #62で `POST /api/auth/login` を実装しました。ACTIVEかつメール認証済みのLocal会員のみ認証し、JWT Access TokenをJSON、Opaque Refresh TokenをHttpOnly Cookieで返します。CSRFを維持し、IP30回/1分・メール5回/5分のRate Limitingを適用します。
+
+`AUTH_REFRESH_COOKIE_SECURE` は任意（未設定時true）。ローカルHTTPの場合のみ、既存 `.env` またはIntelliJ IDEAの実行構成に以下を追加する。
+
+```dotenv
+AUTH_REFRESH_COOKIE_SECURE=false
+```
+
+本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
+
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
+
+Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
+
+詳細：[Localログイン設計・実装ガイド](docs/auth/local-login.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#62
+
+## JWT認証Filter・ログイン会員情報取得API
+
+Issue #64で `GET /api/auth/me` を実装しました。認証済み会員の現在の情報を返し、同一リクエストでDBを再取得しません。
+
+```http
+GET /api/auth/me
+Authorization: Bearer <access-token>
+```
+
+HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`displayName`、`status` のみです。
+
+- JWT署名・Claims検証後、MySQLで会員の存在・ACTIVE・メール認証済みを毎回確認します。
+- Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal` と `principal.userId()` を使用します。
+- クライアント指定の会員IDを認証情報として信頼しません。テナント・店舗・業務の認可は各ドメインで別途実施します。
+- MySQL障害時はFail Closed。Redis障害のみでは正常なJWT認証を妨げません。
+- Refresh Token更新・Rotation・Reuse Detection・ログアウト等は後続課題です。
+
+詳細：[JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)
+
+関連Issue：#64
+
+<!-- issue64-docs:v1 -->

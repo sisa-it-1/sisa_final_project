@@ -13,7 +13,7 @@
 
 会員の共通情報と認証方式固有の情報を分離し、メールアドレス・パスワード認証およびGoogle OAuth2 / OIDC認証に対応可能なデータ構造を提供する。会員は認証方式に依存しない共通の `users.id` で識別する。
 
-本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。会員登録API、メール送信、メール認証、ログイン、JWT、Redisによるトークン管理、Googleとの通信および所属管理は後続実装の対象である。
+本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。V1の範囲外となる会員登録・メール送信・メール認証・Localログイン・JWT/Redis Token内部基盤は後続Issueで実装済みである。Googleとの通信および所属管理は別途扱う。
 
 ## 2. 基本設計方針
 
@@ -268,9 +268,9 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 | V1マイグレーション・3テーブル     | 実装済み                |
 | Entity・Repository・JPA Auditing  | 実装済み                |
 | 永続化テスト14件                  | 実装済み・PR #32 CI成功 |
-| メール会員登録API                 | 未実装                  |
-| メール送信・Redis認証コード・再送 | 未実装                  |
-| ログイン・JWT・Refresh Token      | 未実装                  |
+| メール会員登録API | #34で実装済み |
+| メール送信・Redis認証コード・再送 | #37・#39・#43・#48・#52で実装済み |
+| Localログイン・JWT・Refresh Token | #56・#60・#62・#64で実装済み（公開更新APIは未実装） |
 | Google OAuth2 / OIDC・手動連携    | 未実装                  |
 | 組織・店舗所属との連携            | 後続ドメインで実装      |
 
@@ -284,3 +284,7 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 - [LocalCredential永続化テスト](../../backend/src/test/java/com/sisa/domain/auth/repository/LocalCredentialRepositoryTest.java)
 - [OAuthAccount永続化テスト](../../backend/src/test/java/com/sisa/domain/auth/repository/OAuthAccountRepositoryTest.java)
 - [プロジェクトREADME](../../README.md)
+
+Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
+
+<!-- issue64-docs:v1 -->

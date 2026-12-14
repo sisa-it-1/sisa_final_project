@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.auth.entity.LocalCredential;
 import com.sisa.domain.user.entity.User;
+import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.domain.user.repository.UserRepository;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
+import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,10 +73,10 @@ class LocalCredentialRepositoryTest {
             () ->
                 jdbcTemplate.update(
                     """
-          INSERT INTO local_credentials
-              (user_id, password_hash, created_at, updated_at)
-          VALUES (?, ?, NOW(6), NOW(6))
-          """,
+                INSERT INTO local_credentials
+                    (user_id, password_hash, created_at, updated_at)
+                VALUES (?, ?, NOW(6), NOW(6))
+                """,
                     -1L,
                     passwordHash))
         .isInstanceOf(DataIntegrityViolationException.class);
@@ -94,12 +96,78 @@ class LocalCredentialRepositoryTest {
             () ->
                 jdbcTemplate.update(
                     """
-          INSERT INTO local_credentials
-              (user_id, password_hash, created_at, updated_at)
-          VALUES (?, ?, NOW(6), NOW(6))
-          """,
+                INSERT INTO local_credentials
+                    (user_id, password_hash, created_at, updated_at)
+                VALUES (?, ?, NOW(6), NOW(6))
+                """,
                     user.getId(),
                     passwordHash))
         .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  @DisplayName("メールアドレスでLocal認証情報と会員を取得する")
+  void findsCredentialByUserEmail() {
+
+    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
+
+    User user =
+        userRepository.saveAndFlush(
+            User.createVerified("login-local@example.com", "ログインテスト", verifiedAt));
+
+    Long userId = user.getId();
+
+    String rawPassword = "TestPassword123!";
+
+    String passwordHash = passwordEncoder.encode(rawPassword);
+
+    localCredentialRepository.saveAndFlush(LocalCredential.create(user, passwordHash));
+
+    entityManager.clear();
+
+    LocalCredential found =
+        localCredentialRepository.findByUserEmail("login-local@example.com").orElseThrow();
+
+    assertThat(found.getUserId()).isEqualTo(userId);
+
+    assertThat(
+            entityManager
+                .getEntityManagerFactory()
+                .getPersistenceUnitUtil()
+                .isLoaded(found, "user"))
+        .isTrue();
+
+    assertThat(found.getUser().getEmail()).isEqualTo("login-local@example.com");
+
+    assertThat(found.getUser().getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+    assertThat(found.getUser().getEmailVerifiedAt()).isEqualTo(verifiedAt);
+
+    assertThat(found.getPasswordHash()).isEqualTo(passwordHash).isNotEqualTo(rawPassword);
+
+    assertThat(passwordEncoder.matches(rawPassword, found.getPasswordHash())).isTrue();
+  }
+
+  @Test
+  @DisplayName("存在しないメールアドレスの認証情報は取得できない")
+  void returnsEmptyForUnknownEmail() {
+
+    assertThat(localCredentialRepository.findByUserEmail("unknown-login@example.com")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Local認証情報が存在しない会員は取得対象外となる")
+  void returnsEmptyForUserWithoutCredential() {
+
+    User user =
+        userRepository.saveAndFlush(
+            User.createVerified(
+                "without-local@example.com", "ローカル認証なし", LocalDateTime.of(2026, 12, 13, 10, 0)));
+
+    entityManager.clear();
+
+    assertThat(userRepository.findByEmail(user.getEmail())).isPresent();
+
+    assertThat(localCredentialRepository.findByUserEmail(user.getEmail())).isEmpty();
   }
 }

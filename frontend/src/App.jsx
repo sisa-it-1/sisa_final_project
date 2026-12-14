@@ -1,35 +1,11 @@
-import { useState } from "react";
-import api from "./api/client";
-import "./App.css";
+import { RouterProvider } from "react-router/dom"
+import { AppProviders } from "@/app/providers/AppProviders"
+import { router } from "@/app/router/router"
 
-function App() {
-  const [status, setStatus] = useState("未確認");
-  const [loading, setLoading] = useState(false);
-
-  async function checkHealth() {
-    setLoading(true);
-
-    try {
-      const { data } = await api.get("/health");
-      setStatus(data?.status ?? "応答形式を確認してください");
-    } catch {
-      setStatus("接続に失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  }
-
+export default function App() {
   return (
-    <main>
-      <h1>SISA Final Project</h1>
-
-      <button type="button" onClick={checkHealth} disabled={loading}>
-        {loading ? "確認中…" : "バックエンド接続確認"}
-      </button>
-
-      <p>API・DBの状態：{status}</p>
-    </main>
-  );
+    <AppProviders>
+      <RouterProvider router={router} />
+    </AppProviders>
+  )
 }
-
-export default App;
