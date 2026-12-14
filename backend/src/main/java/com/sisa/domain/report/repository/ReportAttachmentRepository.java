@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -47,4 +48,31 @@ public interface ReportAttachmentRepository extends JpaRepository<ReportAttachme
     """)
   Optional<Long> findAssignmentId(
       @Param("tenantId") Long tenantId, @Param("attachmentId") Long attachmentId);
+
+  /** 만료된 임시 첨부파일의 정리 대상 정보를 조회한다. */
+  @Query(
+      """
+    select a.id as id,
+           a.tenantId as tenantId,
+           a.assignmentId as assignmentId
+    from ReportAttachment a
+    where a.status = :status
+      and a.expiresAt <= :now
+      and a.reportId is null
+    order by a.expiresAt asc, a.id asc
+    """)
+  List<CleanupCandidate> findExpiredCandidates(
+      @Param("status") ReportAttachmentStatus status,
+      @Param("now") LocalDateTime now,
+      Pageable pageable);
+
+  /** 만료 파일 정리에 필요한 최소한의 정보만 조회한다. */
+  interface CleanupCandidate {
+
+    Long getId();
+
+    Long getTenantId();
+
+    Long getAssignmentId();
+  }
 }
