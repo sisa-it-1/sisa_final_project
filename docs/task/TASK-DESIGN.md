@@ -52,25 +52,25 @@ notificationsは担当4と共同で仕様および実装担当を協議する。
 
 支店ごとの業務割当を管理するテーブル。
 
-| カラム | データ型 | 説明 |
-|---|---|---|
-| id | BIGINT | 主キー |
-| tenant_id | BIGINT | 会社ID |
-| task_id | BIGINT | 業務ID |
-| branch_id | BIGINT | 支店ID |
-| assignee_membership_id | BIGINT | 担当従業員の所属ID |
-| assigned_by | BIGINT | 割当実行者 |
-| status | VARCHAR(24) | 業務進捗状態 |
-| assigned_at | DATETIME(6) | 割当日時 |
-| created_at | DATETIME(6) | 作成日時 |
-| updated_at | DATETIME(6) | 更新日時 |
-| version | BIGINT | 楽観的ロック用 |
+| カラム                  | データ型 | 説明             |
+|----------------------|---|----------------|
+| id                   | BIGINT | 主キー            |
+| tenant_id            | BIGINT | 会社ID           |
+| task_id              | BIGINT | 業務ID           |
+| branch_id            | BIGINT | 支店ID           |
+| tenant_membership_id | BIGINT | 担当従業員の所属ID     |
+| assigned_by          | BIGINT | 割当実行者のusers.id |
+| status               | VARCHAR(24) | 業務進捗状態         |
+| assigned_at          | DATETIME(6) | 割当日時           |
+| created_at           | DATETIME(6) | 作成日時           |
+| updated_at           | DATETIME(6) | 更新日時           |s
+| version              | BIGINT | 楽観的ロック用        |
 
 ### 3.3 制約および注意事項
 
 - tenant_idによって会社単位のデータ分離を行う。
 - task_assignmentsは1業務につき1支店1レコードを基本とする。
-- assignee_membership_idがNULLの場合は支店共通業務とする。
+- tenant_membership_idがNULLの場合は支店共通業務とする。
 - 外部キーはV2組織DBの反映後に調整する。
 - 実際のMigration番号はチームリーダーと協議する。
 
