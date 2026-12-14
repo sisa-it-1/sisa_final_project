@@ -17,6 +17,7 @@ import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.global.error.BusinessException;
 import java.time.Clock;
@@ -472,16 +473,20 @@ class RefreshTokenServiceIntegrationTest {
   }
 
   @Test
-  @DisplayName("実RedisでRotationとReuse Detectionを実行する")
+  @DisplayName("実Redisで会員IDを保持するRotationとReuse Detectionを実行する")
   void rotatesAndDetectsReuse() {
 
     IssuedRefreshToken initial = issue(USER_ID);
 
     IssuedRefreshToken independent = issue(USER_ID);
 
-    IssuedRefreshToken rotated = service.rotateRefreshToken(initial.tokenValue());
+    RotatedRefreshToken rotationResult = service.rotateRefreshToken(initial.tokenValue());
+
+    IssuedRefreshToken rotated = rotationResult.refreshToken();
 
     createdKeys.add(keyOf(rotated.tokenValue()));
+
+    assertThat(rotationResult.userId()).isEqualTo(USER_ID.longValue());
 
     assertThat(rotated.tokenValue()).isNotEqualTo(initial.tokenValue());
 
@@ -489,8 +494,15 @@ class RefreshTokenServiceIntegrationTest {
 
     assertThat(rotated.expiresAt()).isEqualTo(initial.expiresAt());
 
-    assertThat(service.verifyRefreshToken(rotated.tokenValue()).familyId())
-        .isEqualTo(initial.familyId());
+    VerifiedRefreshToken verified = service.verifyRefreshToken(rotated.tokenValue());
+
+    assertThat(verified.userId()).isEqualTo(rotationResult.userId());
+
+    assertThat(verified.familyId()).isEqualTo(initial.familyId());
+
+    assertThat(verified.issuedAt()).isEqualTo(rotated.issuedAt());
+
+    assertThat(verified.expiresAt()).isEqualTo(rotated.expiresAt());
 
     assertFailure(
         () -> service.verifyRefreshToken(initial.tokenValue()),
