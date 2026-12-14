@@ -91,7 +91,7 @@ flowchart TD
     G --> H["Redis Refresh Token"]
     H --> I["Refresh Token Cookie"]
     I --> J["200 / no-store"]
-    I -. 生成失敗 .-> K["Refresh Token個別失効を試行"]
+    I -. 生成失敗 .-> K["Refresh Token Family失効を試行"]
 ```
 
 IP Rate Limiting → CSRF → JSON解析・Bean Validation → Email Rate Limiting → LoginService。
@@ -99,9 +99,9 @@ IP Rate Limiting → CSRF → JSON解析・Bean Validation → Email Rate Limiti
 1. `LocalAuthenticationService.authenticate` は読み取り専用DBトランザクションで、JOIN FETCHによりLocalCredentialとUserを取得する。
 2. `PasswordEncoder.matches` で照合し、認証情報がない場合はBean初期化時に生成したDummy Hashを照合する。ACTIVEかつメール認証日時ありの場合のみ認証成功とする。
 3. DBトランザクション終了後、JWT Access Token → Opaque Refresh Token → Cookie → LoginResponseの順で生成する。`LoginService` は `Propagation.NEVER` により既存トランザクション内の実行を拒否する。
-4. Refresh Token発行後にCookie生成等が失敗した場合は個別失効を試みる。失効自体が失敗してもログイン成功を返さず、残存TokenはTTLで失効する。
+4. Refresh Token発行後にCookie生成等が失敗した場合は該当Familyの失効を試みる（Issue #67）。失効自体が失敗してもログイン成功を返さず、残存TokenはTTLで失効する。
 
-Access TokenはDB/Redisに保存しない。Refresh Token原文はRedis/MySQLに保存せず、SHA-256 HashをKeyに用いる。各ログインは独立したToken Familyとjtiを発行する。内部の個別失効は他のセッションを失効させない。
+Access TokenはDB/Redisに保存しない。Refresh Token原文はRedis/MySQLに保存せず、SHA-256 HashをKeyに用いる。各ログインは独立したToken Familyとjtiを発行する。Family単位の失効は他のFamilyを失効させず、既発行Access Tokenの即時失効も行わない。
 
 IPは30回/1分、正規化メールは5回/5分。成功・失敗を問わず有効な試行を集計し、成功時に初期化しない。IP制限はCSRF・入力検証より先、メール制限は入力検証後。Redis Lua Script、HMAC-SHA256、Fixed Windowを再利用し、Redis障害時はFail Closedとする。永続的アカウントロックではない。
 
@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。公開更新API、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -249,3 +249,11 @@ Dummy Hashと統一401は列挙・時間差への対策の一部であり、完�
 - [JWT認証設計・実装ガイド](jwt-authentication.md)
 
 <!-- issue64-docs:v1 -->
+
+## 12. Issue #67との連携
+
+既存ログインのService呼び出し・APIレスポンス・Cookie属性は維持し、Refresh Token保存先をv2 TokenとFamilyへ切り替えた。Cookie生成等の失敗時には該当Familyの失効を試みる。旧v1 Tokenは使用しない。第8章はIssue #62時点の履歴として保持する。
+
+- [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
+
+<!-- issue67-docs:v1 -->

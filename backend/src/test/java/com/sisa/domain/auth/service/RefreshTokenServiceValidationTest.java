@@ -10,10 +10,9 @@ import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenRepository;
+import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.RefreshTokenMetadata;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.global.error.BusinessException;
 import java.net.SocketException;
@@ -64,7 +63,7 @@ class RefreshTokenServiceValidationTest {
 
   @Mock private RefreshTokenHasher hasher;
 
-  @Mock private RefreshTokenRepository repository;
+  @Mock private RefreshTokenV2Repository repository;
 
   private RefreshTokenService service;
 
@@ -80,7 +79,7 @@ class RefreshTokenServiceValidationTest {
   @DisplayName("正常なRefresh Tokenを検証する")
   void verifiesValidRefreshToken() {
 
-    RefreshTokenMetadata metadata =
+    VerifiedRefreshToken metadata =
         createMetadata(USER_ID, NOW.minusSeconds(60), NOW.plusSeconds(600));
 
     mockLookup(Optional.of(metadata));
@@ -99,7 +98,7 @@ class RefreshTokenServiceValidationTest {
 
     verify(hasher).hash(TOKEN_VALUE);
 
-    verify(repository).find(TOKEN_HASH);
+    verify(repository).findActive(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -110,7 +109,7 @@ class RefreshTokenServiceValidationTest {
   @DisplayName("Long型の最大会員IDを取得できる")
   void verifiesMaximumUserId() {
 
-    RefreshTokenMetadata metadata =
+    VerifiedRefreshToken metadata =
         createMetadata(Long.MAX_VALUE, NOW.minusSeconds(60), NOW.plusSeconds(600));
 
     mockLookup(Optional.of(metadata));
@@ -129,7 +128,7 @@ class RefreshTokenServiceValidationTest {
     assertFailure(
         () -> service.verifyRefreshToken(TOKEN_VALUE), AuthErrorCode.REFRESH_TOKEN_INVALID);
 
-    verify(repository).find(TOKEN_HASH);
+    verify(repository).findActive(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -148,7 +147,7 @@ class RefreshTokenServiceValidationTest {
   void validatesTimestampBoundaries(
       long issuedOffsetMillis, long expiresOffsetMillis, boolean expectedValid) {
 
-    RefreshTokenMetadata metadata =
+    VerifiedRefreshToken metadata =
         createMetadata(
             USER_ID, NOW.plusMillis(issuedOffsetMillis), NOW.plusMillis(expiresOffsetMillis));
 
@@ -168,7 +167,7 @@ class RefreshTokenServiceValidationTest {
           () -> service.verifyRefreshToken(TOKEN_VALUE), AuthErrorCode.REFRESH_TOKEN_INVALID);
     }
 
-    verify(repository).find(TOKEN_HASH);
+    verify(repository).findActive(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -191,18 +190,18 @@ class RefreshTokenServiceValidationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  @DisplayName("Refresh Tokenを個別に失効させる")
-  void revokesRefreshToken(boolean deleted) {
+  @DisplayName("Refresh TokenのFamilyを失効させる")
+  void revokesRefreshToken(boolean revoked) {
 
     when(hasher.hash(TOKEN_VALUE)).thenReturn(TOKEN_HASH);
 
-    when(repository.delete(TOKEN_HASH)).thenReturn(deleted);
+    when(repository.revokeFamily(TOKEN_HASH, NOW)).thenReturn(revoked);
 
-    assertThat(service.revokeRefreshToken(TOKEN_VALUE)).isEqualTo(deleted);
+    assertThat(service.revokeRefreshToken(TOKEN_VALUE)).isEqualTo(revoked);
 
     verify(hasher).hash(TOKEN_VALUE);
 
-    verify(repository).delete(TOKEN_HASH);
+    verify(repository).revokeFamily(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -216,13 +215,13 @@ class RefreshTokenServiceValidationTest {
 
     when(hasher.hash(TOKEN_VALUE)).thenReturn(TOKEN_HASH);
 
-    when(repository.find(TOKEN_HASH)).thenThrow(exception);
+    when(repository.findActive(TOKEN_HASH, NOW)).thenThrow(exception);
 
     assertFailure(() -> service.verifyRefreshToken(TOKEN_VALUE), expectedErrorCode);
 
     verify(hasher).hash(TOKEN_VALUE);
 
-    verify(repository).find(TOKEN_HASH);
+    verify(repository).findActive(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -236,13 +235,13 @@ class RefreshTokenServiceValidationTest {
 
     when(hasher.hash(TOKEN_VALUE)).thenReturn(TOKEN_HASH);
 
-    when(repository.delete(TOKEN_HASH)).thenThrow(exception);
+    when(repository.revokeFamily(TOKEN_HASH, NOW)).thenThrow(exception);
 
     assertFailure(() -> service.revokeRefreshToken(TOKEN_VALUE), expectedErrorCode);
 
     verify(hasher).hash(TOKEN_VALUE);
 
-    verify(repository).delete(TOKEN_HASH);
+    verify(repository).revokeFamily(TOKEN_HASH, NOW);
 
     verifyNoMoreInteractions(repository);
 
@@ -269,17 +268,17 @@ class RefreshTokenServiceValidationTest {
     verifyNoInteractions(generator, repository);
   }
 
-  private void mockLookup(Optional<RefreshTokenMetadata> metadata) {
+  private void mockLookup(Optional<VerifiedRefreshToken> metadata) {
 
     when(hasher.hash(TOKEN_VALUE)).thenReturn(TOKEN_HASH);
 
-    when(repository.find(TOKEN_HASH)).thenReturn(metadata);
+    when(repository.findActive(TOKEN_HASH, NOW)).thenReturn(metadata);
   }
 
-  private static RefreshTokenMetadata createMetadata(
+  private static VerifiedRefreshToken createMetadata(
       long userId, Instant issuedAt, Instant expiresAt) {
 
-    return new RefreshTokenMetadata(userId, FAMILY_ID, issuedAt, expiresAt);
+    return new VerifiedRefreshToken(userId, FAMILY_ID, issuedAt, expiresAt);
   }
 
   private static void assertFailure(ThrowingCallable action, AuthErrorCode expectedErrorCode) {
