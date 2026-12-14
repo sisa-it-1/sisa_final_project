@@ -257,13 +257,12 @@ class SecurityConfigTest {
   }
 
   @Test
-  @DisplayName("ログインAPIの公開後も更新APIには認証が必要である")
-  void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
+  @DisplayName("未認証ユーザーは有効なCSRFトークンで更新APIにアクセスできる")
+  void permitsRefreshWithoutAccessToken() throws Exception {
 
-    mockMvc
-        .perform(post("/api/auth/refresh").with(csrf().asHeader()))
-        .andExpect(status().isUnauthorized())
-        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+    mockMvc.perform(post("/api/auth/refresh").with(csrf().asHeader())).andExpect(status().isOk());
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
   }
 
   @Test
@@ -464,7 +463,8 @@ class SecurityConfigTest {
     "POST, /api/auth/signup",
     "POST, /api/auth/verify-email",
     "POST, /api/auth/resend-verification-code",
-    "POST, /api/auth/login"
+    "POST, /api/auth/login",
+    "POST, /api/auth/refresh"
   })
   @DisplayName("公開APIでは不正なJWTが付与されてもJWT認証を実行しない")
   void skipsJwtAuthenticationOnPublicEndpoints(String method, String path) throws Exception {
@@ -486,7 +486,8 @@ class SecurityConfigTest {
     "GET, /api/auth/signup",
     "GET, /api/auth/verify-email",
     "GET, /api/auth/resend-verification-code",
-    "GET, /api/auth/login"
+    "GET, /api/auth/login",
+    "GET, /api/auth/refresh"
   })
   @DisplayName("公開対象外のHTTP MethodにはJWT認証を適用する")
   void rejectsInvalidJwtOnNonPublicHttpMethods(String method, String path) throws Exception {
@@ -657,6 +658,12 @@ class SecurityConfigTest {
 
     @PostMapping({"/api/auth/signup", "/api/auth/verify-email"})
     public String publicAuthenticationEndpoint() {
+
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/refresh")
+    public String refresh() {
 
       return "OK";
     }

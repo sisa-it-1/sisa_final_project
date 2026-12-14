@@ -19,7 +19,8 @@ public record AuthRateLimitProperties(
     @NotNull @Valid EndpointPolicy signup,
     @NotNull @Valid EndpointPolicy verifyEmail,
     @NotNull @Valid EndpointPolicy resendVerificationCode,
-    @NotNull @Valid EndpointPolicy login) {
+    @NotNull @Valid EndpointPolicy login,
+    @NotNull @Valid IpOnlyEndpointPolicy refresh) {
 
   private static final int MINIMUM_KEY_LENGTH = 32;
 
@@ -53,6 +54,8 @@ public record AuthRateLimitProperties(
 
   public record EndpointPolicy(@NotNull @Valid LimitPolicy ip, @NotNull @Valid LimitPolicy email) {}
 
+  public record IpOnlyEndpointPolicy(@NotNull @Valid LimitPolicy ip) {}
+
   public record LimitPolicy(@Min(1) int maxRequests, @NotNull Duration window) {
 
     @AssertTrue(message = "Rate limit window must be within " + "the supported millisecond range.") public boolean isWindowValid() {
@@ -78,6 +81,8 @@ public record AuthRateLimitProperties(
         + resendVerificationCode
         + ", login="
         + login
+        + ", refresh="
+        + refresh
         + "]";
   }
 }
