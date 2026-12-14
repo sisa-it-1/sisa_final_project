@@ -81,4 +81,18 @@ class TranslationServiceTest {
         .isInstanceOf(BusinessException.class)
         .hasFieldOrPropertyWithValue("errorCode", TranslationErrorCode.PROVIDER_UNAVAILABLE);
   }
+
+  @Test
+  @DisplayName("文章がnullならエラーになる")
+  void nullText() {
+    assertThatThrownBy(() -> translationService.translate(null, "ko"))
+        .isInstanceOf(BusinessException.class)
+        .hasFieldOrPropertyWithValue("errorCode", TranslationErrorCode.TEXT_INVALID);
+  }
+
+  @Test
+  @DisplayName("1文字の文章なら翻訳できる")
+  void singleCharacterText() {
+    assertThat(translationService.translate("a", "ko").translatedText()).isEqualTo("[ko] a");
+  }
 }
