@@ -204,7 +204,7 @@ curl -i http://localhost:28081/actuator/health
 
 ## 10. 制約事項・後続課題
 
-- Refresh Token Rotation、Reuse Detection、Family一括失効、公開更新API、ログアウトは未実装。
+- Issue #67でRefresh Token Rotation、Reuse Detection、Family単位の失効を内部実装済み。公開更新API・ログアウトは未実装。Family失効は既発行Access Tokenを即時失効させない。
 - Access Token自体の即時失効・Blacklistは未実装。会員停止・削除による現在状態での拒否とは区別する。
 - Google OAuth2 / OIDC、アカウント連携、テナント・店舗単位の認可、安全な所有権回復等は後続課題。
 - 本番HTTPS、Cookie、Origin、ログ、分散攻撃対策を別途確認する。開発・テスト環境での利用を前提とする。
@@ -220,3 +220,11 @@ curl -i http://localhost:28081/actuator/health
 - [README](../../README.md)
 
 <!-- issue64-docs:v1 -->
+
+## 12. Issue #67との連携
+
+JWT認証Filterと会員情報取得APIの仕様は変更しない。Redis v2 Family管理はAccess Token認証から独立している。第8章はIssue #64の履歴として保持する。
+
+- [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
+
+<!-- issue67-docs:v1 -->

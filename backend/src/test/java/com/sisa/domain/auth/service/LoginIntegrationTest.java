@@ -3,7 +3,6 @@ package com.sisa.domain.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -20,7 +19,7 @@ import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
-import com.sisa.domain.auth.repository.RefreshTokenRepository;
+import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
@@ -104,7 +103,9 @@ class LoginIntegrationTest {
 
   private static final String REFRESH_COOKIE = "refresh_token";
 
-  private static final String REFRESH_PREFIX = "auth:refresh-token:v1:";
+  private static final String REFRESH_PREFIX = "auth:refresh-token:v2:";
+
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v2:";
 
   private static final String RATE_LIMIT_PREFIX = "auth:rate-limit:";
 
@@ -115,6 +116,8 @@ class LoginIntegrationTest {
   private final Set<String> fixtureEmails = new HashSet<>();
 
   private Set<String> originalRefreshKeys;
+
+  private Set<String> originalFamilyKeys;
 
   private Set<String> originalRateLimitKeys;
 
@@ -138,7 +141,7 @@ class LoginIntegrationTest {
 
   @MockitoSpyBean private JwtTokenProvider jwtTokenProvider;
 
-  @MockitoSpyBean private RefreshTokenRepository refreshTokenRepository;
+  @MockitoSpyBean private RefreshTokenV2Repository refreshTokenRepository;
 
   @MockitoSpyBean private RefreshTokenCookieFactory refreshTokenCookieFactory;
 
@@ -146,6 +149,8 @@ class LoginIntegrationTest {
   void captureOriginalRedisState() {
 
     originalRefreshKeys = keys(REFRESH_PREFIX);
+
+    originalFamilyKeys = keys(FAMILY_PREFIX);
 
     originalRateLimitKeys = keys(RATE_LIMIT_PREFIX);
   }
@@ -156,6 +161,8 @@ class LoginIntegrationTest {
     try {
 
       deleteNewKeys(REFRESH_PREFIX, originalRefreshKeys);
+
+      deleteNewKeys(FAMILY_PREFIX, originalFamilyKeys);
 
       deleteNewKeys(RATE_LIMIT_PREFIX, originalRateLimitKeys);
 
@@ -217,6 +224,8 @@ class LoginIntegrationTest {
     assertThat(responseJson.contains(tokens.refreshToken())).isFalse();
 
     assertThat(newRefreshKeys()).hasSize(1);
+
+    assertThat(newFamilyKeys()).hasSize(1);
   }
 
   @Test
@@ -346,6 +355,8 @@ class LoginIntegrationTest {
 
     assertThat(newRefreshKeys()).hasSize(2);
 
+    assertThat(newFamilyKeys()).hasSize(2);
+
     assertThat(refreshTokenService.revokeRefreshToken(first.refreshToken())).isTrue();
 
     assertThatThrownBy(() -> refreshTokenService.verifyRefreshToken(first.refreshToken()))
@@ -358,7 +369,15 @@ class LoginIntegrationTest {
     assertThat(refreshTokenService.verifyRefreshToken(second.refreshToken()))
         .isEqualTo(secondRefresh);
 
-    assertThat(newRefreshKeys()).hasSize(1);
+    assertThat(newRefreshKeys()).hasSize(2);
+
+    assertThat(newFamilyKeys()).hasSize(2);
+
+    assertThat(redisTemplate.opsForValue().get(FAMILY_PREFIX + firstRefresh.familyId()))
+        .contains("|REVOKED|");
+
+    assertThat(redisTemplate.opsForValue().get(FAMILY_PREFIX + secondRefresh.familyId()))
+        .contains("|ACTIVE|");
   }
 
   @Test
@@ -381,11 +400,17 @@ class LoginIntegrationTest {
 
     assertThat(newRefreshKeys()).hasSize(3);
 
+    assertThat(newFamilyKeys()).hasSize(3);
+
     Set<String> refreshKeysBeforeRejection = keys(REFRESH_PREFIX);
+
+    Set<String> familyKeysBeforeRejection = keys(FAMILY_PREFIX);
 
     assertRateLimited(performLogin(IP_B, user.email(), RAW_PASSWORD), 300);
 
     assertThat(keys(REFRESH_PREFIX)).isEqualTo(refreshKeysBeforeRejection);
+
+    assertThat(keys(FAMILY_PREFIX)).isEqualTo(familyKeysBeforeRejection);
 
     String key = rateLimitKey(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, user.email());
 
@@ -420,10 +445,14 @@ class LoginIntegrationTest {
 
     assertThat(newRefreshKeys()).isEmpty();
 
+    assertThat(newFamilyKeys()).isEmpty();
+
     // 別IPからの正常ログインは許可される。
     performLogin(IP_B, user.email(), RAW_PASSWORD).andExpect(status().isOk());
 
     assertThat(newRefreshKeys()).hasSize(1);
+
+    assertThat(newFamilyKeys()).hasSize(1);
   }
 
   @Test
@@ -452,6 +481,7 @@ class LoginIntegrationTest {
               ready.countDown();
 
               if (!start.await(10, TimeUnit.SECONDS)) {
+
                 throw new IllegalStateException("Concurrent login start timed out.");
               }
 
@@ -496,6 +526,8 @@ class LoginIntegrationTest {
           .containsExactlyInAnyOrder(200, 200, 200, 200, 200, 429, 429, 429);
 
       assertThat(newRefreshKeys()).hasSize(5);
+
+      assertThat(newFamilyKeys()).hasSize(5);
 
       String key = rateLimitKey(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, user.email());
 
@@ -551,6 +583,7 @@ class LoginIntegrationTest {
                 .with(
                     request -> {
                       request.setRemoteAddr(IP_A);
+
                       return request;
                     })
                 .cookie(csrfPair.cookie())
@@ -569,6 +602,8 @@ class LoginIntegrationTest {
     assertEmailCounterAbsent(user.email());
 
     assertThat(newRefreshKeys()).isEmpty();
+
+    assertThat(newFamilyKeys()).isEmpty();
   }
 
   @Test
@@ -593,6 +628,8 @@ class LoginIntegrationTest {
     assertEmailCounterAbsent(user.email());
 
     assertThat(newRefreshKeys()).isEmpty();
+
+    assertThat(newFamilyKeys()).isEmpty();
   }
 
   @Test
@@ -612,6 +649,8 @@ class LoginIntegrationTest {
     assertEmailCounterAbsent(user.email());
 
     assertThat(newRefreshKeys()).isEmpty();
+
+    assertThat(newFamilyKeys()).isEmpty();
   }
 
   @Test
@@ -630,6 +669,8 @@ class LoginIntegrationTest {
         .isInstanceOf(IllegalTransactionStateException.class);
 
     assertThat(newRefreshKeys()).isEmpty();
+
+    assertThat(newFamilyKeys()).isEmpty();
   }
 
   @Test
@@ -654,7 +695,7 @@ class LoginIntegrationTest {
               return invocation.callRealMethod();
             })
         .when(refreshTokenRepository)
-        .save(anyString(), any());
+        .saveInitial(any(), any());
 
     SessionTokens tokens =
         extractTokens(
@@ -673,8 +714,11 @@ class LoginIntegrationTest {
 
     doAnswer(
             invocation -> {
-              // Cookie生成時点ではRefresh Tokenが保存済みである。
+
+              // Cookie生成時点ではTokenとFamilyが保存済みである。
               assertThat(newRefreshKeys()).hasSize(1);
+
+              assertThat(newFamilyKeys()).hasSize(1);
 
               throw new IllegalStateException(sensitiveMarker);
             })
@@ -691,7 +735,14 @@ class LoginIntegrationTest {
 
     assertThat(result.getResponse().getContentAsString().contains(sensitiveMarker)).isFalse();
 
-    assertThat(newRefreshKeys()).isEmpty();
+    assertThat(newRefreshKeys()).hasSize(1);
+
+    Set<String> newFamilies = newFamilyKeys();
+
+    assertThat(newFamilies).hasSize(1);
+
+    assertThat(redisTemplate.opsForValue().get(newFamilies.iterator().next()))
+        .contains("|REVOKED|");
   }
 
   private TestUser createUser(UserStatus userStatus, boolean withLocalCredential) {
@@ -769,6 +820,7 @@ class LoginIntegrationTest {
         .with(
             request -> {
               request.setRemoteAddr(ip);
+
               return request;
             })
         .contentType(MediaType.APPLICATION_JSON)
@@ -871,37 +923,49 @@ class LoginIntegrationTest {
 
     String key = REFRESH_PREFIX + tokenHash;
 
+    String familyKey = FAMILY_PREFIX + refresh.familyId();
+
     assertThat(tokenHash.matches("[0-9a-f]{64}")).isTrue();
 
     assertThat(redisTemplate.hasKey(key)).isTrue();
+
+    assertThat(redisTemplate.hasKey(familyKey)).isTrue();
 
     assertThat(redisTemplate.hasKey(REFRESH_PREFIX + tokens.refreshToken())).isFalse();
 
     String metadata = redisTemplate.opsForValue().get(key);
 
-    assertThat(metadata).isNotNull();
+    assertThat(metadata).isNotNull().doesNotContain(tokens.refreshToken());
 
-    assertThat(metadata.contains(tokens.refreshToken())).isFalse();
+    assertThat(metadata.split("\\|", -1))
+        .containsExactly(
+            refresh.familyId().toString(),
+            "ACTIVE",
+            Long.toString(refresh.issuedAt().toEpochMilli()),
+            Long.toString(refresh.expiresAt().toEpochMilli()));
 
-    Number storedUserId = JsonPath.read(metadata, "$.userId");
+    String family = redisTemplate.opsForValue().get(familyKey);
 
-    String storedFamilyId = JsonPath.read(metadata, "$.familyId");
+    assertThat(family).isNotNull().doesNotContain(tokens.refreshToken());
 
-    String storedIssuedAt = JsonPath.read(metadata, "$.issuedAt");
+    assertThat(family.split("\\|", -1))
+        .containsExactly(
+            user.id().toString(),
+            refresh.familyId().toString(),
+            "ACTIVE",
+            tokenHash,
+            Long.toString(refresh.issuedAt().toEpochMilli()),
+            Long.toString(refresh.expiresAt().toEpochMilli()));
 
-    String storedExpiresAt = JsonPath.read(metadata, "$.expiresAt");
-
-    assertThat(storedUserId.longValue()).isEqualTo(user.id());
-
-    assertThat(storedFamilyId).isEqualTo(refresh.familyId().toString());
-
-    assertThat(Instant.parse(storedIssuedAt)).isEqualTo(refresh.issuedAt());
-
-    assertThat(Instant.parse(storedExpiresAt)).isEqualTo(refresh.expiresAt());
+    assertThat(redisTemplate.hasKey("auth:refresh-token:v1:" + tokenHash)).isFalse();
 
     Long ttl = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
 
+    Long familyTtl = redisTemplate.getExpire(familyKey, TimeUnit.MILLISECONDS);
+
     assertThat(ttl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
+
+    assertThat(familyTtl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
 
     // Cookieの有効期間は発行されたTokenの有効期間を超えない。
     assertThat(tokens.cookieMaxAge())
@@ -919,6 +983,8 @@ class LoginIntegrationTest {
         .andExpect(result -> assertNoTokens(result));
 
     assertThat(newRefreshKeys()).isEmpty();
+
+    assertThat(newFamilyKeys()).isEmpty();
   }
 
   private void assertRateLimited(ResultActions actions, long maximumRetryAfter) throws Exception {
@@ -982,9 +1048,19 @@ class LoginIntegrationTest {
     return result;
   }
 
+  private Set<String> newFamilyKeys() {
+
+    Set<String> result = keys(FAMILY_PREFIX);
+
+    result.removeAll(originalFamilyKeys);
+
+    return result;
+  }
+
   private void deleteNewKeys(String prefix, Set<String> originalKeys) {
 
     if (originalKeys == null) {
+
       return;
     }
 
@@ -993,6 +1069,7 @@ class LoginIntegrationTest {
     created.removeAll(originalKeys);
 
     if (!created.isEmpty()) {
+
       redisTemplate.delete(created);
     }
   }
@@ -1008,6 +1085,7 @@ class LoginIntegrationTest {
 
     @Override
     public String toString() {
+
       return "CsrfPair[REDACTED]";
     }
   }
@@ -1017,6 +1095,7 @@ class LoginIntegrationTest {
 
     @Override
     public String toString() {
+
       return "SessionTokens[REDACTED]";
     }
   }
