@@ -31,6 +31,9 @@ export default function SignupPage() {
             </Button>
           )}
           <Button asChild variant="link" className="h-11">
+            <Link to="/login">{t("login.title")}</Link>
+          </Button>
+          <Button asChild variant="link" className="h-11">
             <Link to="/">{t("signup.home")}</Link>
           </Button>
         </>

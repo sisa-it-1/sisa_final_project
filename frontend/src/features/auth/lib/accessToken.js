@@ -35,6 +35,11 @@ export function getAccessToken() {
   return current
 }
 
+// Rendering a route must not mutate the token store.
+export function hasAccessToken(expiresAt) {
+  return current?.expiresAt === expiresAt && isValid(current)
+}
+
 export function clearAccessToken() {
   current = null
 }

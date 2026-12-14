@@ -44,6 +44,28 @@
     "show": "{{label}}を表示",
     "hide": "{{label}}を隠す"
   },
+  "login": {
+    "title": "ログイン",
+    "description": "登録したメールアドレスとパスワードを入力してください。",
+    "submit": "ログインする",
+    "submitting": "ログイン中…",
+    "createAccount": "アカウントを作成する",
+    "continue": "ログインへ進む",
+    "invalidResponse": "ログイン処理の応答が正しくありません。しばらくしてからもう一度お試しください。",
+    "confirmationFailed": "ログイン状態を確認できませんでした。もう一度ログインしてください。"
+  },
+  "auth": {
+    "checking": "ログイン状態を確認しています…",
+    "expired": "セッションの有効期限が切れました。もう一度ログインしてください。",
+    "required": "アカウント情報を表示するには、もう一度ログインしてください。"
+  },
+  "account": {
+    "title": "アカウント情報",
+    "verified": "ログインを確認しました",
+    "userId": "ユーザーID",
+    "status": "会員ステータス",
+    "active": "有効"
+  },
   "signup": {
     "title": "会員登録",
     "description": "Tsunagu-Workのアカウントを作成します。",

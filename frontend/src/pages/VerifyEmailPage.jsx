@@ -26,9 +26,16 @@ export default function VerifyEmailPage() {
         <span className="[&:lang(ko)]:break-keep">{t("verifyEmail.description")}</span>
       )}
       actions={
-        <Button asChild variant="link" className="h-11">
-          <Link to="/">{t("signup.home")}</Link>
-        </Button>
+        <>
+          {verified && (
+            <Button asChild className="min-h-11 w-full text-center whitespace-normal">
+              <Link to="/login">{t("login.continue")}</Link>
+            </Button>
+          )}
+          <Button asChild variant="link" className="h-11">
+            <Link to="/">{t("signup.home")}</Link>
+          </Button>
+        </>
       }
     >
       {verified ? (

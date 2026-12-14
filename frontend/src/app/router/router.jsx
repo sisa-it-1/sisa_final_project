@@ -1,18 +1,43 @@
+import { UserRound } from "lucide-react"
 import { createBrowserRouter } from "react-router"
+import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
+import AccountPage from "@/pages/AccountPage"
 import HomePage from "@/pages/HomePage"
+import LoginPage from "@/pages/LoginPage"
 import SignupPage from "@/pages/SignupPage"
 import VerifyEmailPage from "@/pages/VerifyEmailPage"
 import NotFoundPage from "@/pages/NotFoundPage"
+import { GuestRoute } from "./GuestRoute"
+import { ProtectedRoute } from "./ProtectedRoute"
+
+const navigation = [
+  { to: "/app", labelKey: "account.title", icon: UserRound, end: true },
+]
 
 export const router = createBrowserRouter([
   {
     Component: PublicLayout,
     children: [
       { index: true, Component: HomePage },
-      { path: "signup", Component: SignupPage },
-      { path: "verify-email", Component: VerifyEmailPage },
+      {
+        Component: GuestRoute,
+        children: [
+          { path: "login", Component: LoginPage },
+          { path: "signup", Component: SignupPage },
+          { path: "verify-email", Component: VerifyEmailPage },
+        ],
+      },
       { path: "*", Component: NotFoundPage },
+    ],
+  },
+  {
+    Component: ProtectedRoute,
+    children: [
+      {
+        element: <AppLayout navigation={navigation} homeTo="/app" />,
+        children: [{ path: "app", Component: AccountPage }],
+      },
     ],
   },
 ])
