@@ -14,10 +14,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.controller.AuthController;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
+import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.GlobalExceptionHandler;
 import jakarta.servlet.http.Cookie;
@@ -28,17 +34,23 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @WebMvcTest(controllers = {CsrfController.class, AuthController.class})
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
-  GlobalExceptionHandler.class
+  GlobalExceptionHandler.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class,
+  BearerTokenResolver.class
 })
 @DisplayName("CSRFトークンAPIテスト")
 class CsrfControllerTest {
@@ -61,6 +73,14 @@ class CsrfControllerTest {
   @Autowired private MockMvc mockMvc;
 
   @MockitoBean private AuthService authService;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private AuthenticatedUserService authenticatedUserService;
+
+  @MockitoBean private JwtTokenProvider jwtTokenProvider;
+
+  @MockitoBean private LoginService loginService;
 
   @Test
   @DisplayName("未認証ユーザーがCSRFトークンを取得できる")
@@ -86,7 +106,13 @@ class CsrfControllerTest {
     CsrfPair csrfPair = issueCsrfToken();
 
     when(authService.signup(any(SignupRequest.class)))
-        .thenReturn(new SignupResponse(1L, "user@example.com", "テストユーザー", UserStatus.PENDING));
+        .thenReturn(
+            new SignupResponse(
+                1L,
+                "user@example.com",
+                "テストユーザー",
+                UserStatus.PENDING,
+                VerificationDeliveryStatus.NOT_SENT));
 
     mockMvc
         .perform(
@@ -97,7 +123,8 @@ class CsrfControllerTest {
                 .content(VALID_REQUEST))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.userId").value(1))
-        .andExpect(jsonPath("$.status").value("PENDING"));
+        .andExpect(jsonPath("$.status").value("PENDING"))
+        .andExpect(jsonPath("$.verificationDeliveryStatus").value("NOT_SENT"));
 
     verify(authService)
         .signup(new SignupRequest("user@example.com", "TestPassword123!", "テストユーザー"));

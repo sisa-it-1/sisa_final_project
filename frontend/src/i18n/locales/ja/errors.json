@@ -1,0 +1,46 @@
+{
+  "common": {
+    "invalidRequest": "リクエストが正しくありません。",
+    "validationFailed": "入力内容を確認してください。",
+    "malformedJson": "送信データの形式が正しくありません。",
+    "resourceNotFound": "指定されたデータが見つかりません。",
+    "methodNotAllowed": "この操作には対応していません。",
+    "internalServerError": "サーバーでエラーが発生しました。しばらくしてからもう一度お試しください。",
+    "conflict": "現在の状態では処理できません。最新の情報を確認してください。",
+    "tooManyRequests": "リクエストが集中しています。しばらくしてからもう一度お試しください。",
+    "serviceUnavailable": "現在サービスを利用できません。しばらくしてからもう一度お試しください。",
+    "serverError": "サーバーで処理を完了できませんでした。",
+    "requestFailed": "リクエストを処理できませんでした。"
+  },
+  "security": {
+    "unauthorized": "ログインが必要です。",
+    "accessDenied": "この操作は許可されていません。"
+  },
+  "auth": {
+    "emailAlreadyExists": "このメールアドレスはすでに登録されています。",
+    "emailVerificationFailed": "メールアドレスを確認できませんでした。",
+    "verificationCodeInvalid": "確認コードが正しくありません。",
+    "verificationCodeExpired": "確認コードが無効または期限切れです。新しいコードを取得してください。",
+    "verificationAttemptsExceeded": "確認コードの入力回数が上限に達しました。",
+    "verificationResendFailed": "確認コードを再送できませんでした。",
+    "verificationResendCooldown": "しばらく待ってから確認コードの再送をお試しください。",
+    "verificationResendLimitExceeded": "確認コードの再送回数が上限に達しました。",
+    "verificationUnavailable": "現在メール認証を利用できません。しばらくしてからもう一度お試しください。",
+    "rateLimitExceeded": "操作回数が上限に達しました。しばらくしてからもう一度お試しください。",
+    "rateLimitUnavailable": "現在認証を利用できません。しばらくしてからもう一度お試しください。",
+    "accessTokenInvalid": "認証が無効です。もう一度ログインしてください。",
+    "accessTokenValidationFailed": "ログイン状態を確認できませんでした。",
+    "refreshTokenInvalid": "ログイン状態を維持できません。もう一度ログインしてください。",
+    "refreshTokenUnavailable": "現在ログイン状態を更新できません。しばらくしてからもう一度お試しください。",
+    "refreshTokenOperationFailed": "ログイン状態の更新に失敗しました。",
+    "loginFailed": "メールアドレスまたはパスワードが正しくありません。",
+    "loginOperationFailed": "ログイン処理に失敗しました。しばらくしてからもう一度お試しください。"
+  },
+  "mail": {
+    "sendFailed": "メールを送信できませんでした。"
+  },
+  "network": "ネットワーク接続を確認してください。",
+  "timeout": "通信がタイムアウトしました。もう一度お試しください。",
+  "cancelled": "リクエストがキャンセルされました。",
+  "unknown": "予期しないエラーが発生しました。"
+}

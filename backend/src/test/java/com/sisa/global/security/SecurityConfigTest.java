@@ -3,48 +3,109 @@ package com.sisa.global.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sisa.domain.auth.config.AuthRateLimitConfig;
+import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.domain.auth.jwt.VerifiedAccessToken;
+import com.sisa.domain.auth.service.AuthRateLimitService;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
+import com.sisa.domain.user.entity.UserStatus;
+import com.sisa.global.error.BusinessException;
+import com.sisa.global.error.CommonErrorCode;
 import com.sisa.global.error.GlobalExceptionHandler;
+import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.TestController.class)
+@ActiveProfiles("test")
 @Import({
   SecurityConfig.class,
   SecurityErrorResponseWriter.class,
   CustomAuthenticationEntryPoint.class,
   CustomAccessDeniedHandler.class,
   GlobalExceptionHandler.class,
-  SecurityConfigTest.TestController.class
+  SecurityConfigTest.TestController.class,
+  AuthRateLimitConfig.class,
+  AuthRateLimitFilter.class,
+  ClientIpResolver.class,
+  BearerTokenResolver.class
 })
 @DisplayName("認証・認可基盤テスト")
 class SecurityConfigTest {
+  private static final String PROTECTED_URL = "/test/security/protected";
+
+  private static final String PRINCIPAL_URL = "/test/security/principal";
+
+  private static final String ACCESS_TOKEN = "exampleHeader.examplePayload.exampleSignature";
+
+  private static final Long USER_ID = 1L;
+
+  private static final String EMAIL = "user@example.com";
+
+  private static final String DISPLAY_NAME = "テストユーザー";
+
+  private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
+
+  private static final VerifiedAccessToken VERIFIED_TOKEN =
+      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+
+  private static final AuthenticatedUser AUTHENTICATED_USER =
+      new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
+
+  @Autowired private SecurityFilterChain securityFilterChain;
+
+  @Autowired private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+  @Autowired
+  @Qualifier("jwtAuthenticationFilterRegistration") private FilterRegistrationBean<JwtAuthenticationFilter> jwtAuthenticationFilterRegistration;
 
   @Autowired private MockMvc mockMvc;
 
   @Autowired private PasswordEncoder passwordEncoder;
+
+  @MockitoBean private AuthRateLimitService authRateLimitService;
+
+  @MockitoBean private JwtTokenProvider jwtTokenProvider;
+
+  @MockitoBean private AuthenticatedUserService authenticatedUserService;
 
   @Test
   @DisplayName("ヘルスチェックのパスには認証なしでアクセスできる")
@@ -185,34 +246,24 @@ class SecurityConfigTest {
     assertThat(passwordEncoder.matches(rawPassword, secondHash)).isTrue();
   }
 
-  @TestComponent
-  @RestController
-  static class TestController {
+  @Test
+  @DisplayName("GETメソッドによるメール認証APIへの未認証アクセスは許可しない")
+  void rejectsGetEmailVerificationWithoutAuthentication() throws Exception {
 
-    @GetMapping("/actuator/health")
-    public Map<String, String> health() {
-      return Map.of("status", "UP");
-    }
+    mockMvc
+        .perform(get("/api/auth/verify-email"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
 
-    @GetMapping("/test/security/protected")
-    public String getProtectedResource() {
-      return "OK";
-    }
+  @Test
+  @DisplayName("ログインAPIの公開後も更新APIには認証が必要である")
+  void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
 
-    @PostMapping("/test/security/protected")
-    public String createProtectedResource() {
-      return "OK";
-    }
-
-    @GetMapping("/test/security/authentication-error")
-    public void authenticationError() {
-      throw new BadCredentialsException("internal-authentication-error");
-    }
-
-    @GetMapping("/test/security/access-denied")
-    public void accessDenied() {
-      throw new AccessDeniedException("internal-access-denied-error");
-    }
+    mockMvc
+        .perform(post("/api/auth/refresh").with(csrf().asHeader()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
   }
 
   @Test
@@ -249,5 +300,365 @@ class SecurityConfigTest {
         .perform(post("/api/auth/link/google").with(csrf().asHeader()))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("未認証ユーザーは有効なCSRFトークンで再発行APIにアクセスできる")
+  void allowsUnauthenticatedResendWithCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/resend-verification-code").with(csrf().asHeader()))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+  }
+
+  @Test
+  @DisplayName("GETメソッドによる再発行APIへの未認証アクセスを拒否する")
+  void rejectsGetResendWithoutAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/resend-verification-code"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがない再発行APIへのアクセスを拒否する")
+  void rejectsResendWithoutCsrfToken() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/resend-verification-code"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンによる再発行APIへのアクセスを拒否する")
+  void rejectsResendWithInvalidCsrfToken() throws Exception {
+
+    mockMvc
+        .perform(
+            post("/api/auth/resend-verification-code").with(csrf().asHeader().useInvalidToken()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("未認証ユーザーは有効なCSRFトークンでログインAPIにアクセスできる")
+  void allowsUnauthenticatedLoginWithCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login").with(csrf().asHeader()))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがないログインリクエストを拒否する")
+  void rejectsLoginWithoutCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("不正なCSRFトークンによるログインを拒否する")
+  void rejectsLoginWithInvalidCsrf() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login").with(csrf().asHeader().useInvalidToken()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+  }
+
+  @Test
+  @DisplayName("GETメソッドによるログインAPIへの未認証アクセスを拒否する")
+  void rejectsGetLoginWithoutAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/login"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+  }
+
+  @Test
+  @DisplayName("JWT認証FilterをSecurityFilterChainに一度だけ登録する")
+  void registersJwtFilterOnlyInSecurityChain() {
+
+    var filters = securityFilterChain.getFilters();
+
+    assertThat(filters).contains(jwtAuthenticationFilter);
+
+    assertThat(filters.stream().filter(JwtAuthenticationFilter.class::isInstance).count())
+        .isEqualTo(1L);
+
+    assertThat(filters.stream().map(filter -> filter.getClass().getSimpleName()).toList())
+        .containsSubsequence(
+            "SecurityContextHolderFilter",
+            "AuthRateLimitFilter",
+            "CsrfFilter",
+            "JwtAuthenticationFilter",
+            "AnonymousAuthenticationFilter",
+            "ExceptionTranslationFilter",
+            "AuthorizationFilter");
+
+    assertThat(jwtAuthenticationFilterRegistration.getFilter()).isSameAs(jwtAuthenticationFilter);
+
+    assertThat(jwtAuthenticationFilterRegistration.isEnabled()).isFalse();
+  }
+
+  @Test
+  @DisplayName("正常なJWTで保護APIにアクセスでき認証情報をSessionへ保存しない")
+  void authenticatesBearerRequestAndDoesNotPersistSession() throws Exception {
+
+    mockJwtAuthentication();
+
+    MvcResult result =
+        mockMvc
+            .perform(get(PRINCIPAL_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.userId").value(USER_ID))
+            .andExpect(jsonPath("$.email").value(EMAIL))
+            .andExpect(jsonPath("$.displayName").value(DISPLAY_NAME))
+            .andExpect(jsonPath("$.status").value("ACTIVE"))
+            .andReturn();
+
+    assertThat(result.getRequest().getSession(false)).isNull();
+
+    // 同一クライアントの次回リクエストでもTokenが必要である。
+    mockMvc
+        .perform(get(PRINCIPAL_URL))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+
+    verify(jwtTokenProvider).verifyAccessToken(ACCESS_TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+  }
+
+  @Test
+  @DisplayName("不正なJWTによる保護APIへのアクセスは401を返す")
+  void rejectsInvalidJwt() throws Exception {
+
+    when(jwtTokenProvider.verifyAccessToken(ACCESS_TOKEN))
+        .thenThrow(new BusinessException(AuthErrorCode.ACCESS_TOKEN_INVALID));
+
+    mockMvc
+        .perform(get(PROTECTED_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+
+    verify(jwtTokenProvider).verifyAccessToken(ACCESS_TOKEN);
+
+    verifyNoInteractions(authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "GET, /actuator/health",
+    "GET, /api/auth/csrf",
+    "POST, /api/auth/signup",
+    "POST, /api/auth/verify-email",
+    "POST, /api/auth/resend-verification-code",
+    "POST, /api/auth/login"
+  })
+  @DisplayName("公開APIでは不正なJWTが付与されてもJWT認証を実行しない")
+  void skipsJwtAuthenticationOnPublicEndpoints(String method, String path) throws Exception {
+
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), path)
+                .with(csrf().asHeader())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token"))
+        .andExpect(status().isOk());
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "POST, /actuator/health",
+    "POST, /api/auth/csrf",
+    "GET, /api/auth/signup",
+    "GET, /api/auth/verify-email",
+    "GET, /api/auth/resend-verification-code",
+    "GET, /api/auth/login"
+  })
+  @DisplayName("公開対象外のHTTP MethodにはJWT認証を適用する")
+  void rejectsInvalidJwtOnNonPublicHttpMethods(String method, String path) throws Exception {
+
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), path)
+                .with(csrf().asHeader())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("CSRFトークンがない保護POSTはJWT検証より先に拒否する")
+  void rejectsProtectedPostBeforeJwtWhenCsrfIsMissing() throws Exception {
+
+    mockMvc
+        .perform(post(PROTECTED_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("正常なJWTとCSRFトークンで保護POSTへアクセスできる")
+  void allowsProtectedPostWithJwtAndCsrf() throws Exception {
+
+    mockJwtAuthentication();
+
+    mockMvc
+        .perform(
+            post(PROTECTED_URL)
+                .with(csrf().asHeader())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+
+    verify(jwtTokenProvider).verifyAccessToken(ACCESS_TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+  }
+
+  @Test
+  @DisplayName("JWT認証済み会員のアクセス拒否は403を返す")
+  void returnsForbiddenForAuthenticatedJwt() throws Exception {
+
+    mockJwtAuthentication();
+
+    mockMvc
+        .perform(
+            get("/test/security/access-denied")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verify(jwtTokenProvider).verifyAccessToken(ACCESS_TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+  }
+
+  @Test
+  @DisplayName("不正なAuthorization HeaderをJWT検証前に拒否する")
+  void rejectsMalformedBearerHeader() throws Exception {
+
+    mockMvc
+        .perform(get(PROTECTED_URL).header(HttpHeaders.AUTHORIZATION, "Basic invalid-credentials"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("会員情報取得時の内部障害では認証を許可しない")
+  void rejectsAuthenticationWhenUserLookupFails() throws Exception {
+
+    when(jwtTokenProvider.verifyAccessToken(ACCESS_TOKEN)).thenReturn(VERIFIED_TOKEN);
+
+    when(authenticatedUserService.load(USER_ID))
+        .thenThrow(new BusinessException(CommonErrorCode.INTERNAL_SERVER_ERROR));
+
+    mockMvc
+        .perform(get(PROTECTED_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+        .andExpect(status().isInternalServerError())
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"))
+        .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+  }
+
+  @Test
+  @DisplayName("JWT認証対象外のログインAPIでもCSRF保護を維持する")
+  void requiresCsrfForPublicLoginWithInvalidJwt() throws Exception {
+
+    mockMvc
+        .perform(post("/api/auth/login").header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  private void mockJwtAuthentication() {
+
+    when(jwtTokenProvider.verifyAccessToken(ACCESS_TOKEN)).thenReturn(VERIFIED_TOKEN);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(AUTHENTICATED_USER);
+  }
+
+  @TestComponent
+  @RestController
+  static class TestController {
+
+    @GetMapping("/actuator/health")
+    public Map<String, String> health() {
+      return Map.of("status", "UP");
+    }
+
+    @GetMapping("/test/security/protected")
+    public String getProtectedResource() {
+      return "OK";
+    }
+
+    @PostMapping("/test/security/protected")
+    public String createProtectedResource() {
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/resend-verification-code")
+    public String resendVerificationCode() {
+      return "OK";
+    }
+
+    @GetMapping("/test/security/authentication-error")
+    public void authenticationError() {
+      throw new BadCredentialsException("internal-authentication-error");
+    }
+
+    @GetMapping("/test/security/access-denied")
+    public void accessDenied() {
+      throw new AccessDeniedException("internal-access-denied-error");
+    }
+
+    @PostMapping("/api/auth/login")
+    public String login() {
+
+      return "OK";
+    }
+
+    @GetMapping("/test/security/principal")
+    public Map<String, Object> getAuthenticatedPrincipal(
+        @AuthenticationPrincipal AuthenticatedUser principal) {
+
+      return Map.of(
+          "userId", principal.userId(),
+          "email", principal.email(),
+          "displayName", principal.displayName(),
+          "status", principal.status().name());
+    }
+
+    @GetMapping("/api/auth/csrf")
+    public String csrfEndpoint() {
+
+      return "OK";
+    }
+
+    @PostMapping({"/api/auth/signup", "/api/auth/verify-email"})
+    public String publicAuthenticationEndpoint() {
+
+      return "OK";
+    }
   }
 }

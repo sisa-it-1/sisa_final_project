@@ -1,0 +1,46 @@
+{
+  "common": {
+    "invalidRequest": "잘못된 요청입니다.",
+    "validationFailed": "입력 내용을 확인해 주세요.",
+    "malformedJson": "전송한 데이터 형식이 올바르지 않습니다.",
+    "resourceNotFound": "요청한 데이터를 찾을 수 없습니다.",
+    "methodNotAllowed": "지원하지 않는 작업입니다.",
+    "internalServerError": "서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+    "conflict": "현재 상태에서는 처리할 수 없습니다. 최신 정보를 확인해 주세요.",
+    "tooManyRequests": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+    "serviceUnavailable": "현재 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "serverError": "서버에서 작업을 완료하지 못했습니다.",
+    "requestFailed": "요청을 처리하지 못했습니다."
+  },
+  "security": {
+    "unauthorized": "로그인이 필요합니다.",
+    "accessDenied": "허용되지 않은 작업입니다."
+  },
+  "auth": {
+    "emailAlreadyExists": "이미 등록된 이메일 주소입니다.",
+    "emailVerificationFailed": "이메일 주소를 인증하지 못했습니다.",
+    "verificationCodeInvalid": "인증 코드가 올바르지 않습니다.",
+    "verificationCodeExpired": "인증 코드가 유효하지 않거나 만료되었습니다. 새 코드를 받아 주세요.",
+    "verificationAttemptsExceeded": "인증 코드 입력 횟수를 초과했습니다.",
+    "verificationResendFailed": "인증 코드를 다시 보내지 못했습니다.",
+    "verificationResendCooldown": "잠시 후 인증 코드 재전송을 요청해 주세요.",
+    "verificationResendLimitExceeded": "인증 코드 재전송 횟수를 초과했습니다.",
+    "verificationUnavailable": "현재 이메일 인증을 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "rateLimitExceeded": "요청 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요.",
+    "rateLimitUnavailable": "현재 인증 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "accessTokenInvalid": "인증이 유효하지 않습니다. 다시 로그인해 주세요.",
+    "accessTokenValidationFailed": "로그인 상태를 확인하지 못했습니다.",
+    "refreshTokenInvalid": "로그인 상태를 유지할 수 없습니다. 다시 로그인해 주세요.",
+    "refreshTokenUnavailable": "현재 로그인 상태를 갱신할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "refreshTokenOperationFailed": "로그인 상태를 갱신하지 못했습니다.",
+    "loginFailed": "이메일 주소 또는 비밀번호가 올바르지 않습니다.",
+    "loginOperationFailed": "로그인 처리에 실패했습니다. 잠시 후 다시 시도해 주세요."
+  },
+  "mail": {
+    "sendFailed": "이메일을 보내지 못했습니다."
+  },
+  "network": "네트워크 연결을 확인해 주세요.",
+  "timeout": "응답 시간이 초과되었습니다. 다시 시도해 주세요.",
+  "cancelled": "요청이 취소되었습니다.",
+  "unknown": "예기치 않은 오류가 발생했습니다."
+}

@@ -1,3 +1,6 @@
+server:
+  forward-headers-strategy: none
+
 spring:
   application:
     name: finalProject
@@ -14,6 +17,8 @@ spring:
       password: ${REDIS_PASSWORD}
       timeout: 3s
       connect-timeout: 3s
+      repositories:
+        enabled: false
 
   flyway:
     enabled: true
@@ -52,7 +57,59 @@ app:
       ttl: 5m
       max-attempts: 5
       hmac-secret: ${EMAIL_VERIFICATION_HMAC_SECRET}
+      resend-cooldown: 60s
+      resend-window: 1h
+      max-resends: 3
 
+    rate-limit:
+      hmac-secret: ${AUTH_RATE_LIMIT_HMAC_SECRET}
+      trusted-proxies: ${AUTH_RATE_LIMIT_TRUSTED_PROXIES:}
+
+      signup:
+        ip:
+          max-requests: 10
+          window: 1m
+        email:
+          max-requests: 5
+          window: 10m
+
+      verify-email:
+        ip:
+          max-requests: 30
+          window: 1m
+        email:
+          max-requests: 10
+          window: 10m
+
+      resend-verification-code:
+        ip:
+          max-requests: 20
+          window: 1m
+        email:
+          max-requests: 5
+          window: 10m
+
+      login:
+        ip:
+          max-requests: 30
+          window: 1m
+        email:
+          max-requests: 5
+          window: 5m
+
+    jwt:
+      secret: ${JWT_ACCESS_TOKEN_SECRET}
+      issuer: tsunagu-work
+      audience: tsunagu-work-api
+      access-token-ttl: 15m
+      clock-skew: 30s
+
+    refresh-token:
+      ttl: 7d
+
+    login:
+      cookie:
+        secure: ${AUTH_REFRESH_COOKIE_SECURE:true}
 management:
   endpoints:
     web:

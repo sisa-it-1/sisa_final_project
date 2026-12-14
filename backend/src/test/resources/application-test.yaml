@@ -40,6 +40,58 @@ app:
       ttl: 5m
       max-attempts: 5
       hmac-secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      resend-cooldown: 60s
+      resend-window: 1h
+      max-resends: 3
+
+    rate-limit:
+      hmac-secret: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+      trusted-proxies: [ ]
+
+      signup:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+
+      verify-email:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+
+      resend-verification-code:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 10m
+      login:
+        ip:
+          max-requests: 10000
+          window: 1m
+        email:
+          max-requests: 10000
+          window: 5m
+
+    jwt:
+      secret: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+      issuer: tsunagu-work-test
+      audience: tsunagu-work-api-test
+      access-token-ttl: 15m
+      clock-skew: 30s
+
+    refresh-token:
+      ttl: 7d
+
+    login:
+      cookie:
+        secure: true
 
 logging:
   level:

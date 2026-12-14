@@ -1,16 +1,29 @@
 # メール送信基盤 設定・利用ガイド
 
 - プロジェクト：Tsunagu-Work
-- 関連Issue：[#37](https://github.com/sisa-it-1/sisa_final_project/issues/37)
+- 関連Issue：#37、#43、#48、#52
 - 関連設計：[会員・認証API設計書](api-design.md) / [会員・認証データベース設計書](database-design.md)
 
 ## 1. 目的と対象範囲
 
-Spring MailおよびSMTPを利用した共通メール送信基盤を提供する。
-開発環境ではMailpitを利用し、外部の利用者に実際のメールを送信せずに、宛先・件名・本文・文字コードを確認できるようにする。
+Spring MailおよびSMTPを利用した
+共通メール送信基盤を提供する。
 
-本Issueの対象はSMTP設定、共通メール送信処理、メール認証コード通知用の日本語メール、単体テストおよびSMTP統合テストである。
-認証コードの生成・Redisへの保存・検証・再発行・会員登録APIとの連携は後続Issueの対象とする。
+開発環境ではMailpitを利用し、
+外部の利用者に実際のメールを送信せずに、
+宛先・件名・本文・文字コードを確認できるようにする。
+
+Issue #37ではSMTP設定、共通メール送信処理、
+メール認証コード通知用の日本語メール、
+単体テストおよびSMTP統合テストを実装した。
+
+Issue #39ではRedisによる認証コード管理基盤を実装した。
+
+Issue #43では会員登録APIから認証コード発行処理および
+認証メール送信処理を呼び出す機能を実装した。
+
+メールアドレス認証および会員有効化はIssue #48、認証コード再発行・再送信はIssue #52で実装済みである。
+安全な所有権回復および追加の不正登録対策は後続課題とする。
 
 ## 2. 構成
 
@@ -166,19 +179,44 @@ Tsunagu-Workをご利用いただき、ありがとうございます。
 Tsunagu-Work
 ```
 
-5分という記載は認証ポリシーに基づく。実際の有効期限・試行回数・一回限りの使用は後続の認証コード管理機能で実装する。
+認証コードの有効期限はIssue #39で実装した
+RedisのTTLによって管理する。
+
+デフォルトの有効期限は発行時から5分間とする。
+
+認証失敗回数の上限および認証成功時の
+一回限りの使用についてもRedisで管理する。
+
+メール本文に記載される有効期限とRedisのTTLは
+整合性を維持する必要がある。
+
+メール本文の有効期限は現在5分間の固定表記であるため、
+TTL設定を変更する場合はメール本文も変更すること。
 
 ### 5.3 例外処理
 
-| 項目                              | 値                          |
-| --------------------------------- | --------------------------- |
-| エラーコード                      | `MAIL_SEND_FAILED`          |
-| HTTPステータス（将来のAPI連携時） | 503 Service Unavailable     |
-| メッセージ                        | `Failed to send the email.` |
+| 項目           | 値                          |
+| -------------- | --------------------------- |
+| エラーコード   | `MAIL_SEND_FAILED`          |
+| HTTPステータス | 503 Service Unavailable     |
+| メッセージ     | `Failed to send the email.` |
 
 `MessagingException` または `MailException` を `BusinessException` に変換する。SMTPの生のエラー内容はクライアントに返却しない。
 送信失敗時は例外クラス名のみを警告ログに記録し、本文・認証コード・宛先・SMTP認証情報や元の例外の内容をログ出力しない方針とする。
 本Issueではメール送信用の公開HTTP APIを追加しない。
+
+会員登録APIにおいてDBコミット後に
+MAIL_SEND_FAILEDが発生した場合は、
+AuthServiceでNOT_CONFIRMEDに変換する。
+
+会員情報の作成自体は完了しているため、
+HTTP 201 Createdを返却する。
+
+発行済みのRedis認証情報は削除せず、
+有効期限まで維持する。
+
+メール送信専用の公開HTTP APIは追加していない。
+認証コード再発行APIのSMTP障害時はHTTP 200 / NOT_CONFIRMEDとなり、コードおよび再発行制限を維持する。
 
 ## 6. 動作確認
 
@@ -254,32 +292,120 @@ docker compose logs --tail=100 backend
 
 STARTTLS方式（587番ポート）の例では `SMTP_AUTH=true`、`SMTP_STARTTLS=true`、`SMTP_STARTTLS_REQUIRED=true`、`SMTP_SSL=false` を設定する。暗黙的TLS方式の場合は提供者の指定に従う。資格情報は環境変数または適切なシークレット管理機構から与える。
 
-## 10. 後続課題
+## 10. 会員登録APIとの連携
 
-### Issue #39で実装済みの機能
+Issue #43では、会員登録完了後に
+認証メールを自動送信する機能を実装した。
 
-- SecureRandomによる6桁コードの生成
-- HMAC-SHA256による認証コードの保護
-- Redisによる認証情報の管理
-- 有効期限および失敗回数の管理
-- 原子的な認証処理
-- 認証コードの一回限りの使用
-- 認証コードの再発行
+### 10.1 処理順序
 
-詳細については以下を参照する。
+1. MySQLに会員情報および認証情報を保存する。
+2. 会員登録トランザクションをコミットする。
+3. 初回発行用のトランザクションを開始し、対象会員の悲観的ロックを取得する。
+4. 会員IDおよびPENDING状態を確認し、RedisにHMAC、TTL、Cooldownを保存する。
+5. 初回発行トランザクションを終了する。
+6. SMTPによる認証メール送信を実行する。
+7. メール送信状態をAPIレスポンスに含める。
 
+### 10.2 開発環境での確認
+
+```bash
+docker compose up -d --build
+```
+
+CSRFトークンを取得した後、
+POST `/api/auth/signup`を実行する。
+
+レスポンスのverificationDeliveryStatusが
+SENTとなったことを確認する。
+
+Mailpit Web UI：
+
+http://localhost:28025
+
+以下の内容を確認する。
+
+- 登録されたメールアドレスへの送信
+- メール送信元
+- 日本語の件名および本文
+- 6桁の認証コード
+- 有効期限の記載
+
+### 10.3 統合テスト
+
+SignupIntegrationTestでは、
+Spring Boot Application Context内で
+MySQL、RedisおよびMailpitを連携する。
+
+実際のSMTP送信とMailpit HTTP APIを利用して、
+認証メールの内容を検証する。
+
+受信した認証コードからHMACを計算し、
+Redisに保存された認証情報との一致を確認する。
+
+```bash
+cd backend
+
+./gradlew test \
+  --tests "com.sisa.domain.auth.service.SignupIntegrationTest"
+```
+
+SMTP障害についてはJavaMailSenderのSpyを利用し、
+MailSendExceptionを発生させて検証する。
+
+## 11. 後続課題
+
+- 認証関連APIの総合的なRate Limiting（IP単位、パスワード試行制限を含む）
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
+- 本番環境のSMTP提供者の決定
+- 本番環境の送信上限および配信状況の監視
+
+必要な対策が完了するまでは開発・テスト環境での利用を前提とする。
+
+## 12. 関連ドキュメント
+
+- [会員・認証API設計書](api-design.md)
 - [メール認証コード管理基盤 設計・実装ガイド](email-verification.md)
+- [会員登録・メール認証連携設計書](signup-flow.md)
+- [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 
-### 未実装の機能
+## 13. 認証コード再発行・再送信APIとの連携
 
-- 会員登録APIと認証コード発行処理の連携
-- 認証コード発行処理とメール送信処理の連携
-- メールアドレス認証API
-- 認証コード再送信API
-- 発行・再発行・検証のレート制限
-- メール所有権確認と安全なPENDING会員の有効化
-- DB・Redis・SMTP間の失敗時の整合性と再試行方針
-- 本番環境のSMTP提供者および監視方法の決定
+Issue #52では既存のVerificationMailServiceおよびMailServiceを再利用する。
+Redis再発行の成功とMySQLトランザクション終了後にSMTP送信する。
 
-メール認証と不正登録対策が完了するまで、
-会員登録機能は開発・テスト環境での利用を前提とする。
+### 13.1 開発環境での確認
+
+1. Docker Composeを起動し、CSRFトークンを取得する。
+2. POST /api/auth/signupで新規登録し、Mailpitで初回コードを確認する。
+3. 初回発行直後の再発行が429で拒否されることを確認する。
+4. 初回発行から60秒経過後、POST /api/auth/resend-verification-codeを実行する。
+
+```json
+{
+    "email": "user@example.com",
+    "password": "TestPassword123!"
+}
+```
+
+5. HTTP 200 / SENTおよびMailpitの新しいメールを確認する。
+6. 旧コードが拒否され、新コードでACTIVEになることを確認する。
+
+### 13.2 SMTP障害時の処理
+
+再発行成功後のSMTP障害ではHTTP 200 / NOT_CONFIRMEDを返却する。
+コード、Cooldown、再発行回数を維持し、自動再発行しない。
+SMTPの配送順序は保証せず、現在のRedis情報に対応するコードのみ有効とする。
+
+### 13.3 統合テスト
+
+```bash
+cd backend
+./gradlew test --tests "com.sisa.domain.auth.service.SignupIntegrationTest"
+```
+
+MySQL・Redis・Mailpitで全体連携を検証し、SMTP障害はJavaMailSenderへの例外注入で再現する。

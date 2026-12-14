@@ -8,11 +8,11 @@
 メールアドレス・パスワードによる会員登録時に必要となる
 メールアドレス所有権確認のための内部基盤を提供する。
 
-関連Issue：#39
+関連Issue：#39、#43、#48、#52
 
 ## 2. 実装範囲
 
-### 本Issueの対象
+### Issue #39で実装した機能
 
 - 認証コードの生成
 - HMAC-SHA256による認証コードの保護
@@ -25,15 +25,47 @@
 - 同時リクエストに対する整合性の維持
 - 単体テストおよびRedis統合テスト
 
-### 本Issueの対象外
+### Issue #43で実装した機能
 
 - 会員登録APIとの連携
-- メール送信処理との連携
-- メール認証API
-- 認証コード再送信API
-- 会員ステータスの変更
-- API単位のレート制限
-- DB・Redis・SMTP間の整合性管理
+- DBコミット完了後の認証コード発行
+- SMTPメール送信処理との連携
+- Redis接続障害およびタイムアウト時の処理
+- SMTP送信障害時のPENDING会員情報の維持
+- メール送信障害時の認証情報保持
+- メール送信状態のAPIレスポンスへの反映
+- MySQL・Redis・Mailpitによる全体連携統合テスト
+
+### Issue #48で実装した機能
+
+- メールアドレス認証API
+- PENDING会員の取得および状態確認
+- ローカルパスワードの照合
+- Redis認証コード検証との連携
+- 認証成功時の会員有効化
+- email_verified_atの保存
+- 悲観的ロックによる同時実行制御
+- Redis障害時の会員状態維持
+- DBロールバック時の認証情報消費状態の確認
+- MySQL・Redis統合テスト
+- Mailpitによる全体連携統合テスト
+
+### Issue #52で実装した機能
+
+- 初回発行と再発行の責務分離
+- 再発行・再送信API、間隔制限、Fixed Window回数制限
+- 旧コード無効化および失敗回数初期化
+- 不正なRedisデータへの防御処理
+- 悲観的ロックによる競合制御
+- 単体テストおよび統合テスト
+
+### 未実装の機能
+
+- システム全体のメール送信回数制限
+- 未認証アカウントの安全な所有権回復および再登録
+- 第三者による先行登録への対策
+- アカウント列挙および処理時間差への追加対策
+- SMTP配送順序の制御および永続的な再試行機構
 
 ## 3. 認証コードの仕様
 
@@ -51,6 +83,10 @@
 | 最大認証失敗回数       | 5回                                |
 | 最大コード生成試行回数 | 5回                                |
 | 同時実行制御           | Redis Lua Script                   |
+| 再発行間隔             | 60秒                               |
+| 再発行制限期間         | 1時間                              |
+| 最大再発行回数         | 3回                                |
+| 制限方式               | Fixed Window                       |
 
 先頭に0を含む認証コードを扱うため、
 認証コードのデータ型にはStringを使用する。
@@ -59,38 +95,53 @@
 
 ```mermaid
 flowchart TD
-    A["AuthService（後続Issue）"] --> B["EmailVerificationService"]
-    A --> G["VerificationMailService（既存）"]
-
-    B --> C["VerificationCodeGenerator"]
-    B --> D["VerificationCodeHasher"]
-    B --> E["EmailVerificationRepository"]
-
-    E --> F["Redis Lua Script"]
-    F --> R[("Redis")]
-
-    G --> M["MailService"]
-    M --> S["SMTP / Mailpit"]
+    A["AuthController"] --> B["AuthService"]
+    B --> T["SignupTransactionService"]
+    T --> U["UserRepository / LocalCredentialRepository"]
+    U --> DB[("MySQL")]
+    T -->|Commit / result| B
+    B --> I["InitialEmailVerificationTransactionService"]
+    B --> X["EmailVerificationResendTransactionService"]
+    B --> Y["EmailVerificationTransactionService"]
+    I --> L["UserRepository / SELECT FOR UPDATE"]
+    X --> L
+    Y --> L
+    L --> DB
+    I --> V["EmailVerificationService"]
+    X --> V
+    Y --> V
+    V --> G["VerificationCodeGenerator / VerificationCodeHasher"]
+    V --> E["EmailVerificationRepository"]
+    E --> LUA["Redis Lua Script"]
+    LUA --> R[("Redis")]
+    B -->|Transaction終了後| M["VerificationMailService"]
+    M --> MS["MailService"]
+    MS --> SMTP["SMTP / Mailpit"]
 ```
 
-EmailVerificationServiceは認証コード管理を担当する。
-
-VerificationMailServiceは認証コードのメール通知を担当する。
-
-それぞれの責務を分離し、
-後続IssueにおいてAuthServiceから連携する。
+SignupTransactionServiceでusersとlocal_credentialsを同一トランザクションに保存する。
+会員登録のコミット完了後、InitialEmailVerificationTransactionServiceで独立した
+トランザクションを開始し、対象会員の悲観的ロックを取得する。
+会員IDおよびPENDING状態を確認し、ロック保持中にRedisへ初回認証情報を保存する。
+関連Redis Keyが存在する場合は初回発行を拒否し、既存情報を上書きしない。
+初回発行トランザクションが正常に終了した後にSMTP送信を行う。
+AuthServiceにはPropagation.NEVERを設定し、既存トランザクション内からの呼び出しを禁止する。
+MySQLのロールバックによってRedis更新を自動的に取り消すことはできない。
 
 ## 5. クラス構成
 
-| クラス                      | 責務                            |
-| --------------------------- | ------------------------------- |
-| EmailVerificationConfig     | 設定クラスの登録                |
-| EmailVerificationProperties | TTL、最大失敗回数、秘密鍵の管理 |
-| VerificationCodeGenerator   | 認証コードの生成                |
-| VerificationCodeHasher      | 認証コードのHMAC計算            |
-| VerificationResult          | 認証結果の定義                  |
-| EmailVerificationRepository | Redisへのアクセス               |
-| EmailVerificationService    | 認証コードの発行および検証      |
+| クラス                                     | 責務                                                |
+| ------------------------------------------ | --------------------------------------------------- |
+| EmailVerificationConfig                    | 設定クラスの登録                                    |
+| EmailVerificationProperties                | TTL、失敗回数、再発行間隔・期間・回数、秘密鍵の管理 |
+| VerificationCodeGenerator                  | 認証コードの生成                                    |
+| VerificationCodeHasher                     | 認証コードのHMAC計算                                |
+| VerificationResult                         | 認証結果の定義                                      |
+| EmailVerificationRepository                | Redisへのアクセス                                   |
+| EmailVerificationService                   | 認証コードの初回発行、再発行および検証              |
+| VerificationResendResult                   | 再発行結果の定義                                    |
+| InitialEmailVerificationTransactionService | 初回発行時の状態確認とロック                        |
+| EmailVerificationResendTransactionService  | 再発行時の状態確認、パスワード照合とロック          |
 
 ## 6. HMACによる認証コードの保護
 
@@ -135,15 +186,13 @@ Redisには64桁の16進数文字列に変換して保存する。
 
 ### 7.1 Key
 
-```text
-auth:email-verification:{userId}
-```
+| Key                                             | 型     | TTL    |
+| ----------------------------------------------- | ------ | ------ |
+| `auth:email-verification:{userId}`              | Hash   | 300秒  |
+| `auth:email-verification:cooldown:{userId}`     | String | 60秒   |
+| `auth:email-verification:resend-count:{userId}` | String | 3600秒 |
 
-例：
-
-```text
-auth:email-verification:42
-```
+コードの削除や期限切れによって制限Keyは初期化されない。
 
 ### 7.2 Hash構造
 
@@ -173,36 +222,22 @@ TTL: 300 seconds
 
 ## 8. 認証コードの発行処理
 
-対象メソッド：
-
-```java
-String issueCode(long userId)
-```
-
-### 処理フロー
+対象メソッド：`String issueCode(long userId)`
 
 ```mermaid
 flowchart TD
-    A["発行要求"] --> B["ユーザーID検証"]
-    B --> C["認証コード生成"]
-    C --> D["HMAC計算"]
-    D --> E["Redis Lua Script"]
-    E --> F{"既存コードと同一か"}
-    F -- "いいえ" --> G["既存情報の削除・新規保存"]
-    G --> H["TTL設定"]
-    H --> I["認証コードを返却"]
-    F -- "はい" --> J{"生成試行回数が上限か"}
-    J -- "いいえ" --> C
-    J -- "はい" --> K["例外発生"]
+    A["初回発行要求"] --> B["ユーザーID検証・コード生成・HMAC計算"]
+    B --> C{"関連する3 Keyのいずれかが存在するか"}
+    C -->|はい| D["初回発行拒否"]
+    C -->|いいえ| E["HMAC・attempts・TTLを保存"]
+    E --> F["Cooldown設定"]
+    F --> G["認証コード返却"]
 ```
 
-Redisへの保存が成功した場合のみ、
-認証コードの平文を呼び出し元へ返却する。
-
-返却された認証コードはサーバー内部の
-メール送信処理で利用することを想定する。
-
-APIレスポンスやログには出力しない。
+初回発行ではコードを1回生成する。既存の認証情報または制限情報が存在する場合は上書きしない。
+初回発行時は再発行回数Keyを作成しない。
+InitialEmailVerificationTransactionServiceで会員状態確認と悲観的ロックを行う。
+コード平文は内部メール送信処理のみで利用する。
 
 ## 9. 認証コードの検証処理
 
@@ -266,46 +301,29 @@ Redisにアクセスする前に拒否する。
 
 ## 11. 認証コードの再発行
 
-新しい認証コードを発行した場合、
-既存の認証コードを無効化する。
+対象メソッド：`String resendCode(long userId)`
 
-認証失敗回数を0に初期化し、
-有効期限を300秒に再設定する。
+Cooldownと回数制限を確認し、許可された場合のみ新しいHMACを保存する。
+認証失敗回数を0に初期化し、コードTTLとCooldownを再設定する。
+最初の再発行成功時に回数Keyと制限期間を設定し、以降はINCRで加算する（TTLは延長しない）。
+現在保存されているコードと重複した場合、最大5回まで生成を試行する。
+重複による再試行や制限拒否では既存データおよびTTLを変更しない。
+過去に失効・削除されたコードを永久に記録する方式ではない。
 
-現在Redisに保存されている認証コードと
-同一のコードが生成された場合は保存を拒否する。
-
-EmailVerificationServiceでは、
-最大5回まで新しいコードの生成を試行する。
-
-なお、過去に失効・削除されたすべてのコードを
-永久に記録する方式ではない。
-
-再発行を繰り返すことによる試行回数制限の回避は、
-後続Issueで実装するレート制限によって対策する。
+詳細：[メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 
 ## 12. Redis Lua Script
 
 ### 12.1 発行処理
 
-ファイル：
+`backend/src/main/resources/redis/issue-verification-code.lua`
 
-```text
-backend/src/main/resources/redis/issue-verification-code.lua
-```
+| 戻り値 | 意味                              |
+| -----: | --------------------------------- |
+|      0 | 関連Keyが存在するため初回発行拒否 |
+|      1 | 初回発行成功                      |
 
-以下の処理を原子的に実行する。
-
-1. 既存HMACの取得
-2. 同一コードの判定
-3. 既存認証情報の削除
-4. 新しい認証情報の保存
-5. TTLの設定
-
-| 戻り値 | 意味                     |
-| -----: | ------------------------ |
-|      0 | 同一コードのため保存拒否 |
-|      1 | 保存成功                 |
+HMAC・attempts・TTL・Cooldownの保存を原子的に実行する。
 
 ### 12.2 検証処理
 
@@ -338,6 +356,20 @@ Lua Scriptを使用することで、
 
 ただし、Lua Scriptの原子性は、
 エラー発生時の自動ロールバックを保証するものではない。
+
+### 12.3 再発行処理
+
+`backend/src/main/resources/redis/resend-verification-code.lua`
+
+| 戻り値 | 意味           |
+| -----: | -------------- |
+|      0 | SUCCESS        |
+|      1 | DUPLICATE_CODE |
+|      2 | COOLDOWN       |
+|      3 | LIMIT_EXCEEDED |
+
+間隔・回数制限および既存データの型・値・TTLを確認した後に更新する。
+Lua Scriptの原子的実行は実行途中のエラーに対するロールバックを意味しない。
 
 ## 13. 同時実行制御
 
@@ -378,6 +410,9 @@ app:
             ttl: 5m
             max-attempts: 5
             hmac-secret: ${EMAIL_VERIFICATION_HMAC_SECRET}
+            resend-cooldown: 60s
+            resend-window: 1h
+            max-resends: 3
 ```
 
 ### 14.2 秘密鍵の生成
@@ -412,6 +447,8 @@ EMAIL_VERIFICATION_HMAC_SECRET=生成した秘密鍵
 
 ### 15.1 単体テスト
 
+Issue #39実装時点のテストケース数：
+
 | テストクラス                  | 件数 |
 | ----------------------------- | ---: |
 | VerificationCodeGeneratorTest |    8 |
@@ -438,6 +475,10 @@ Testcontainersを利用して、
 10. ユーザー間の認証情報分離
 11. 同時認証時の重複成功防止
 12. 同時失敗要求に対する上限制御
+
+Issue #52ではRepository単体テスト、実際のCooldown・Fixed Window満了、回数制限、
+失敗回数リセット、不正なRedisデータ、競合制御の検証を追加した。
+最新の件数はGradleレポートを参照する。
 
 ### 15.3 テスト実行
 
@@ -472,33 +513,80 @@ cd backend
 
 ## 17. 制約事項および後続課題
 
-本機能のみではメールアドレス認証は完結しない。
+Issue #43によって会員登録APIから
+認証コード発行および認証メール送信を実行できる。
 
-以下の機能を後続Issueで実装する必要がある。
+Issue #48によってメールアドレス認証APIおよび
+会員有効化機能を追加した。
 
-- 会員登録完了後の認証コード発行
-- 認証メールの送信
-- メールアドレス認証API
-- 認証コード再送信API
-- 会員の存在確認
-- PENDING状態の確認
-- PENDINGからACTIVEへの状態変更
-- メール送信失敗時の復旧および再試行
-- RedisとMySQLの更新失敗時の整合性管理
-- 同時再発行およびメール送信順序への対策
-- 認証コード発行・再送信・検証のレート制限
+### 17.1 メールアドレス認証
+
+POST /api/auth/verify-emailでは、
+会員状態およびパスワードを確認した後に、
+Redisの認証コードを検証する。
+
+認証成功時には認証情報を削除し、
+MySQLの会員ステータスをACTIVEへ変更する。
+
+同一会員への並行認証リクエストは、
+MySQLの悲観的ロックによって制御する。
+
+MySQLとRedisの処理は独立しているため、
+MySQLトランザクションがロールバックされた場合でも、
+削除済みのRedis認証情報は復元されない。
+
+Issue #52で認証コード再発行・再送信APIを実装した。
+会員がPENDING状態で、登録時のパスワードおよび再発行制限の条件を満たす場合は、
+新しい認証コードを取得できる。消費済みコードの自動復元は行わない。
+第三者による先行登録に対する安全な所有権回復は後続課題とする。
+
+詳細は以下の設計書を参照する。
+
+- [メールアドレス認証・会員有効化設計書](email-verification-flow.md)
+
+### 17.2 再発行および再送信
+
+Issue #52で再発行API、60秒間隔制限および1時間に最大3回のFixed Window制限を実装した。
+Issue #54で対象APIのIP・メールアドレス単位の制限を実装した。ログインAPIの試行制限は#62で実装済みである。システム全体のメール送信量制限は後続課題である。
+SMTP配送順序は保証しない。
+
+- [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
+
+### 17.3 外部システム障害
+
+会員登録のDBコミット後、初回認証コード発行時にRedisConnectionFailureExceptionまたはQueryTimeoutExceptionが発生した場合はNOT_SENTを返却する。
+Rate Limiting確認時の通信障害（#54）は業務処理前に503 / AUTH_RATE_LIMIT_UNAVAILABLEを返す。
+
+SMTP送信障害の場合、
+会員登録APIはNOT_CONFIRMEDを返却する。
+
+両方の場合において、
+コミット済みのPENDING会員情報は維持する。
+
+認証コード発行後のSMTP障害では、
+Redisの認証情報を削除しない。
+
+永続的な自動再試行および安全な所有権回復は未実装である。
+再発行時のRedis接続障害・タイムアウトはHTTP 503、SMTP障害はHTTP 200 / NOT_CONFIRMEDとなる。
+
+### 17.4 セキュリティ上の後続課題
+
 - 未認証会員の安全な再登録
+- 第三者による先行登録への対策
 - アカウント列挙への対策
+- メール送信の濫用防止
+- 認証コードの総当たり攻撃への対策
 
-特に認証コードの再発行によって、
-認証失敗回数が初期化されるため、
-API公開前に発行および再送信の制限が必要である。
+上記の機能が完成するまでは、
+開発・テスト環境での利用を前提とする。
 
 ## 18. 関連ドキュメント
 
 - [会員・認証データベース設計書](database-design.md)
 - [会員・認証API設計書](api-design.md)
 - [メール送信基盤 設定・利用ガイド](mail-setup.md)
+- [会員登録・メール認証連携設計書](signup-flow.md)
+- [メール認証コード再発行・再送信設計書](email-verification-resend-flow.md)
 
 ## 19. 関連Issue
 
@@ -506,3 +594,14 @@ API公開前に発行および再送信の制限が必要である。
 - #34 メールアドレス・パスワードによる会員登録APIの実装
 - #37 Spring MailおよびSMTPによるメール送信基盤の構築
 - #39 Redisを利用したメール認証コード管理機能の実装
+- #43 会員登録APIとメール認証コード発行・送信処理の連携
+- #48 メールアドレス認証APIおよび会員有効化機能の実装
+- [#52 メール認証コード再発行および再送信APIの実装](https://github.com/sisa-it-1/sisa_final_project/issues/52)
+
+## Issue #54による追加実装
+
+IP・メールアドレス単位のRate Limitingを追加した。既存の認証コードTTL、認証失敗回数、再発行間隔・回数とは独立して管理する。メール認証用とRate Limiting用のHMAC秘密鍵を分離する。
+
+- [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
+
+Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
