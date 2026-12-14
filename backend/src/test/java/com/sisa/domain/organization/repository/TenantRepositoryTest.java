@@ -36,6 +36,8 @@ public class TenantRepositoryTest {
     //    같은 ID로 DB에서 읽고 상태가 ACTIVE인지 확인
     Tenant found = tenantRepository.findById(id).orElseThrow();
     assertThat(found.getStatus()).isEqualTo(OrganizationStatus.ACTIVE);
+    assertThat(found.getCreatedAt()).isNotNull();
+    assertThat(found.getUpdatedAt()).isAfterOrEqualTo(found.getCreatedAt());
   }
 
   @Test

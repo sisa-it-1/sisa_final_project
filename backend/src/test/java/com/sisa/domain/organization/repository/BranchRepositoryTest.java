@@ -7,7 +7,6 @@ import com.sisa.domain.organization.entity.OrganizationStatus;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
-import jakarta.transaction.Transactional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,6 +14,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -42,6 +42,8 @@ public class BranchRepositoryTest {
     // A회사 ID로 조회하면 지점이 나오고, 이름의 공백이 제거되어 있음
     Branch found = branchRepository.findByTenantIdAndId(tenant.getId(), branchId).orElseThrow();
     assertThat(found.getName()).isEqualTo("新宿店");
+    assertThat(found.getCreatedAt()).isNotNull();
+    assertThat(found.getUpdatedAt()).isAfterOrEqualTo(found.getCreatedAt());
 
     // 같은 지점 ID를 B회사 ID로 조회하면 결과가 없음
     assertThat(branchRepository.findByTenantIdAndId(otherTenant.getId(), branchId)).isEmpty();
