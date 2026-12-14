@@ -1,4 +1,7 @@
+import { ArrowRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { Link } from "react-router"
+import { Button } from "@/components/ui/button"
 import { HealthCheckCard } from "@/features/health/components/HealthCheckCard"
 
 export default function HomePage() {
@@ -10,6 +13,12 @@ export default function HomePage() {
         {t("health.description")}
       </h1>
       <HealthCheckCard />
+      <Button asChild variant="link" className="mt-4 h-11 w-full">
+        <Link to="/signup">
+          {t("signup.title")}
+          <ArrowRight aria-hidden="true" />
+        </Link>
+      </Button>
     </div>
   )
 }

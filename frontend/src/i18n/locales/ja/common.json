@@ -39,5 +39,35 @@
     "title": "ページが見つかりません",
     "description": "お探しのページは存在しないか、移動した可能性があります。",
     "home": "ホームに戻る"
+  },
+  "password": {
+    "show": "{{label}}を表示",
+    "hide": "{{label}}を隠す"
+  },
+  "signup": {
+    "title": "会員登録",
+    "description": "Tsunagu-Workのアカウントを作成します。",
+    "displayName": "表示名",
+    "namePlaceholder": "山田 太郎",
+    "email": "メールアドレス",
+    "emailPlaceholder": "name@example.com",
+    "password": "パスワード",
+    "passwordPlaceholder": "パスワードを入力",
+    "confirmation": "パスワード（確認）",
+    "confirmPlaceholder": "もう一度入力",
+    "passwordHelp": "8文字（Unicodeコードポイント）以上、UTF-8で72バイト以内。空白だけのパスワードは使えません。",
+    "submit": "会員登録する",
+    "submitting": "登録中…",
+    "home": "ホームに戻る",
+    "busy": "別の認証処理が進行中です。完了までお待ちください。",
+    "wait": "操作回数が上限に達しました。{{seconds}}秒以上待ってからもう一度お試しください。",
+    "uncertain": "登録結果を確認できませんでした。すでに登録されている可能性があります。再度操作する前に、確認メールが届いていないかご確認ください。",
+    "complete": "会員登録が完了しました",
+    "verification": "ご利用にはメールアドレスの認証が必要です。",
+    "delivery": {
+      "SENT": "確認メールを送信しました。受信トレイや迷惑メールフォルダをご確認ください。",
+      "NOT_SENT": "確認メールを送信できませんでした。再登録は不要です。",
+      "NOT_CONFIRMED": "確認メールの送信結果を確認できませんでした。メールが届いているかご確認ください。"
+    }
   }
 }

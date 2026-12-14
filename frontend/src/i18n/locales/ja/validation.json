@@ -5,5 +5,11 @@
   "minLength": "{{min}}文字以上で入力してください。",
   "maxLength": "{{max}}文字以内で入力してください。",
   "mismatch": "入力内容が一致しません。",
-  "range": "{{min}}以上{{max}}以下の数値を入力してください。"
+  "range": "{{min}}以上{{max}}以下の数値を入力してください。",
+  "displayNameLength": "表示名は100文字以内で入力してください。絵文字などは2文字分になる場合があります。",
+  "emailLength": "メールアドレスは254文字以内で入力してください。",
+  "passwordInvalid": "パスワードに使用できない文字が含まれています。",
+  "passwordShort": "8文字（Unicodeコードポイント）以上で入力してください。",
+  "passwordBytes": "UTF-8で72バイト以内にしてください。",
+  "passwordMismatch": "パスワードが一致しません。"
 }

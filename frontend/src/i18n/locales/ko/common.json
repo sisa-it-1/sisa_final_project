@@ -39,5 +39,35 @@
     "title": "페이지를 찾을 수 없습니다",
     "description": "찾으시는 페이지가 존재하지 않거나 다른 주소로 이동했을 수 있습니다.",
     "home": "홈으로 돌아가기"
+  },
+  "password": {
+    "show": "{{label}} 표시",
+    "hide": "{{label}} 숨기기"
+  },
+  "signup": {
+    "title": "회원가입",
+    "description": "Tsunagu-Work 계정을 만듭니다.",
+    "displayName": "표시 이름",
+    "namePlaceholder": "홍길동",
+    "email": "이메일 주소",
+    "emailPlaceholder": "name@example.com",
+    "password": "비밀번호",
+    "passwordPlaceholder": "비밀번호 입력",
+    "confirmation": "비밀번호 확인",
+    "confirmPlaceholder": "비밀번호 다시 입력",
+    "passwordHelp": "유니코드 코드 포인트 기준 8자 이상, UTF-8 기준 72바이트 이내로 입력해 주세요. 공백만 사용할 수는 없습니다.",
+    "submit": "회원가입하기",
+    "submitting": "가입 처리 중…",
+    "home": "홈으로 돌아가기",
+    "busy": "다른 인증 요청을 처리하고 있습니다. 완료될 때까지 기다려 주세요.",
+    "wait": "요청 횟수를 초과했습니다. {{seconds}}초 이상 기다린 후 다시 시도해 주세요.",
+    "uncertain": "가입 결과를 확인할 수 없습니다. 이미 가입이 완료되었을 수 있으니 다시 시도하기 전에 인증 메일이 도착했는지 확인해 주세요.",
+    "complete": "회원가입이 완료되었습니다",
+    "verification": "서비스를 이용하려면 이메일 인증이 필요합니다.",
+    "delivery": {
+      "SENT": "인증 메일을 보냈습니다. 받은편지함과 스팸함을 확인해 주세요.",
+      "NOT_SENT": "인증 메일을 보내지 못했습니다. 다시 가입할 필요는 없습니다.",
+      "NOT_CONFIRMED": "인증 메일 발송 결과를 확인할 수 없습니다. 메일이 도착했는지 확인해 주세요."
+    }
   }
 }
