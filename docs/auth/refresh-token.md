@@ -256,7 +256,7 @@ SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。
 
 ## 14. Issue #62との連携
 
-Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び出す。`RefreshTokenCookieFactory` はHttpOnly、SameSite=Lax、Path=/api/auth、Secureデフォルトtrue、残存秒数のMax-Ageで配送する。Cookie生成等の失敗時は個別失効を試みる。Issue #62時点では公開更新API・Rotation・Reuse Detectionは未実装であった。現在はIssue #67で内部Rotation等を実装済み（公開更新APIは未実装）。第11章のIssue #60計測記録は保持する。
+Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び出す。`RefreshTokenCookieFactory` はHttpOnly、SameSite=Lax、Path=/api/auth、Secureデフォルトtrue、残存秒数のMax-Ageで配送する。Cookie生成等の失敗時は個別失効を試みる。Issue #62時点では公開更新API・Rotation・Reuse Detectionは未実装であった。現在はIssue #67で内部Rotation等、Issue #85で公開更新APIを実装済み。第11章のIssue #60計測記録は保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
 
@@ -273,3 +273,7 @@ Localログイン成功後に `LoginService` が `issueRefreshToken` を呼び�
 v2への移行により個別Key削除からFamily単位の失効へ変更した。旧v1 Tokenは受け付けず元のTTLで消滅する。詳細は [v2設計・実装ガイド](refresh-token-rotation.md)。
 
 <!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->

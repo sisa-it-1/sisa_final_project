@@ -11,6 +11,7 @@ import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.global.error.BusinessException;
 import java.net.SocketException;
@@ -134,11 +135,11 @@ public class RefreshTokenService {
     return result.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
   }
 
-  public IssuedRefreshToken rotateRefreshToken(String tokenValue) {
+  public RotatedRefreshToken rotateRefreshToken(String tokenValue) {
 
     validateTokenFormat(tokenValue);
 
-    Optional<IssuedRefreshToken> result;
+    Optional<RotatedRefreshToken> result;
 
     try {
 
@@ -152,7 +153,7 @@ public class RefreshTokenService {
     return result.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
   }
 
-  private Optional<IssuedRefreshToken> rotateInternal(String tokenValue) {
+  private Optional<RotatedRefreshToken> rotateInternal(String tokenValue) {
 
     String oldHash = hasher.hash(tokenValue);
 
@@ -173,9 +174,11 @@ public class RefreshTokenService {
             throw new IllegalStateException("Refresh token expired during rotation.");
           }
 
-          return Optional.of(
+          IssuedRefreshToken issued =
               new IssuedRefreshToken(
-                  nextValue, token.familyId(), token.issuedAt(), token.expiresAt()));
+                  nextValue, token.familyId(), token.issuedAt(), token.expiresAt());
+
+          return Optional.of(new RotatedRefreshToken(token.userId(), issued));
         }
 
         case TOKEN_COLLISION -> {

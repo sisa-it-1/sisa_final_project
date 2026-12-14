@@ -14,6 +14,7 @@ import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
 import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.global.error.BusinessException;
 import java.security.SecureRandom;
@@ -398,7 +399,7 @@ class RefreshTokenV2RepositoryConcurrencyTest {
 
     int requestCount = 8;
 
-    List<Callable<Optional<IssuedRefreshToken>>> tasks = new ArrayList<>();
+    List<Callable<Optional<RotatedRefreshToken>>> tasks = new ArrayList<>();
 
     for (int index = 0; index < requestCount; index++) {
 
@@ -406,9 +407,9 @@ class RefreshTokenV2RepositoryConcurrencyTest {
           () -> {
             try {
 
-              IssuedRefreshToken rotated = service.rotateRefreshToken(initial.tokenValue());
+              RotatedRefreshToken rotated = service.rotateRefreshToken(initial.tokenValue());
 
-              trackIssuedToken(rotated);
+              trackIssuedToken(rotated.refreshToken());
 
               return Optional.of(rotated);
 
@@ -426,15 +427,19 @@ class RefreshTokenV2RepositoryConcurrencyTest {
           });
     }
 
-    List<Optional<IssuedRefreshToken>> results = runConcurrently(tasks);
+    List<Optional<RotatedRefreshToken>> results = runConcurrently(tasks);
 
-    List<IssuedRefreshToken> successful = results.stream().flatMap(Optional::stream).toList();
+    List<RotatedRefreshToken> successful = results.stream().flatMap(Optional::stream).toList();
 
     assertThat(successful).hasSize(1);
 
     assertThat(results).filteredOn(Optional::isEmpty).hasSize(requestCount - 1);
 
-    IssuedRefreshToken rotated = successful.getFirst();
+    RotatedRefreshToken rotationResult = successful.getFirst();
+
+    assertThat(rotationResult.userId()).isEqualTo(USER_ID);
+
+    IssuedRefreshToken rotated = rotationResult.refreshToken();
 
     assertThat(rotated.familyId()).isEqualTo(initial.familyId());
 

@@ -136,7 +136,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 4. `GET /api/auth/csrf` のCookieを保持し、JSONのtokenを `X-XSRF-TOKEN` に設定する。Cookie値を直接ヘッダーへ転記しない。
 5. メール認証済みのテスト会員で `POST /api/auth/login` を呼び出す。200、no-store、Set-Cookie属性、401・403・429を確認する。
 
-実Tokenは文書やログに記録しない。フロントエンドではAccess Tokenのメモリ保持を推奨し、Refresh TokenはHttpOnly Cookieに委ねる。公開更新APIが未実装のため自動更新はまだ提供しない。
+実Tokenは文書やログに記録しない。フロントエンドではAccess Tokenのメモリ保持を推奨し、Refresh TokenはHttpOnly Cookieに委ねる。Issue #85で公開更新APIを実装済み。Frontend自動更新の実装は後続課題。
 
 ## 7. テスト設計
 
@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。公開更新API、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新APIを実装済み。ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -257,3 +257,7 @@ Dummy Hashと統一401は列挙・時間差への対策の一部であり、完�
 - [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
 
 <!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->

@@ -16,7 +16,8 @@ final class PublicApiEndpoints {
               .matcher(HttpMethod.POST, "/api/auth/verify-email"),
           PathPatternRequestMatcher.withDefaults()
               .matcher(HttpMethod.POST, "/api/auth/resend-verification-code"),
-          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"));
+          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"),
+          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh"));
 
   private PublicApiEndpoints() {}
 }
