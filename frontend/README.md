@@ -1,8 +1,12 @@
 # Tsunagu-Work フロントエンド開発ガイド
 
 Tsunagu-Work は、本社が店舗に業務を指示し、担当者が報告し、責任者が承認する流れを支援するアプリです。
-FE-01 では React の開発基盤と日本語・韓国語の UI を整備しました。
-現在のルートは `/`（開発環境の動作確認）と `*`（404）のみです。
+
+- FE-01 では開発環境、共通 UI、API クライアント、QueryClient、フォームと入力検証、日本語・韓国語対応、接続確認を整備しました。
+- FE-02 ではデザインシステムと共通レイアウトを整備し、画面幅に応じた表示とキーボード操作に対応しました。
+
+現在は PublicLayout の `/`（開発環境の動作確認）と `*`（404）のみ利用できます。
+AuthLayout と AppLayout は実装済みですが、まだルーターに接続していません。
 認証、会社・店舗管理、業務指示、報告・承認、掲示板の画面は未実装です。
 
 ## 最初の起動
@@ -63,7 +67,7 @@ PowerShell で既定値に戻すには停止後に `Remove-Item Env:DEV_API_PROX
 
 `git worktree list` で同じリポジトリの作業場所とブランチを確認できます。
 バックエンドとフロントエンドは別の Worktree・ブランチで開発し、新規作成は事前に担当者と相談します。
-ブランチ名は `feature/66-frontend-foundation` の番号と機能名を担当 Issue に合わせます。
+ブランチ名は担当 Issue に合わせます（例：`feature/70-frontend-design-system`）。
 
 [Compose](../compose.yaml) のプロジェクト名は `sisa_final_project` です。
 ポートやネットワーク、ボリュームが競合するため、別の Worktree で全サービスを二重起動しないでください。
@@ -79,7 +83,7 @@ Nginx は画面を `frontend:5173`、API を `backend:8080` に転送します�
 ## 技術構成とコードの場所
 
 JavaScript（ES Modules）と JSX を使います。TypeScript / TSX は使いません。
-以下は FE-01 の解決済みバージョンです。宣言範囲は [package.json](package.json)、固定版は
+以下は FE-02 時点の解決済みバージョンです。宣言範囲は [package.json](package.json)、固定版は
 [package-lock.json](package-lock.json)、手元の環境は `npm ls --depth=0` で確認できます。
 
 | 用途 | バージョン |
@@ -105,6 +109,7 @@ shadcn/ui は CLI 4.24.1 で生成したソースを管理します。CLI は実
 | api/ | 共通クライアント、エラー変換、翻訳キー |
 | components/ui/ | Button（操作）、Card（表示枠）、Input、Label、Textarea（入力）、Toaster（通知） |
 | components/common/ | LanguageSwitcher（言語）、FormField（入力枠）、FieldError（入力エラー）、LoadingState、ErrorState、EmptyState（画面状態） |
+| components/layout/ | 公開・認証・業務ページの共通レイアウト、ナビゲーション、ページ見出し |
 | features/health/ | 接続確認専用の API とコンポーネント |
 | pages/ | HomePage、NotFoundPage の画面構成 |
 | lib/ | スタイル結合、フォームエラーの共通関数 |
@@ -145,6 +150,152 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 `refetchOnWindowFocus` は false、`refetchOnReconnect` は true です。
 接続確認はボタンを押したときだけ実行し、結果を `useState` に保持します。
 
+## デザインシステム
+
+ライトモードを基本に、操作には青、背景や本文には Zinc を使います。
+色は [index.css](src/index.css) の `:root` で定義し、`@theme inline` で Tailwind に渡します。
+画面ごとに色コードを繰り返さず、用途に合うクラスを選びます。
+
+| 用途 | CSS 変数と色 | クラスの例 |
+| --- | --- | --- |
+| 主な操作・フォーカス | `--primary`、`--ring` #2563EB、`--primary-foreground` #FFFFFF | `bg-primary text-primary-foreground`、`outline-ring` |
+| ホバー | `--primary-hover` #1D4ED8 | `hover:bg-primary-hover` |
+| 選択中のメニュー | `--accent` #EFF6FF、`--accent-foreground` #1D4ED8 | `bg-accent text-accent-foreground` |
+| 画面・カード | `--background` #FAFAFA、`--card` #FFFFFF | `bg-background`、`bg-card` |
+| 本文・補足 | `--foreground` #18181B、`--muted-foreground` #52525B | `text-foreground`、`text-muted-foreground` |
+| 補助的な背景 | `--secondary`、`--muted` #F4F4F5 | `bg-secondary`、`bg-muted` |
+| 区切り線・入力欄の枠 | `--border` #E4E4E7、`--input` #71717A | `border-border`、`border-input` |
+| 正常・注意・エラー | `--success` #15803D、`--warning` #B45309、`--destructive` #DC2626 | `bg-success`、`bg-warning`、`bg-destructive` |
+
+入力できる場所が分かるように、入力欄には区切り線より濃い枠を使います。
+状態は色だけで伝えず、接続確認の「正常応答」のような文言を添えます。
+一般の文字は背景とのコントラスト比 4.5:1 以上、操作に必要な境界は 3:1 以上を目安に確認します。
+
+### 文字・余白・共通 UI
+
+- フォントは system-ui、Hiragino Sans、Yu Gothic UI、Malgun Gothic、sans-serif の順です。
+  外部フォントは追加せず、日本語と韓国語の両方で改行や文字切れを確認します。
+- ページ見出しは 24〜30px（PageHeader は 24px）、節見出しは 20px、カード見出しは 16px、
+  本文は 14〜16px、補足ラベルは 12px が目安です。Input と Textarea は `md` 未満で 16px です。
+- 余白は 4・8・12・16・24・32・48px を基本にします。角丸は Button と Input が 8px、Card が 10px です。
+  既存の shadcn/ui 部品の枠と影を使い、必要な場合だけ `className` で調整します。
+- [Button](src/components/ui/button.jsx) の `variant` は主操作の `default`、危険な操作の `destructive`、
+  補助操作の `outline`・`secondary`・`ghost`、リンク風の `link` です。画面遷移には `asChild` と Link を使います。
+  モバイルの主操作は高さ 44px、メニューの開閉は 44×44px を確保します。小さいサイズを使う場合はタップ領域を確認します。
+
+## 画面に合うレイアウトを選ぶ
+
+[ルーター](src/app/router/router.jsx) に登録済みの画面は次の 2 つです。
+PublicLayout は URL にパスを追加しない親ルートです。子画面は `main` 内の `Outlet` に表示されます。
+
+```text
+PublicLayout
+  /   HomePage
+  *   NotFoundPage
+```
+
+| [components/layout/](src/components/layout/) のファイル | 役割 |
+| --- | --- |
+| [PublicLayout.jsx](src/components/layout/PublicLayout.jsx) | 本文へのスキップリンク、ブランドと LanguageSwitcher を置くヘッダー、本文、フッター |
+| [BrandLogo.jsx](src/components/layout/BrandLogo.jsx) | Link2 アイコンとサービス名。リンク先は親が指定 |
+| [AuthLayout.jsx](src/components/layout/AuthLayout.jsx) | 公開ページ内の認証用カード。最大幅 448px |
+| [AppLayout.jsx](src/components/layout/AppLayout.jsx) | 業務画面のスキップリンク、サイドバー、ヘッダー、`main` と `Outlet` |
+| [AppHeader.jsx](src/components/layout/AppHeader.jsx) | 言語切り替えと、狭い画面でのブランド・メニューボタン |
+| [AppSidebar.jsx](src/components/layout/AppSidebar.jsx) | デスクトップのブランドとスクロール可能なメニュー |
+| [AppNavigation.jsx](src/components/layout/AppNavigation.jsx) | 共通のメニュー配列を NavLink の一覧に変換 |
+| [MobileNavigation.jsx](src/components/layout/MobileNavigation.jsx) | Radix Dialog を使った左側のドロワー |
+| [PageHeader.jsx](src/components/layout/PageHeader.jsx) | 業務ページの見出し、説明、操作ボタン |
+
+### 認証ページの組み立て方
+
+今後、PublicLayout の子ページで次のように使います。`title` は `h1`、`children` はフォームなどの本文です。
+`description`（説明）と `actions`（下部の補助操作）は省略できます。
+AuthLayout は表示を担当し、認証状態の管理やルートの保護は行いません。現在 `/login` も 404 になります。
+
+```jsx
+import { AuthLayout } from "@/components/layout/AuthLayout"
+
+export function AuthPage({ title, description, children, actions }) {
+  return (
+    <AuthLayout title={title} description={description} actions={actions}>
+      {children}
+    </AuthLayout>
+  )
+}
+```
+
+### 業務ルートとメニューの追加方法
+
+業務ページ実装後は、AppLayout を PublicLayout と同じ階層の独立した親ルートにします。
+ヘッダーや `main` が重複するため、両者を入れ子にしません。子ページにも `main` は追加しません。
+
+次は将来のルート定義を組み立てる例です。現在のルーターには登録していません。
+呼び出し側で実装済みの子ルート（`routes`）、その中のホームの絶対パス（`homePath`）、
+登録済みの翻訳キー（`homeLabelKey`）を渡します。
+
+```jsx
+import { House } from "lucide-react"
+import { AppLayout } from "@/components/layout/AppLayout"
+
+export function createWorkRoute(routes, homePath, homeLabelKey) {
+  const navigation = [
+    { to: homePath, labelKey: homeLabelKey, icon: House, end: true },
+  ]
+
+  return {
+    element: <AppLayout navigation={navigation} homeTo={homePath} />,
+    children: routes,
+  }
+}
+```
+
+- `navigation` の初期値は `[]` です。空の場合はサイドバーとメニューボタンを表示しません。
+  `homeTo` を省略するとブランドはリンクになりません。
+- `to` は配列内で一意の実装済みパス、`labelKey` は日韓両方にあるキーです。
+  `icon` は任意です。`end: true` では子パスまで選択中にしません。
+- パソコンとモバイルで同じ配列を使います。権限別の絞り込みは今後、呼び出し側で行います。
+  メニューを隠しても API へのアクセスは防げないため、バックエンドで必ず認可します。
+
+### 業務ページの見出し
+
+PageHeader は `title` を `h1` として表示します。AuthLayout と同様に、ページ側で `h1` を重ねません。
+`description`、`actions`、`className` は任意です。翻訳済みの文言と操作を渡し、検索や絞り込み、API 通信は各機能で扱います。
+
+```jsx
+import { PageHeader } from "@/components/layout/PageHeader"
+import { Button } from "@/components/ui/button"
+
+export function WorkPage({ title, description, actionLabel, onAction, children }) {
+  return (
+    <>
+      <PageHeader
+        title={title}
+        description={description}
+        className="mb-6"
+        actions={<Button type="button" onClick={onAction}>{actionLabel}</Button>}
+      />
+      {children}
+    </>
+  )
+}
+```
+
+### 画面幅・キーボード操作の確認
+
+- `lg`（64rem、ブラウザーの既定設定では通常 1024px）以上では幅 256px のサイドバーを使います。
+  AppHeader の最小高さは約 64px、本文の余白は小さい画面から順に 16px、`sm` で 24px、`lg` で 32px です。
+  `lg` を変更するときは MobileNavigation の `matchMedia` も同じ値に更新します。
+- `lg` 未満では幅 288px（最大 90vw）のドロワーを使います。メニューを開くとフォーカスが内部に移り、
+  Tab と Shift+Tab で内部を循環します。背景のスクロールをロックし、長いメニューは内部でスクロールできます。
+- Esc、閉じるボタン、背景のクリックで閉じ、開くボタンにフォーカスを戻します。同じ項目の再選択や履歴移動でも閉じます。
+  デスクトップに切り替えるとロックとオーバーレイを解除し、本文にフォーカスを移します。
+- Tab でスキップリンクを表示し、Enter で URL を変えずに唯一の `main` へ移れることを確認します。
+  見出しの順序、フォーカスの輪郭、選択中のリンク（`aria-current`）、言語ボタン（`aria-pressed`）、
+  Dialog.Title の読み上げ用の名前を確認します。動きを減らす設定も尊重します。
+- 日韓両言語で 320px、375px、768px、1023px、1024px、1440px を確認し、長い見出しや複数の操作が
+  画面外にはみ出さないかを調べます。未接続のレイアウトは一時的な検証環境で確認し、検証用ルートは残しません。
+  これらの確認だけでサービス全体の WCAG 適合を保証することはできません。
+
 ## 共通部品の使い方
 
 以下は使い方の例です。ルートや API は追加しません。
@@ -153,7 +304,6 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 ```jsx
 import { useTranslation } from "react-i18next"
 import { getApiErrorKey } from "@/api/errorMessages"
-import { LanguageSwitcher } from "@/components/common/LanguageSwitcher"
 import { LoadingState } from "@/components/common/LoadingState"
 import { ErrorState } from "@/components/common/ErrorState"
 import { EmptyState } from "@/components/common/EmptyState"
@@ -170,16 +320,11 @@ export function Results({ loading, error, empty, retry, retrying, children }) {
   } else if (empty) {
     content = <EmptyState />
   }
-  return (
-    <section>
-      <div className="flex justify-end"><LanguageSwitcher /></div>
-      {content}
-    </section>
-  )
+  return content
 }
 ```
 
-言語ボタンの位置は親が決めます。状態部品は API を呼びません。
+状態部品は API を呼びません。
 `onRetry` を省くと再試行ボタンは表示されず、`retrying` が true の間は無効になります。
 取得成功後にデータがない場合は EmptyState に任意の `action` を渡せます。
 
@@ -244,7 +389,9 @@ localStorage に保存するのは `tsunagu-work.language` の ja または ko �
    例は `t("health.title")`、数値の埋め込みは `t("validation.minLength", { min: 2 })` です。
 3. 両言語で変数名（例 `{{min}}`）をそろえ、画面にキーが残らないことを確認します。
 
-FE-01 では各66キー、合計132文字列です。エラーコード27件と代替メッセージ9件を含みます。
+FE-02 時点で各言語 72 キー、合計 144 文字列です。各言語にエラーコード 27 件と代替メッセージ 9 件を含みます。
+共通レイアウトでは `layout.home`、`layout.navigation`、`layout.openMenu`、`layout.closeMenu`、
+`layout.menuTitle`、`layout.skipToContent` を使います。言語切り替えはレイアウトに任せ、子ページには重ねて置きません。
 対象は UI です。掲示板の投稿内容は自動翻訳しません。
 
 ## 認証実装前に確認すること
@@ -284,9 +431,11 @@ npm run build
 | ESLint エラー | 指摘されたファイルと行を修正し、ルールを無効化せず再実行 |
 | Docker だけ依存関係が古い | 起動元の Worktree とビルド時のロックファイルを担当者と確認 |
 
-### FE-01 の制約と次の検討事項
+### FE-02 の制約と次の検討事項
 
 - macOS では fsevents のインストールスクリプトに関する警告が出る場合があります。内容を確認せず一括承認しないでください。
-- 初期 JS は約541 kB で 500 kB の警告があります。画面追加時に依存サイズを計測し、機能別の遅延読み込みを検討します。
+- 初期 JS は約 542 kB で 500 kB の警告があります。AuthLayout と AppLayout をルーターに接続した段階で再計測し、機能別の遅延読み込みを検討します。
+- 権限別メニューを実装するときは、ドロワーを開いたまま権限が変わる場合の表示とフォーカスも検証します。
+- 実機のタッチ操作、Safari・Firefox・VoiceOver での確認と、繰り返し実行できるフロントエンド自動テストの整備が残っています。
 - HealthCheckCard はアンマウント時に自動キャンセルしません。保存済みのフォームエラー文言は言語変更後の再検証が必要です。
-- 本番用 Docker イメージと本番の SPA 直接アクセス検証は今後の課題です。
+- 現在の Docker イメージは開発用です。本番用イメージの作成と SPA のフォールバック設定・直接アクセス検証が残っています。

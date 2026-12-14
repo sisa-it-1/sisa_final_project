@@ -15,6 +15,14 @@
       "description": "表示できるデータはまだありません。"
     }
   },
+  "layout": {
+    "home": "Tsunagu-Work ホーム",
+    "navigation": "メインナビゲーション",
+    "openMenu": "メニューを開く",
+    "closeMenu": "メニューを閉じる",
+    "menuTitle": "メニュー",
+    "skipToContent": "本文へ移動"
+  },
   "health": {
     "description": "開発環境の動作確認",
     "title": "バックエンド接続確認",
