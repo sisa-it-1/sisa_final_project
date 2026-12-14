@@ -22,18 +22,22 @@ export default function HomePage() {
           <ArrowRight aria-hidden="true" />
         </Link>
       </Button>
-      <Button asChild variant="link" className="mt-2 h-11 w-full">
-        <Link to="/signup">
-          {t("signup.title")}
-          <ArrowRight aria-hidden="true" />
-        </Link>
-      </Button>
-      <Button asChild variant="link" className="h-11 w-full">
-        <Link to="/verify-email">
-          {t("verifyEmail.title")}
-          <ArrowRight aria-hidden="true" />
-        </Link>
-      </Button>
+      {!authenticated && (
+        <>
+          <Button asChild variant="link" className="mt-2 h-11 w-full">
+            <Link to="/signup">
+              {t("signup.title")}
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+          <Button asChild variant="link" className="h-11 w-full">
+            <Link to="/verify-email">
+              {t("verifyEmail.title")}
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </>
+      )}
     </div>
   )
 }
