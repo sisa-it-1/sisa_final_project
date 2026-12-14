@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /** 업무 보고서 첨부파일의 저장 및 조회를 담당하는 Repository. */
 public interface ReportAttachmentRepository extends JpaRepository<ReportAttachment, Long> {
@@ -34,4 +36,15 @@ public interface ReportAttachmentRepository extends JpaRepository<ReportAttachme
 
   // 특정 저장 키가 이미 등록되어 있는지 확인한다.
   boolean existsByStorageKey(String storageKey);
+
+  /** 첨부파일이 소속된 업무 배정 ID를 조회한다. */
+  @Query(
+      """
+    select a.assignmentId
+    from ReportAttachment a
+    where a.tenantId = :tenantId
+      and a.id = :attachmentId
+    """)
+  Optional<Long> findAssignmentId(
+      @Param("tenantId") Long tenantId, @Param("attachmentId") Long attachmentId);
 }
