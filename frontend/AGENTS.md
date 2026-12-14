@@ -118,34 +118,53 @@ behavior. Keep application providers and routing under `src/app/`.
 
 ## Authentication and Security
 
-Before implementing authentication, verify the latest backend contract on `main`.
-Check request and response DTOs, `SecurityConfig`, `PublicApiEndpoints`, `CsrfController`, `AuthController`,
-and the login and JWT integration tests before changing authentication.
-Preserve backend CSRF protection even for public POST endpoints.
+Before changing authentication, compare the [API design](../docs/auth/api-design.md)
+with the current backend on `main`. Check the DTOs, `SecurityConfig`,
+`PublicApiEndpoints`, `CsrfController`, `AuthController`, error codes and integration
+tests. Distinguish the source revision from the running image.
 
-### Planned frontend login flow
+### Implemented authentication flow
 
-1. Call `GET /api/auth/csrf`. Read `headerName` and `token` from the JSON body.
-   Let the browser retain the corresponding cookie.
-2. Send `email` and `password` to `POST /api/auth/login`. For login and other
-   requests requiring CSRF protection, send the JSON token under the returned
-   header name and let the browser send the matching cookie. Never assume
-   JavaScript can read the CSRF cookie or copy its raw value into the header.
-3. Keep the returned `accessToken` in memory only.
-4. Call `GET /api/auth/me` with `Authorization: Bearer <access-token>`.
-5. Confirm the authenticated user's identity and status from the response.
-6. Navigate to protected pages only after confirmation.
+1. Reuse [AuthProvider](src/features/auth/context/AuthProvider.jsx) and
+   [useAuth](src/features/auth/hooks/useAuth.js). Keep the provider inside
+   QueryClientProvider and outside RouterProvider. Use the shared credentials
+   schema. Lock submissions before asynchronous validation and reject overlaps.
+2. Reuse [authApi](src/features/auth/api/authApi.js). Each authentication POST,
+   including public requests, uses [withCsrfToken](src/features/auth/lib/csrfToken.js).
+   It gets `/api/auth/csrf` and sends the JSON `token` under the returned
+   `headerName` (`X-XSRF-TOKEN`). Let the browser handle the cookie. Never copy
+   its value. Never retry authentication POSTs automatically, even on 403.
+3. Keep the candidate from `POST /api/auth/login` local to the attempt.
+   Validate it with `getMe(candidate, signal)`. The shared client currently
+   permits Bearer only for `GET /api/auth/me`. Require ACTIVE responses,
+   matching user IDs and normalized emails matching the submitted email.
+   Use the verified profile from Me, including its latest display name.
+4. Cancel obsolete requests on navigation and unmount. Check request identity,
+   cancellation and expiry after asynchronous work, including cache cleanup.
+   Only then call `setAccessToken` and commit authenticated state. GuestRoute
+   redirects to `/app`. ProtectedRoute must hide unconfirmed or expired sessions.
+5. Keep expiry checks on render, focus, page restoration and visibility changes
+   as well as the timer. A reload or expiry requires another login.
+
+On identity changes, cancel pending queries and clear stale data before showing
+the next account. The provider currently clears the entire QueryClient cache.
+Scope future user-specific query keys by user and tenant as appropriate.
+Forward each query function's AbortSignal to the HTTP client. Clearing a
+mutation cache does not cancel work already running on the server.
 
 ### Credentials and permissions
 
+- Keep credentials in memory only. Never expose tokens through AuthContext.
+  Never persist passwords or verification codes. Keep credentials out of
+  router state, history, query keys, mutation caches, logs and test artifacts.
 - Never put access tokens in localStorage, sessionStorage, or any persistent
   browser storage. Use the Bearer header only for requests that require it.
   Never send credentials to unrelated external origins.
 - The backend sets the refresh token in an HttpOnly cookie. Never try to
   read the raw token in JavaScript or persist a copy in browser storage.
 - Verify refresh and logout endpoints against current controllers and tests
-  on `main`. Never assume or invent either API. Without refresh support, a full
-  reload may require another login. Keep access tokens in memory even then.
+  on `main`. Never invent either API. Internal rotation support alone does
+  not establish a public HTTP contract.
 - Route guards improve user experience. The backend must enforce authorization
   on every protected operation. Authentication alone grants no company,
   store, or business-level permissions.
@@ -216,6 +235,12 @@ destructive Git operations. Implement only the current commit scope, verify
 it, report results, and stop.
 
 ## Verification
+
+Run mutations in a shared environment only with explicit approval for the
+current task and only for the authorized test accounts. Before sending mail,
+verify that SMTP targets local Mailpit with no external forwarding. Search
+only for the test recipient. Report live API results separately from stubs.
+Do not delete test records or messages without explicit approval.
 
 For implementation tasks, preserve the frontend CI checks and run them from
 `frontend/` in order.
