@@ -105,6 +105,13 @@ public enum AuthErrorCode implements ErrorCode {
   GOOGLE_ID_TOKEN_INVALID(
       HttpStatus.UNAUTHORIZED, "AUTH_GOOGLE_ID_TOKEN_INVALID", "Google ID token is invalid."),
 
+  GOOGLE_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "AUTH_GOOGLE_LOGIN_FAILED", "Google login failed."),
+
+  GOOGLE_ACCOUNT_CONFLICT(
+      HttpStatus.CONFLICT,
+      "AUTH_GOOGLE_ACCOUNT_CONFLICT",
+      "Google account registration conflicts with an existing account."),
+
   GOOGLE_AUTH_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE,
       "AUTH_GOOGLE_AUTH_UNAVAILABLE",
