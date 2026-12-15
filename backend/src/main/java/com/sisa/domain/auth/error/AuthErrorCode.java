@@ -90,7 +90,25 @@ public enum AuthErrorCode implements ErrorCode {
       HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGIN_OPERATION_FAILED", "Login operation failed."),
 
   LOGOUT_OPERATION_FAILED(
-      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGOUT_OPERATION_FAILED", "Logout operation failed.");
+      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGOUT_OPERATION_FAILED", "Logout operation failed."),
+
+  GOOGLE_AUTH_DISABLED(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "AUTH_GOOGLE_AUTH_DISABLED",
+      "Google authentication is disabled."),
+
+  GOOGLE_ID_TOKEN_INVALID(
+      HttpStatus.UNAUTHORIZED, "AUTH_GOOGLE_ID_TOKEN_INVALID", "Google ID token is invalid."),
+
+  GOOGLE_AUTH_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "AUTH_GOOGLE_AUTH_UNAVAILABLE",
+      "Google authentication is temporarily unavailable."),
+
+  GOOGLE_AUTH_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "AUTH_GOOGLE_AUTH_OPERATION_FAILED",
+      "Google authentication operation failed.");
 
   private final HttpStatus status;
   private final String code;

@@ -114,6 +114,12 @@ app:
       access-token-ttl: 15m
       clock-skew: 30s
 
+    google:
+      enabled: ${AUTH_GOOGLE_ENABLED:false}
+      client-id: ${AUTH_GOOGLE_CLIENT_ID:}
+      connect-timeout: ${AUTH_GOOGLE_CONNECT_TIMEOUT:3s}
+      read-timeout: ${AUTH_GOOGLE_READ_TIMEOUT:3s}
+
     refresh-token:
       ttl: 7d
 
