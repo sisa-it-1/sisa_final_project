@@ -1,27 +1,43 @@
+import { ArrowRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { Link2 } from "lucide-react"
-import { LanguageSwitcher } from "@/components/common/LanguageSwitcher"
+import { Link } from "react-router"
+import { Button } from "@/components/ui/button"
+import { useAuth } from "@/features/auth/hooks/useAuth"
 import { HealthCheckCard } from "@/features/health/components/HealthCheckCard"
 
 export default function HomePage() {
   const { t } = useTranslation()
+  const { status } = useAuth()
+  const authenticated = status === "authenticated"
 
   return (
-    <main className="relative grid min-h-svh place-items-center bg-zinc-50 px-4 py-20">
-      <LanguageSwitcher className="absolute top-4 right-4 sm:top-6 sm:right-6" />
-      <div className="w-full max-w-md">
-        <div className="mb-7 text-center">
-          <h1 className="flex items-center justify-center gap-2.5 text-2xl font-bold tracking-tight">
-            <span className="rounded-lg bg-primary p-2 text-primary-foreground">
-              <Link2 aria-hidden="true" className="size-5 -rotate-45" />
-            </span>
-            Tsunagu-Work
-          </h1>
-          <p className="mt-3 text-sm text-muted-foreground">{t("health.description")}</p>
-        </div>
-
-        <HealthCheckCard />
-      </div>
-    </main>
+    <div className="w-full max-w-md">
+      <h1 className="mb-6 text-center text-2xl font-bold tracking-tight">
+        {t("health.description")}
+      </h1>
+      <HealthCheckCard />
+      <Button asChild className="mt-4 h-11 w-full">
+        <Link to={authenticated ? "/app" : "/login"}>
+          {t(authenticated ? "account.title" : "login.title")}
+          <ArrowRight aria-hidden="true" />
+        </Link>
+      </Button>
+      {!authenticated && (
+        <>
+          <Button asChild variant="link" className="mt-2 h-11 w-full">
+            <Link to="/signup">
+              {t("signup.title")}
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+          <Button asChild variant="link" className="h-11 w-full">
+            <Link to="/verify-email">
+              {t("verifyEmail.title")}
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </>
+      )}
+    </div>
   )
 }

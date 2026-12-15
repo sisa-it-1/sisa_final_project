@@ -18,10 +18,8 @@ import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.DisplayName;
@@ -76,6 +74,10 @@ class AuthRateLimitFilterTest {
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
+
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @ParameterizedTest
   @CsvSource({

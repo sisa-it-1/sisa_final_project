@@ -1,9 +1,13 @@
 # Tsunagu-Work フロントエンド開発ガイド
 
 Tsunagu-Work は、本社が店舗に業務を指示し、担当者が報告し、責任者が承認する流れを支援するアプリです。
-FE-01 では React の開発基盤と日本語・韓国語の UI を整備しました。
-現在のルートは `/`（開発環境の動作確認）と `*`（404）のみです。
-認証、会社・店舗管理、業務指示、報告・承認、掲示板の画面は未実装です。
+
+- FE-01 では開発環境、共通 UI、API クライアント、QueryClient、フォームと入力検証、日本語・韓国語対応、接続確認を整備しました。
+- FE-02 ではデザインシステムと共通レイアウトを整備し、画面幅に応じた表示とキーボード操作に対応しました。
+- FE-03 では会員登録、メールアドレス認証、確認コードの再発行、ローカルログイン、認証状態の管理を実装しました。
+
+ログイン後は `/app` で自分のアカウント情報を確認できます。
+会社・店舗の権限管理、業務指示、報告・承認、掲示板は今後の実装範囲です。
 
 ## 最初の起動
 
@@ -31,6 +35,7 @@ Windows では Node.js 26.15.0 と npm を用意し、PowerShell で `cd fronten
 | 28080 | 共有 Nginx。Docker の画面と API の入口 |
 | 25173 | Docker のフロントエンド単体の確認用。コンテナ内は 5173 |
 | 28081 | バックエンドの直接確認用。コンテナ内は 8080 |
+| 28025 | ローカルの Mailpit。認証メールの確認用 |
 
 ### API プロキシ
 
@@ -63,7 +68,7 @@ PowerShell で既定値に戻すには停止後に `Remove-Item Env:DEV_API_PROX
 
 `git worktree list` で同じリポジトリの作業場所とブランチを確認できます。
 バックエンドとフロントエンドは別の Worktree・ブランチで開発し、新規作成は事前に担当者と相談します。
-ブランチ名は `feature/66-frontend-foundation` の番号と機能名を担当 Issue に合わせます。
+ブランチ名は担当 Issue に合わせます（例：`feature/70-frontend-design-system`）。
 
 [Compose](../compose.yaml) のプロジェクト名は `sisa_final_project` です。
 ポートやネットワーク、ボリュームが競合するため、別の Worktree で全サービスを二重起動しないでください。
@@ -79,7 +84,7 @@ Nginx は画面を `frontend:5173`、API を `backend:8080` に転送します�
 ## 技術構成とコードの場所
 
 JavaScript（ES Modules）と JSX を使います。TypeScript / TSX は使いません。
-以下は FE-01 の解決済みバージョンです。宣言範囲は [package.json](package.json)、固定版は
+以下は FE-03 時点の解決済みバージョンです。宣言範囲は [package.json](package.json)、固定版は
 [package-lock.json](package-lock.json)、手元の環境は `npm ls --depth=0` で確認できます。
 
 | 用途 | バージョン |
@@ -101,17 +106,19 @@ shadcn/ui は CLI 4.24.1 で生成したソースを管理します。CLI は実
 
 | src 配下 | 役割 |
 | --- | --- |
-| app/ | providers と router。AppProviders で QueryClientProvider と Toaster を共有 |
+| app/ | 共通プロバイダー、ルーター、認証状態に応じたルート制御 |
 | api/ | 共通クライアント、エラー変換、翻訳キー |
 | components/ui/ | Button（操作）、Card（表示枠）、Input、Label、Textarea（入力）、Toaster（通知） |
 | components/common/ | LanguageSwitcher（言語）、FormField（入力枠）、FieldError（入力エラー）、LoadingState、ErrorState、EmptyState（画面状態） |
+| components/layout/ | 公開・認証・業務ページの共通レイアウト、ナビゲーション、ページ見出し |
 | features/health/ | 接続確認専用の API とコンポーネント |
-| pages/ | HomePage、NotFoundPage の画面構成 |
+| features/auth/ | 認証 API、入力検証、フォーム、トークン管理、AuthProvider、useAuth |
+| pages/ | ホーム、会員登録、メール認証、ログイン、アカウント情報、404 の画面構成 |
 | lib/ | スタイル結合、フォームエラーの共通関数 |
 | i18n/ | 初期化と locales 配下の言語別 JSON |
 | assets/ | 画像などの静的素材 |
 
-auth、company、task、report、community、dashboard は実装時に必要なものだけ features 配下に作ります。
+company、task、report、community、dashboard は実装時に必要なものだけ features 配下に作ります。
 
 ## API と状態管理
 
@@ -145,6 +152,154 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 `refetchOnWindowFocus` は false、`refetchOnReconnect` は true です。
 接続確認はボタンを押したときだけ実行し、結果を `useState` に保持します。
 
+## デザインシステム
+
+ライトモードを基本に、操作には青、背景や本文には Zinc を使います。
+色は [index.css](src/index.css) の `:root` で定義し、`@theme inline` で Tailwind に渡します。
+画面ごとに色コードを繰り返さず、用途に合うクラスを選びます。
+
+| 用途 | CSS 変数と色 | クラスの例 |
+| --- | --- | --- |
+| 主な操作・フォーカス | `--primary`、`--ring` #2563EB、`--primary-foreground` #FFFFFF | `bg-primary text-primary-foreground`、`outline-ring` |
+| ホバー | `--primary-hover` #1D4ED8 | `hover:bg-primary-hover` |
+| 選択中のメニュー | `--accent` #EFF6FF、`--accent-foreground` #1D4ED8 | `bg-accent text-accent-foreground` |
+| 画面・カード | `--background` #FAFAFA、`--card` #FFFFFF | `bg-background`、`bg-card` |
+| 本文・補足 | `--foreground` #18181B、`--muted-foreground` #52525B | `text-foreground`、`text-muted-foreground` |
+| 補助的な背景 | `--secondary`、`--muted` #F4F4F5 | `bg-secondary`、`bg-muted` |
+| 区切り線・入力欄の枠 | `--border` #E4E4E7、`--input` #71717A | `border-border`、`border-input` |
+| 正常・注意・エラー | `--success` #15803D、`--warning` #B45309、`--destructive` #DC2626 | `bg-success`、`bg-warning`、`bg-destructive` |
+
+入力できる場所が分かるように、入力欄には区切り線より濃い枠を使います。
+状態は色だけで伝えず、接続確認の「正常応答」のような文言を添えます。
+一般の文字は背景とのコントラスト比 4.5:1 以上、操作に必要な境界は 3:1 以上を目安に確認します。
+
+### 文字・余白・共通 UI
+
+- フォントは system-ui、Hiragino Sans、Yu Gothic UI、Malgun Gothic、sans-serif の順です。
+  外部フォントは追加せず、日本語と韓国語の両方で改行や文字切れを確認します。
+- ページ見出しは 24〜30px（PageHeader は 24px）、節見出しは 20px、カード見出しは 16px、
+  本文は 14〜16px、補足ラベルは 12px が目安です。Input と Textarea は `md` 未満で 16px です。
+- 余白は 4・8・12・16・24・32・48px を基本にします。角丸は Button と Input が 8px、Card が 10px です。
+  既存の shadcn/ui 部品の枠と影を使い、必要な場合だけ `className` で調整します。
+- [Button](src/components/ui/button.jsx) の `variant` は主操作の `default`、危険な操作の `destructive`、
+  補助操作の `outline`・`secondary`・`ghost`、リンク風の `link` です。画面遷移には `asChild` と Link を使います。
+  モバイルの主操作は高さ 44px、メニューの開閉は 44×44px を確保します。小さいサイズを使う場合はタップ領域を確認します。
+
+## 画面に合うレイアウトを選ぶ
+
+[ルーター](src/app/router/router.jsx) はモジュール内で一度だけ生成します。
+公開画面とログイン後の画面は別々のレイアウトを使い、各レイアウトの `main` 内にある `Outlet` に子画面を表示します。
+
+```text
+PublicLayout
+  /                  HomePage
+  GuestRoute
+    /signup          SignupPage
+    /verify-email    VerifyEmailPage
+    /login           LoginPage
+  *                  NotFoundPage
+ProtectedRoute
+  AppLayout
+    /app             AccountPage
+```
+
+[ホーム](src/pages/HomePage.jsx)では常に接続確認ができます。未ログイン時はログイン・会員登録・
+メールアドレス認証へのリンク、ログイン後はアカウント情報へのリンクだけを表示します。
+
+- [GuestRoute](src/app/router/GuestRoute.jsx) は認証済みの利用者を `/app` に移動します。
+  ログインの成功時もこの経路を使います。
+- [ProtectedRoute](src/app/router/ProtectedRoute.jsx) は認証処理中に待機表示を出し、
+  未認証・期限切れの場合は `/login` に移動します。どちらのガードも履歴を置き換えます。
+- [AccountPage](src/pages/AccountPage.jsx) は本人確認済みの表示名、メールアドレス、ユーザー ID、
+  会員ステータスを表示します。画面の制御だけでは API を保護できません。
+  バックエンドで操作ごとに認証・認可を行い、ログインだけで会社・店舗の権限を判断しないでください。
+
+| [components/layout/](src/components/layout/) のファイル | 役割 |
+| --- | --- |
+| [PublicLayout.jsx](src/components/layout/PublicLayout.jsx) | 本文へのスキップリンク、ブランドと LanguageSwitcher を置くヘッダー、本文、フッター |
+| [BrandLogo.jsx](src/components/layout/BrandLogo.jsx) | Link2 アイコンとサービス名。リンク先は親が指定 |
+| [AuthLayout.jsx](src/components/layout/AuthLayout.jsx) | 公開ページ内の認証用カード。最大幅 448px |
+| [AppLayout.jsx](src/components/layout/AppLayout.jsx) | 業務画面のスキップリンク、サイドバー、ヘッダー、`main` と `Outlet` |
+| [AppHeader.jsx](src/components/layout/AppHeader.jsx) | 言語切り替えと、狭い画面でのブランド・メニューボタン |
+| [AppSidebar.jsx](src/components/layout/AppSidebar.jsx) | デスクトップのブランドとスクロール可能なメニュー |
+| [AppNavigation.jsx](src/components/layout/AppNavigation.jsx) | 共通のメニュー配列を NavLink の一覧に変換 |
+| [MobileNavigation.jsx](src/components/layout/MobileNavigation.jsx) | Radix Dialog を使った左側のドロワー |
+| [PageHeader.jsx](src/components/layout/PageHeader.jsx) | 業務ページの見出し、説明、操作ボタン |
+
+### 認証ページの組み立て方
+
+会員登録・メール認証・ログインの各ページで AuthLayout を使います。`title` は `h1`、`children` はフォームなどの本文です。
+`description`（説明）と `actions`（下部の補助操作）は省略できます。
+AuthLayout は表示を担当し、認証状態の管理やルートの保護は行いません。
+
+```jsx
+import { AuthLayout } from "@/components/layout/AuthLayout"
+
+export function AuthPage({ title, description, children, actions }) {
+  return (
+    <AuthLayout title={title} description={description} actions={actions}>
+      {children}
+    </AuthLayout>
+  )
+}
+```
+
+### 業務ルートとメニューの追加方法
+
+AppLayout は ProtectedRoute の下に置きます。ヘッダーや `main` の重複を避けるため、
+PublicLayout と AppLayout は別のルートにします。子ページにも `main` は追加しません。
+
+[現在のルート定義](src/app/router/router.jsx)では `homeTo="/app"` を指定し、
+`navigation` に `{ to: "/app", labelKey: "account.title", icon: UserRound, end: true }`
+の 1 件だけを渡します。子ルートを実装してから必要なメニュー項目を追加してください。
+
+- `navigation` の初期値は `[]` です。空の場合はサイドバーとメニューボタンを表示しません。
+  `homeTo` を省略するとブランドはリンクになりません。
+- `to` は配列内で一意の実装済みパス、`labelKey` は日韓両方にあるキーです。
+  `icon` は任意です。`end: true` では子パスまで選択中にしません。
+- パソコンとモバイルで同じ配列を使います。権限別の絞り込みは今後、呼び出し側で行います。
+  メニューを隠しても API へのアクセスは防げないため、バックエンドで必ず認可します。
+
+### 業務ページの見出し
+
+PageHeader は `title` を `h1` として表示します。AuthLayout と同様に、ページ側で `h1` を重ねません。
+`description`、`actions`、`className` は任意です。翻訳済みの文言と操作を渡し、検索や絞り込み、API 通信は各機能で扱います。
+
+```jsx
+import { PageHeader } from "@/components/layout/PageHeader"
+import { Button } from "@/components/ui/button"
+
+export function WorkPage({ title, description, actionLabel, onAction, children }) {
+  return (
+    <>
+      <PageHeader
+        title={title}
+        description={description}
+        className="mb-6"
+        actions={<Button type="button" onClick={onAction}>{actionLabel}</Button>}
+      />
+      {children}
+    </>
+  )
+}
+```
+
+### 画面幅・キーボード操作の確認
+
+- `lg`（64rem、ブラウザーの既定設定では通常 1024px）以上では幅 256px のサイドバーを使います。
+  AppHeader の最小高さは約 64px、本文の余白は小さい画面から順に 16px、`sm` で 24px、`lg` で 32px です。
+  `lg` を変更するときは MobileNavigation の `matchMedia` も同じ値に更新します。
+- `lg` 未満では幅 288px（最大 90vw）のドロワーを使います。メニューを開くとフォーカスが内部に移り、
+  Tab と Shift+Tab で内部を循環します。背景のスクロールをロックし、長いメニューは内部でスクロールできます。
+- Esc、閉じるボタン、背景のクリックで閉じ、開くボタンにフォーカスを戻します。同じ項目の再選択や履歴移動でも閉じます。
+  デスクトップに切り替えるとロックとオーバーレイを解除し、本文にフォーカスを移します。
+- Tab でスキップリンクを表示し、Enter で URL を変えずに唯一の `main` へ移れることを確認します。
+  見出しの順序、フォーカスの輪郭、選択中のリンク（`aria-current`）、言語ボタン（`aria-pressed`）、
+  Dialog.Title の読み上げ用の名前を確認します。動きを減らす設定も尊重します。
+- 日韓両言語で 320px、375px、768px、1023px、1024px、1440px を確認し、長い見出しや複数の操作が
+  画面外にはみ出さないかを調べます。検証専用のルートは残しません。
+  これらの確認だけでサービス全体の WCAG 適合を保証することはできません。
+
 ## 共通部品の使い方
 
 以下は使い方の例です。ルートや API は追加しません。
@@ -153,7 +308,6 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 ```jsx
 import { useTranslation } from "react-i18next"
 import { getApiErrorKey } from "@/api/errorMessages"
-import { LanguageSwitcher } from "@/components/common/LanguageSwitcher"
 import { LoadingState } from "@/components/common/LoadingState"
 import { ErrorState } from "@/components/common/ErrorState"
 import { EmptyState } from "@/components/common/EmptyState"
@@ -170,16 +324,11 @@ export function Results({ loading, error, empty, retry, retrying, children }) {
   } else if (empty) {
     content = <EmptyState />
   }
-  return (
-    <section>
-      <div className="flex justify-end"><LanguageSwitcher /></div>
-      {content}
-    </section>
-  )
+  return content
 }
 ```
 
-言語ボタンの位置は親が決めます。状態部品は API を呼びません。
+状態部品は API を呼びません。
 `onRetry` を省くと再試行ボタンは表示されず、`retrying` が true の間は無効になります。
 取得成功後にデータがない場合は EmptyState に任意の `action` を渡せます。
 
@@ -244,21 +393,151 @@ localStorage に保存するのは `tsunagu-work.language` の ja または ko �
    例は `t("health.title")`、数値の埋め込みは `t("validation.minLength", { min: 2 })` です。
 3. 両言語で変数名（例 `{{min}}`）をそろえ、画面にキーが残らないことを確認します。
 
-FE-01 では各66キー、合計132文字列です。エラーコード27件と代替メッセージ9件を含みます。
+FE-03 時点で日韓のキー構成は同一です。各言語で common.json が 89 件、errors.json が 36 件、
+validation.json が 14 件、計 139 件です。2 言語で合計 278 文字列です。
+共通レイアウトでは `layout.home`、`layout.navigation`、`layout.openMenu`、`layout.closeMenu`、
+`layout.menuTitle`、`layout.skipToContent` を使います。言語切り替えはレイアウトに任せ、子ページには重ねて置きません。
 対象は UI です。掲示板の投稿内容は自動翻訳しません。
 
-## 認証実装前に確認すること
+## 会員登録からログインまで
 
-フロントの認証状態管理と認証情報の自動付与は未実装です。
-[認証設計](../docs/auth/api-design.md)と最新の main の Controller、DTO、SecurityConfig、テストを照合し、
-更新・ログアウト API の有無も再確認してください。
+### 入力と画面遷移
 
-- Access Token はメモリだけに保持し、トークンを localStorage や sessionStorage に保存しません。
-  Refresh Token はサーバー管理の HttpOnly Cookie に任せます。
-- CSRF 保護を維持します。`GET /api/auth/csrf` の JSON の headerName と token を使い、
-  Cookie はブラウザに送信させます。Cookie を直接読み取ったりヘッダーに転記したりしません。
-- 外部オリジンへの認証情報送信、機密情報のログ出力、`VITE_` 変数への秘密鍵設定は禁止です。
-- 認証失敗時の無限再試行を避けます。利用者変更時の実行中リクエストの取消と利用者別キャッシュ削除は認証実装時に追加します。
+1. [会員登録](src/pages/SignupPage.jsx)の [SignupForm](src/features/auth/components/SignupForm.jsx) で
+   表示名、メールアドレス、パスワードと確認用パスワードを入力します。
+   [signupSchema](src/features/auth/schemas/signupSchema.js) は表示名の前後の空白を除き、
+   UTF-16 で 100 コード単位以内か、パスワードが一致するかを調べます。確認用の値は送信しません。
+2. 登録後の会員は `PENDING` です。登録結果とメールの送信結果を分けて表示します。
+   `SENT` は送信済み、`NOT_SENT` は未送信、`NOT_CONFIRMED` は送信結果が不明です。
+   受信状況を確認し、必要ならメール認証画面で再発行してください。登録を自動でやり直すことはありません。
+3. [メールアドレス認証](src/pages/VerifyEmailPage.jsx)の [VerifyEmailForm](src/features/auth/components/VerifyEmailForm.jsx)
+   にメールアドレスとパスワードを再入力します。[認証用スキーマ](src/features/auth/schemas/verifyEmailSchema.js)
+   は半角数字 6 桁を文字列として扱い、先頭の 0 も保持します。改行を含む貼り付けは無効です。
+   既定では発行から 5 分で失効し、入力を 5 回間違えた場合も再発行が必要です。
+   再発行はコードなしで実行でき、認証と同時には送信できません。
+   再発行が成功すると入力済みのコードを消去し、`SENT` または `NOT_CONFIRMED` に応じて案内します。
+4. 認証が完了すると `ACTIVE` になります。「ログインへ進む」から[ログイン画面](src/pages/LoginPage.jsx)に移動し、
+   メールアドレスとパスワードを入力します。自動ログインや入力値の引き継ぎはありません。
+
+全フォームが [credentialsSchema](src/features/auth/schemas/credentialsSchema.js) と
+[入力検証関数](src/features/auth/lib/inputValidation.js) を共有します。メールアドレスは Java の
+`strip()` に合わせて前後の空白を除き、小文字化してから表示可能な ASCII 文字（空白を除く）で
+254 文字以内か、メール形式に合うかを確認します。パスワードは変換・切り詰めをせず、
+8 コードポイント以上、UTF-8 で 72 バイト以内とします。空白のみ、NUL、不正なサロゲートは拒否します。
+
+### 認証 API と CSRF
+
+[authApi.js](src/features/auth/api/authApi.js) が [共通 Axios](src/api/client.js) を通じて通信し、
+成功時の HTTP ステータスとレスポンスの構造を検証します。表のパスはブラウザーから見た URL です。
+
+| メソッド | パス | 関数 | 成功時の結果 |
+| --- | --- | --- | --- |
+| GET | `/api/auth/csrf` | `getCsrfToken` / `withCsrfToken` | 200、ヘッダー名、パラメーター名、トークン |
+| POST | `/api/auth/signup` | `signup` | 201、登録情報とメール送信状態 |
+| POST | `/api/auth/resend-verification-code` | `resendVerificationCode` | 200、再発行後のメール送信状態 |
+| POST | `/api/auth/verify-email` | `verifyEmail` | 200、会員情報と認証日時 |
+| POST | `/api/auth/login` | `login` | 200、Access Token 候補と会員情報 |
+| GET | `/api/auth/me` | `getMe` | 200、現在の会員情報 |
+
+各 POST は内部で [withCsrfToken](src/features/auth/lib/csrfToken.js) を呼び出します。
+CSRF の GET と POST は一組で実行し、重複要求を拒否します。画面側で GET を追加しないでください。
+JSON の `headerName`（`X-XSRF-TOKEN`）、`parameterName`（`_csrf`）、`token` を確認し、
+JSON のトークンをヘッダーに設定します。Cookie の保持・送信はブラウザーに任せます。
+取得に失敗した場合は POST を送信しません。403 やタイムアウトでも自動再送しません。
+
+ログイン時の `AUTH_LOGIN_FAILED` は会員の有無、認証状況、パスワードのどれが原因かを区別せずに表示します。
+429 ではエラーコードに応じて案内し、リクエスト制限の待ち時間は有効な `Retry-After` がある場合だけ表示します。
+
+### ログインを確定する順序
+
+[AppProviders](src/app/providers/AppProviders.jsx) と [App](src/App.jsx) で
+`QueryClientProvider → AuthProvider → RouterProvider` の順に配置しています。
+
+1. [LoginForm](src/features/auth/components/LoginForm.jsx) は非同期の入力検証前に二重送信を防ぎます。
+   検証後、[AuthProvider](src/features/auth/context/AuthProvider.jsx) の `signIn` が処理中の要求を確認し、
+   状態を `anonymous` から `authenticating` に変えます。
+2. [login](src/features/auth/api/authApi.js) が CSRF の GET、ログインの POST の順に実行します。
+   [createAccessToken](src/features/auth/lib/accessToken.js) は通信開始時刻と応答の `expiresIn`（秒）から
+   `expiresAt` を計算します。候補はこの試行の中だけに保持します。
+3. [getMe(candidate, signal)](src/features/auth/api/authApi.js) が候補を Bearer として送ります。
+   現在のクライアントが Bearer を許可するのはクエリなしの `GET /auth/me` だけです。
+   JWT の検証はバックエンドが行います。両応答が `ACTIVE` で、ユーザー ID が一致し、
+   両方の正規化済みメールアドレスが入力値と一致することを確認します。表示名は Me の最新値を使います。
+4. [clearSessionCache](src/features/auth/context/AuthProvider.jsx) が `cancelQueries()` で実行中の Query の
+   取り消しを開始し、`clear()` でキャッシュを除去します。取り消しを待ってから、同じ試行が継続中かを再確認します。
+   [setAccessToken](src/features/auth/lib/accessToken.js) で有効期限を再確認して
+   メモリに保存し、認証状態を `authenticated` に更新します。GuestRoute が `/app` に移動します。
+5. 確認失敗時は候補を保存しません。画面移動やアンマウント時は処理を中止し、遅れて届いた応答を破棄します。
+   POST の中止や Me の失敗後も、サーバーで Refresh Token が発行済みの場合があります。
+
+画面からは [useAuth](src/features/auth/hooks/useAuth.js) で `status`、`user`、`expired`、`signIn` を取得します。
+[AuthContext](src/features/auth/context/AuthContext.js) にトークンの値は渡しません。
+描画時にも現在のトークンと期限、会員状態を確認します。タイマーに加えて `focus`、`pageshow`、
+`visibilitychange` でも確認し、失効時はトークンと会員情報を消去してキャッシュを整理します。
+
+現時点では認証切り替え時に QueryClient 全体をクリアします。今後、利用者別の Query には
+利用者やテナントの識別子をキーに含め、`queryFn` の `signal` を HTTP クライアントまで渡してください。
+Mutation キャッシュを削除してもサーバー上の処理は取り消せません。
+
+## ローカルでの認証統合確認
+
+共有環境で会員登録やログインを行う場合は、作業ごとに明示的な承認を得て、許可されたテストアカウントだけを使います。
+作業前に [API 設計](../docs/auth/api-design.md)、最新の main のコントローラー、DTO、セキュリティ設定、
+エラーコード、統合テストを照合します。動作中のイメージのリビジョンは別途確認します。
+ヘルスチェックの成功だけではソースの版は判定できません。
+
+### 準備
+
+- 共有の Spring Boot、MySQL、Redis、Nginx、Mailpit が起動していることを確認します。
+  上記の手順で独立した Vite を起動し、`/api/` の転送先がローカル Nginx であることを確認します。
+  実環境の確認ではスタブやテスト用の認証状態を使いません。
+- [メール設定](../docs/auth/mail-setup.md) と実行環境を照合します。[Compose](../compose.yaml) の既定では
+  バックエンドから `mailpit:1025` に送ります。実際の SMTP 接続先がローカルの Mailpit で、
+  外部転送がないことを確認できるまで登録・再発行は行いません。環境変数の一覧や秘密鍵を表示しないでください。
+- テスト専用の一意なアドレス（例 `fe79-integration-<日時>@example.test`）と一時パスワードを用意します。
+  手順の記録には HTTP ステータスや結果だけを残し、メール本文、認証コード、パスワード、
+  トークン、Cookie 値をログ・画面キャプチャ・ネットワーク記録に残しません。
+
+### ブラウザーでの確認手順
+
+1. [ホーム](http://127.0.0.1:5174/)で接続を確認し、会員登録を 1 回行います。
+   各送信で CSRF の GET が 200 となり、対応する POST が 1 回だけ送られることを確認します。
+   登録が 201 の場合は `PENDING` と送信状態、画面の案内を照合します。
+2. [Mailpit](http://127.0.0.1:28025/) で `to:` にテスト用アドレスを指定して検索し、
+   宛先が一致するメールだけを開きます。初回の 6 桁のコードと受信時刻を確認します。
+3. 初回発行から既定で 60 秒以上待ち、メール認証画面でコードを空にしたまま再発行します。
+   200 と送信状態を確認し、再検索して新しいメールを識別します。
+   [再発行の制限](../docs/auth/email-verification-resend-flow.md)は既定で初回の再発行から 1 時間に 3 回です。
+   送信結果が不明な場合も連続して再送しないでください。
+4. 最新のコードで認証し、200、`ACTIVE`、会員 ID、メールアドレス、認証日時を確認します。
+   自動ログインが起きず、移動先のログインフォームが空であることを確認します。
+5. ログイン後、Login と Me が順に 200 となり、両方で `Cache-Control: no-store` が返ることを確認します。
+   `refresh_token` は値を記録せず、HttpOnly、SameSite=Lax、Path=/api/auth、ホスト限定、
+   残存期間に応じた Max-Age を確認します。ローカル HTTP で Secure が無効でも、本番では HTTPS と Secure が必要です。
+6. `/app` の 4 項目と Me の応答を照合します。言語変更、画面幅の変更、戻る・進むで認証が再実行されないこと、
+   再読み込み後にはログイン案内が表示され、手動で再ログインできることを確認します。
+7. エラーの確認は承認範囲内の最少回数にとどめます。高負荷、障害、タイムアウトは別のスタブ環境で再現します。
+   ブラウザーの時刻を進めた検証とサーバーでの JWT 失効は区別してください。
+   自分で起動したブラウザーと Vite を終了し、共有サービスやテストデータ、メールは無断で停止・削除しません。
+
+### FE-03 で確認した結果
+
+独立した Vite と共有のローカル API を使い、Chrome で会員登録、Mailpit での初回・再発行メールの受信、
+最新コードでの認証、ログイン、Me、アカウント表示、再読み込み後の再ログインを確認しました。
+重複登録は 409、再発行直後の再送は 429、旧コードは 400 でした。認証前のログインとパスワード誤りは
+どちらも 401（`AUTH_LOGIN_FAILED`）でした。未送信・送信結果不明の表示や通信障害はスタブで確認しました。
+実行イメージの Git リビジョンと Redis 内の Token Family の保存状態は確認していません。
+
+### 認証の制約
+
+- Access Token はメモリだけに保持します。ページの再読み込み、新しいタブ、期限切れの際は再ログインが必要です。
+  Refresh Token はブラウザー管理の HttpOnly Cookie に任せます。JavaScript で Cookie の値を読み取りません。
+- [PR #84 の内部実装](../docs/auth/refresh-token-rotation.md)はサーバーでの Rotation と再利用検知を扱います。
+  フロントエンドでは公開更新 API・ログアウト API との連携、認証状態の自動復元、複数タブ間の更新同期、
+  サーバー側のセッションを失効させる UI は未実装です。FE-09 で公開 API の実装状況を再確認します。
+- Google OAuth2 / OIDC、業務 API 向けの汎用的な Bearer 付与と 401 処理は今後の課題です。
+- 認証情報を永続ストレージ、URL、履歴、ルーターの状態、Query キー、Mutation キャッシュに保存しません。
+  外部オリジンへの送信、機密情報のログ出力、`VITE_` 変数への秘密鍵設定は禁止です。
 
 ## CI とトラブルシューティング
 
@@ -284,9 +563,11 @@ npm run build
 | ESLint エラー | 指摘されたファイルと行を修正し、ルールを無効化せず再実行 |
 | Docker だけ依存関係が古い | 起動元の Worktree とビルド時のロックファイルを担当者と確認 |
 
-### FE-01 の制約と次の検討事項
+### FE-03 の制約と次の検討事項
 
 - macOS では fsevents のインストールスクリプトに関する警告が出る場合があります。内容を確認せず一括承認しないでください。
-- 初期 JS は約541 kB で 500 kB の警告があります。画面追加時に依存サイズを計測し、機能別の遅延読み込みを検討します。
-- HealthCheckCard はアンマウント時に自動キャンセルしません。保存済みのフォームエラー文言は言語変更後の再検証が必要です。
-- 本番用 Docker イメージと本番の SPA 直接アクセス検証は今後の課題です。
+- 初期 JavaScript は最小化後、gzip 圧縮前で約 751 kB あり、Vite の 500 kB 警告が出ます。FE-11 で分割や遅延読み込みを検討します。
+- 権限別メニューを実装するときは、ドロワーを開いたまま権限が変わる場合の表示とフォーカスも検証します。
+- 実機のタッチ操作、Safari・Firefox・VoiceOver での確認が残っています。自動テスト用のフレームワークは未導入で、FE-12 で整備します。
+- HealthCheckCard はアンマウント時に自動キャンセルしません。認証フォームのエラーは翻訳キーで保持し、表示言語に合わせて翻訳します。
+- 現在の Docker イメージは開発用です。本番用イメージの作成と SPA のフォールバック設定・直接アクセス検証が残っています。

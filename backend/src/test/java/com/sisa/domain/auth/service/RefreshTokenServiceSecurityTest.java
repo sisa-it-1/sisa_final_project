@@ -3,7 +3,6 @@ package com.sisa.domain.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,10 +13,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenRepository;
+import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.RefreshTokenMetadata;
+import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.global.error.BusinessException;
 import java.time.Clock;
 import java.time.Duration;
@@ -38,8 +38,19 @@ class RefreshTokenServiceSecurityTest {
 
   private static final String TOKEN_HASH = "a".repeat(64);
 
+  private static final String NEXT_TOKEN_VALUE = "B".repeat(42) + "A";
+
+  private static final String NEXT_TOKEN_HASH = "b".repeat(64);
+
   private static final String SENSITIVE_MESSAGE =
-      "Sensitive information: " + TOKEN_VALUE + " " + TOKEN_HASH;
+      "Sensitive information: "
+          + TOKEN_VALUE
+          + " "
+          + TOKEN_HASH
+          + " "
+          + NEXT_TOKEN_VALUE
+          + " "
+          + NEXT_TOKEN_HASH;
 
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-12-13T07:00:00Z"), ZoneOffset.UTC);
@@ -54,7 +65,9 @@ class RefreshTokenServiceSecurityTest {
     "VERIFY, true",
     "VERIFY, false",
     "REVOKE, true",
-    "REVOKE, false"
+    "REVOKE, false",
+    "ROTATE, true",
+    "ROTATE, false"
   })
   @DisplayName("Token操作失敗時のログや例外に機密情報を含めない")
   void hidesSensitiveInformationOnFailure(String operation, boolean infrastructureFailure) {
@@ -63,7 +76,7 @@ class RefreshTokenServiceSecurityTest {
 
     RefreshTokenHasher hasher = mock(RefreshTokenHasher.class);
 
-    RefreshTokenRepository repository = mock(RefreshTokenRepository.class);
+    RefreshTokenV2Repository repository = mock(RefreshTokenV2Repository.class);
 
     RefreshTokenService service =
         new RefreshTokenService(PROPERTIES, generator, hasher, repository, CLOCK);
@@ -88,22 +101,34 @@ class RefreshTokenServiceSecurityTest {
           case "ISSUE" -> {
             when(generator.generate()).thenReturn(TOKEN_VALUE);
 
-            when(repository.save(eq(TOKEN_HASH), any(RefreshTokenMetadata.class)))
+            when(repository.saveInitial(
+                    any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
                 .thenThrow(failure);
 
             yield () -> service.issueRefreshToken(1L);
           }
 
           case "VERIFY" -> {
-            when(repository.find(TOKEN_HASH)).thenThrow(failure);
+            when(repository.findActive(TOKEN_HASH, CLOCK.instant())).thenThrow(failure);
 
             yield () -> service.verifyRefreshToken(TOKEN_VALUE);
           }
 
           case "REVOKE" -> {
-            when(repository.delete(TOKEN_HASH)).thenThrow(failure);
+            when(repository.revokeFamily(TOKEN_HASH, CLOCK.instant())).thenThrow(failure);
 
             yield () -> service.revokeRefreshToken(TOKEN_VALUE);
+          }
+
+          case "ROTATE" -> {
+            when(generator.generate()).thenReturn(NEXT_TOKEN_VALUE);
+
+            when(hasher.hash(NEXT_TOKEN_VALUE)).thenReturn(NEXT_TOKEN_HASH);
+
+            when(repository.rotate(TOKEN_HASH, NEXT_TOKEN_HASH, CLOCK.instant()))
+                .thenThrow(failure);
+
+            yield () -> service.rotateRefreshToken(TOKEN_VALUE);
           }
 
           default -> throw new IllegalArgumentException("Unsupported token operation.");
@@ -127,9 +152,10 @@ class RefreshTokenServiceSecurityTest {
 
                 assertThat(exception.getMessage())
                     .isEqualTo(expectedErrorCode.getMessage())
-                    .doesNotContain(TOKEN_VALUE, TOKEN_HASH);
+                    .doesNotContain(TOKEN_VALUE, TOKEN_HASH, NEXT_TOKEN_VALUE, NEXT_TOKEN_HASH);
 
-                assertThat(exception.toString()).doesNotContain(TOKEN_VALUE, TOKEN_HASH);
+                assertThat(exception.toString())
+                    .doesNotContain(TOKEN_VALUE, TOKEN_HASH, NEXT_TOKEN_VALUE, NEXT_TOKEN_HASH);
 
                 assertThat(exception.getCause()).isNull();
               });
@@ -142,7 +168,12 @@ class RefreshTokenServiceSecurityTest {
 
                 assertThat(event.getFormattedMessage())
                     .contains(failure.getClass().getSimpleName())
-                    .doesNotContain(TOKEN_VALUE, TOKEN_HASH, SENSITIVE_MESSAGE);
+                    .doesNotContain(
+                        TOKEN_VALUE,
+                        TOKEN_HASH,
+                        NEXT_TOKEN_VALUE,
+                        NEXT_TOKEN_HASH,
+                        SENSITIVE_MESSAGE);
 
                 assertThat(event.getThrowableProxy()).isNull();
               });
@@ -163,7 +194,7 @@ class RefreshTokenServiceSecurityTest {
 
     RefreshTokenHasher hasher = mock(RefreshTokenHasher.class);
 
-    RefreshTokenRepository repository = mock(RefreshTokenRepository.class);
+    RefreshTokenV2Repository repository = mock(RefreshTokenV2Repository.class);
 
     RefreshTokenService service =
         new RefreshTokenService(PROPERTIES, generator, hasher, repository, CLOCK);
@@ -192,6 +223,13 @@ class RefreshTokenServiceSecurityTest {
               });
 
       assertThatThrownBy(() -> service.revokeRefreshToken(malformedToken))
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              exception ->
+                  assertThat(exception.getErrorCode())
+                      .isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID));
+
+      assertThatThrownBy(() -> service.rotateRefreshToken(malformedToken))
           .isInstanceOfSatisfying(
               BusinessException.class,
               exception ->

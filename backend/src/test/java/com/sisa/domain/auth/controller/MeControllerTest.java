@@ -10,10 +10,8 @@ import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -73,6 +71,10 @@ class MeControllerTest {
   @MockitoBean private AuthRateLimitService authRateLimitService;
 
   @MockitoBean private LoginService loginService;
+
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
 

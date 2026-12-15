@@ -6,6 +6,7 @@ import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.request.VerifyEmailRequest;
 import com.sisa.domain.auth.dto.response.LoginResponse;
 import com.sisa.domain.auth.dto.response.MeResponse;
+import com.sisa.domain.auth.dto.response.RefreshResponse;
 import com.sisa.domain.auth.dto.response.ResendVerificationResponse;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.dto.response.VerifyEmailResponse;
@@ -14,7 +15,11 @@ import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.service.LoginResult;
 import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.RefreshResult;
+import com.sisa.domain.auth.service.RefreshService;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.global.security.AuthenticatedUser;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -38,6 +43,10 @@ public class AuthController {
   private final AuthRateLimitService authRateLimitService;
 
   private final LoginService loginService;
+
+  private final RefreshService refreshService;
+
+  private final RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @PostMapping("/signup")
   public ResponseEntity<SignupResponse> signup(@Valid @RequestBody SignupRequest request) {
@@ -78,6 +87,19 @@ public class AuthController {
     authRateLimitService.checkEmail(AuthRateLimitEndpoint.LOGIN, request.email());
 
     LoginResult result = loginService.login(request);
+
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .header(HttpHeaders.SET_COOKIE, result.refreshTokenCookie().toString())
+        .body(result.response());
+  }
+
+  @PostMapping("/refresh")
+  public ResponseEntity<RefreshResponse> refresh(HttpServletRequest request) {
+
+    String tokenValue = refreshTokenCookieResolver.resolve(request);
+
+    RefreshResult result = refreshService.refresh(tokenValue);
 
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())

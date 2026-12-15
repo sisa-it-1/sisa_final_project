@@ -97,6 +97,11 @@ app:
           max-requests: 5
           window: 5m
 
+      refresh:
+        ip:
+          max-requests: 60
+          window: 1m
+
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}
       issuer: tsunagu-work
