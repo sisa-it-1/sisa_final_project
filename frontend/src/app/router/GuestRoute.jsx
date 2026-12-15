@@ -8,6 +8,7 @@ export function GuestRoute() {
   const { t } = useTranslation()
   const { status, notice, user } = useAuth()
   if (status === "unavailable") return <ErrorState title={t("login.title")} message={t(notice)} />
+  if (status === "loggingOut") return <LoadingState message={t("auth.checking")} />
   if (status === "initializing" || status === "refreshing") {
     return <LoadingState message={t(status === "refreshing" ? "auth.renewing" : "auth.restoring")} />
   }

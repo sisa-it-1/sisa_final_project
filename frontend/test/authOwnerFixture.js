@@ -116,6 +116,7 @@ function setup(t, initial = record, client = new QueryClient()) {
     const reply = await env.replies[path]?.(request)
     if (reply) return reply
     if (path === "csrf") return Response.json(csrf)
+    if (path === "logout") return new Response(null, { status: 204 })
     if (path === "refresh" || path === "login") {
       return Response.json({ accessToken: "test.access.value", tokenType: "Bearer", expiresIn: env.expiresIn, user })
     }

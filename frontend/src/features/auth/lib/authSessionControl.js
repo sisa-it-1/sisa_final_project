@@ -24,8 +24,17 @@ function follows(previous, next) {
     return next.kind === previous.kind && next.state !== "pending" &&
       (previous.state === "pending" || (previous.state === "ready" && next.state === "blocked"))
   }
-  // Intermediate same-session rotations can be missed. Login always changes epoch.
-  return next.kind === "refresh"
+  // Intermediate rotations can be missed, but a logout epoch cannot rotate.
+  return previous.kind !== "logout" && next.kind === "refresh"
+}
+
+function matchesLogoutTarget(expected, current) {
+  if (!expected || expected.epoch !== current?.epoch || expected.kind === "logout") return false
+  // A login interrupted before local verification is bound to its exact operation.
+  if (expected.kind === "login" && expected.state === "pending") {
+    return expected.operation === current.operation
+  }
+  return expected.operation === current.operation || current.kind === "refresh"
 }
 
 function denied() {
@@ -149,6 +158,10 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     try {
       check()
       const current = observe()
+      if (kind === "logout" && !matchesLogoutTarget(expected, current)) {
+        // Never repair or terminate a replacement session on behalf of an old owner.
+        throw new ApiError("cancelled")
+      }
       if (current?.state === "pending") {
         // A previous holder left without completing its mutation.
         write({ ...current, state: "uncertain", revision: current.revision + 1 })
@@ -156,7 +169,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       }
       check()
       if (current?.epoch !== expected?.epoch ||
-        (expected?.state === "pending" && expected.kind === "login")) {
+        (kind !== "logout" && expected?.state === "pending" && expected.kind === "login")) {
         throw new ApiError("cancelled")
       }
       if (current?.state === "uncertain" || (kind === "refresh" && current?.state !== "ready")) {
@@ -175,6 +188,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         return result
       }
 
+      // Logout retires the captured epoch, including queued work in other tabs.
+      // Only rotation retains an epoch. A cancelled rotation may already be blocked.
       pending = {
         version: 1,
         epoch: kind === "refresh" ? current.epoch : browser.crypto.randomUUID(),
@@ -188,7 +203,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       if (!received || !dispatched || seen !== pending) throw denied()
       write({ ...pending, state: kind === "logout" ? "blocked" : "ready", revision: pending.revision + 1 })
       check()
-      return commit()
+      if (kind !== "logout") return commit()
     } catch (error) {
       const failure = normalizeApiError(error)
       if (pending && !broken && seen?.operation === pending.operation) {
@@ -204,11 +219,11 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function run(kind, signal, work, fail) {
+  async function run(kind, signal, work, fail, expected = seen) {
     if (closed || signal?.aborted) throw new ApiError("cancelled")
+    if (broken) throw denied()
     if (busy) throw new ApiError("busy")
     busy = true
-    const expected = seen
     let acquired = false
     try {
       return await locks.request(lockName, { mode: "exclusive", signal }, async () => {
@@ -244,6 +259,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
 
   return {
     run, reconcile, dispose,
+    capture: () => seen && Object.freeze({ ...seen }),
     get status() { return broken || closed ? "unavailable" : seen?.state ?? "missing" },
   }
 }

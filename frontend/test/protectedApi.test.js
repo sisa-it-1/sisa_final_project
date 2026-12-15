@@ -644,3 +644,98 @@ test("non-JSON 401 with an apparent error code cannot trigger rotation", async t
   await assert.rejects(env.api.get(path, safe), { status: 401, code: null })
   assert.deepEqual(env.calls, ["GET"])
 })
+
+test("logout blocks new GET and mutation dispatch even during synchronous cache removal", async t => {
+  const env = await ready(t)
+  const post = pause()
+  env.replies.logout = post.wait
+  const key = ["fixture"]
+  env.client.setQueryData(key, "private")
+  let read
+  const off = env.client.getQueryCache().subscribe(event => {
+    if (event.type === "removed") read = assert.rejects(env.api.get(path, safe), { kind: "authentication" })
+  })
+  const ending = env.owner.actions.signOut()
+  off()
+  assert.ok(read)
+  await read
+  await post.started
+  await assert.rejects(env.api.get(path, safe), { kind: "authentication" })
+  await assert.rejects(env.api.post(path, {}), { kind: "authentication", dispatched: false })
+  post.release()
+  await ending
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  assert.equal(env.client.getQueryData(key), undefined)
+})
+
+for (const outcome of ["success", "401"]) {
+  test(`delayed GET ${outcome} cannot cross logout and a new login or initiate recovery`, async t => {
+    const env = await ready(t)
+    const gate = pause()
+    env.reply = async () => { await gate.wait(); return outcome === "401" ? failure() : ok() }
+    const read = env.api.get(path, safe)
+    await gate.started
+    await env.owner.actions.signOut()
+    await env.owner.actions.signIn({ email: user.email, password: "fixture" })
+    env.client.setQueryData(["fixture"], "replacement")
+    const replacement = tokens.getAccessToken()
+    gate.release()
+    await assert.rejects(read, { kind: "cancelled" })
+    assert.equal(env.client.getQueryData(["fixture"]), "replacement")
+    assert.ok(replacement && tokens.getAccessToken() === replacement)
+    assert.deepEqual(env.calls, ["GET", "csrf", "logout", "csrf", "login", "me"])
+  })
+}
+
+test("clearing a delayed protected query during logout cancels delivery and prevents cache refill", async t => {
+  const env = await ready(t)
+  const gate = pause()
+  const key = ["fixture"]
+  env.reply = async () => { await gate.wait(); return ok() }
+  let request
+  const query = env.client.fetchQuery({ queryKey: key, queryFn: () => {
+    request = env.api.get(path, safe)
+    return request
+  } })
+  const cancelled = assert.rejects(query)
+  await gate.started
+  await env.owner.actions.signOut()
+  gate.release()
+  await Promise.all([cancelled, assert.rejects(request, { kind: "cancelled" })])
+  assert.equal(env.client.getQueryData(key), undefined)
+  assert.deepEqual(env.calls, ["GET", "csrf", "logout"])
+})
+
+test("logout stops GET replay after recovery has entered refresh", async t => {
+  const env = await ready(t)
+  const gate = pause()
+  env.reply = () => failure()
+  env.replies.refresh = gate.wait
+  const read = assert.rejects(env.api.get(path, safe), { kind: "cancelled" })
+  await gate.started
+  const ending = env.owner.actions.signOut()
+  gate.release()
+  await Promise.all([read, ending])
+  assert.deepEqual(env.calls, ["GET", "csrf", "refresh", "csrf", "logout"])
+})
+
+for (const dispatched of [false, true]) {
+  test(`logout preserves mutation dispatch metadata and drains the queue, dispatched=${dispatched}`, async t => {
+    const env = await ready(t)
+    const gate = pause()
+    if (dispatched) env.reply = async () => { await gate.wait(); return failure() }
+    else env.replies.csrf = gate.wait
+    const first = assert.rejects(env.api.post(path, {}), { kind: "cancelled", dispatched })
+    const queued = assert.rejects(env.api.delete(path), { kind: "cancelled", dispatched: false })
+    await gate.started
+    t.mock.timers.setTime(now + 91000)
+    env.resume()
+    const ending = env.owner.actions.signOut()
+    assert.ok(env.held)
+    gate.release()
+    await Promise.all([first, queued, ending, env.owner.whenSettled()])
+    assert.deepEqual(env.calls, dispatched ? ["csrf", "POST", "csrf", "logout"] : ["csrf", "csrf", "logout"])
+    assert.equal(env.owner.getSnapshot().notice, null)
+    assert.equal(env.read().state, "blocked")
+  })
+}

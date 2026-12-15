@@ -33,7 +33,9 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   let blocked = false
   let active = null
   let control
+  let sessionTarget = null
   let csrf = null
+  let ending = null
   let disposed = false
 
   function check(expected) {
@@ -48,6 +50,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   function clearLocal() {
     generation++
     blocked = true
+    sessionTarget = null
     tokens.clearAccessToken()
     const obsolete = active
     const pendingCsrf = csrf
@@ -65,6 +68,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
       blocked = false
     }
     const session = Object.freeze({ user, expiresAt: candidate.expiresAt })
+    if (control) sessionTarget = control.capture()
     const committed = generation
     try {
       onChange(session)
@@ -88,6 +92,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     const { generation: expected, signal, credentials } = flight
     check(expected)
     flight.started = true
+    if (credentials) flight.target = control.capture()
     const current = credentials ? null : getUser()
     const previous = current === null ? null : profile(current)
     if (!credentials && !previous && tokens.getAccessToken()) throw new ApiError("authentication")
@@ -96,6 +101,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
       ? await api.login(credentials, undefined, transaction.beforePost)
       : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
     transaction?.received()
+    if (credentials) flight.accepted = true
     check(expected)
     if (signal.aborted) throw new ApiError("cancelled")
     store.requireAccessToken(candidate)
@@ -145,6 +151,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     const controller = new AbortController()
     const flight = {
       generation: expected, credentials, controller, waiters: 0, started: false,
+      target: control?.capture(),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     }
     active = flight
@@ -154,7 +161,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
 
   async function login({ email, password }, signal) {
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
-    if (active || csrf) throw new ApiError("busy")
+    if (ending || active || csrf) throw new ApiError("busy")
     const expected = generation
     const session = await start(expected, { email, password }, signal).promise
     check(expected + 1)
@@ -192,20 +199,21 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   async function whenSettled() {
     const pending = active ?? csrf
     if (pending) await Promise.allSettled([pending.promise])
+    if (ending) await Promise.allSettled([ending])
   }
 
   const coordinator = {
     request, invalidate, whenSettled, commitVerifiedLogin,
     get generation() { return generation },
     get blocked() { return blocked },
-    get active() { return active !== null },
+    get active() { return active !== null || ending !== null },
     get csrfActive() { return csrf !== null },
     get controlStatus() { return control?.status },
   }
   if (!options) return coordinator
 
   function invalidateLocal() {
-    if (!disposed) invalidate(generation)
+    if (!disposed && !ending) invalidate(generation)
   }
 
   try {
@@ -220,10 +228,10 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
 
   async function withCsrf(signal, send) {
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
-    if (active || csrf) throw new ApiError("busy")
+    if (ending || active || csrf) throw new ApiError("busy")
     const controller = new AbortController()
     const waiting = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
-    csrf = { controller, promise: control.run("csrf", waiting, send, invalidateLocal) }
+    csrf = { controller, promise: Promise.resolve().then(() => control.run("csrf", waiting, send, invalidateLocal)) }
     try {
       return await csrf.promise
     } finally {
@@ -231,18 +239,67 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     }
   }
 
+  function logout() {
+    if (ending) return ending
+    if (disposed) return Promise.reject(new ApiError("cancelled"))
+    if (!sessionTarget && active?.generation !== generation) {
+      return Promise.reject(new ApiError("authentication"))
+    }
+
+    // Pin the target before abort listeners, cache removal or another tab can reenter.
+    const prior = active ?? csrf
+    const pendingLogin = !sessionTarget && active?.credentials ? active : null
+    const target = sessionTarget ?? active.target
+    const controller = new AbortController()
+    let localFailure
+    function checkOwner() {
+      if (disposed) throw new ApiError("cancelled")
+    }
+
+    // Share one promise even with synchronous callers inside clearLocal. Wait only
+    // for the predecessor, outside the lock, never for our own settlement.
+    ending = Promise.resolve().then(async () => {
+      if (prior) await Promise.allSettled([prior.promise])
+      // An unaccepted login cannot authorize deletion of an earlier cookie.
+      if (pendingLogin && !pendingLogin.accepted) throw new ApiError("cancelled")
+      if (!target || (!pendingLogin && target.kind === "login" && target.state === "pending")) {
+        throw new ApiError("authentication")
+      }
+      await control.run("logout", controller.signal, async transaction => {
+        checkOwner()
+        await api.logout(undefined, () => {
+          checkOwner()
+          transaction.beforePost()
+        })
+        transaction.received()
+      }, invalidateLocal, target)
+      if (localFailure) throw localFailure
+    }).finally(() => {
+      ending = null
+      if (disposed) control.dispose()
+    })
+    // A failing subscriber must not orphan the transport or leave waiters pending.
+    try {
+      clearLocal()
+    } catch (error) {
+      localFailure = normalizeApiError(error)
+    }
+    return ending
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
     try {
-      control.dispose()
+      // Let a queued logout persist its barrier, but never start a POST after disposal.
+      if (!ending) control.dispose()
     } finally {
       clearLocal()
     }
   }
 
   return Object.assign(coordinator, {
-    login, dispose, reconcile: control.reconcile,
+    login, logout, dispose, reconcile: control.reconcile,
     mutate: operation => withCsrf(operation.signal, tx => sendMutation(operation, tx)),
     getCsrfToken: signal => withCsrf(signal, () => api.getCsrfToken()),
     signup: (data, signal) => withCsrf(signal, tx => api.signup(data, undefined, tx.beforePost)),

@@ -100,3 +100,11 @@ test("Japanese and Korean include all authentication states", () => {
     assert.ok(ko.auth[key]?.trim())
   }
 })
+
+for (const guard of [ProtectedRoute, GuestRoute]) {
+  test(`${guard.name} waits without rendering its outlet during logout`, () => {
+    const html = render(guard, { status: "loggingOut", user: null })
+    assert.ok(html.includes(ko.auth.checking))
+    assert.ok(!html.includes("content<"))
+  })
+}

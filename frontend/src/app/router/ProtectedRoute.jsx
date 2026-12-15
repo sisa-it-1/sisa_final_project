@@ -7,7 +7,7 @@ export function ProtectedRoute() {
   const { t } = useTranslation()
   const { status, user } = useAuth()
 
-  if (status === "initializing" || status === "authenticating" || (status === "refreshing" && !user)) {
+  if (["initializing", "authenticating", "loggingOut"].includes(status) || (status === "refreshing" && !user)) {
     const message = t(status === "refreshing" ? "auth.renewing" :
       status === "initializing" ? "auth.restoring" : "auth.checking")
     return (
