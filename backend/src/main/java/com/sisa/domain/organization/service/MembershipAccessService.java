@@ -34,7 +34,7 @@ public class MembershipAccessService implements MembershipAccess {
           BranchAction.MANAGE_MEMBERSHIP,
           BranchAction.INVITE_STAFF,
           BranchAction.VIEW_TASK,
-          BranchAction.ASSIGN_TASK,
+          BranchAction.DISTRIBUTE_TASK,
           BranchAction.REVIEW_TASK);
 
   private static final Set<BranchAction> MANAGER_ACTIONS =
@@ -108,14 +108,17 @@ public class MembershipAccessService implements MembershipAccess {
       throw new BusinessException(OrganizationErrorCode.NOT_FOUND);
     }
 
+    TenantMembership membership =
+        tenantMembershipRepository
+            .findByTenantIdAndUserId(tenantId, userId)
+            .filter(found -> found.getStatus() == MembershipStatus.ACTIVE)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
+
     tenantRepository
         .findByIdAndStatus(tenantId, OrganizationStatus.ACTIVE)
         .orElseThrow(() -> new BusinessException(OrganizationErrorCode.NOT_FOUND));
 
-    return tenantMembershipRepository
-        .findByTenantIdAndUserId(tenantId, userId)
-        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
-        .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
+    return membership;
   }
 
   private void requireActiveBranch(Long tenantId, Long branchId) {
@@ -143,7 +146,9 @@ public class MembershipAccessService implements MembershipAccess {
       return;
     }
 
-    if (action == BranchAction.READ_BOARD || action == BranchAction.WRITE_BOARD) {
+    if (action == BranchAction.ASSIGN_TASK
+        || action == BranchAction.READ_BOARD
+        || action == BranchAction.WRITE_BOARD) {
       requireActiveBranchMembership(tenantId, branchId, tenantMembershipId);
       return;
     }

@@ -99,6 +99,7 @@ class MembershipAccessServiceTest {
   @Test
   void rejectsMissingOrInactiveTenant() {
     mockActiveUser();
+    mockActiveTenantMembership(TenantRole.MEMBER);
 
     when(tenantRepository.findByIdAndStatus(TENANT_ID, OrganizationStatus.ACTIVE))
         .thenReturn(Optional.empty());
@@ -109,18 +110,17 @@ class MembershipAccessServiceTest {
   @Test
   void rejectsMissingTenantMembership() {
     mockActiveUser();
-    mockActiveTenant();
 
     when(tenantMembershipRepository.findByTenantIdAndUserId(TENANT_ID, USER_ID))
         .thenReturn(Optional.empty());
 
     assertTenantAccessRejected(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    verifyNoInteractions(tenantRepository);
   }
 
   @Test
   void rejectsInactiveTenantMembership() {
     mockActiveUser();
-    mockActiveTenant();
 
     TenantMembership membership =
         TenantMembership.join(TENANT_ID, USER_ID, TenantRole.MEMBER, JOINED_AT);
@@ -130,6 +130,7 @@ class MembershipAccessServiceTest {
         .thenReturn(Optional.of(membership));
 
     assertTenantAccessRejected(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    verifyNoInteractions(tenantRepository);
   }
 
   @Test
@@ -161,7 +162,8 @@ class MembershipAccessServiceTest {
     "MANAGE_MEMBERSHIP, ALLOWED",
     "INVITE_STAFF, ALLOWED",
     "VIEW_TASK, ALLOWED",
-    "ASSIGN_TASK, ALLOWED",
+    "DISTRIBUTE_TASK, ALLOWED",
+    "ASSIGN_TASK, MEMBERSHIP_REQUIRED",
     "EXECUTE_TASK, FORBIDDEN",
     "REVIEW_TASK, ALLOWED",
     "READ_BOARD, MEMBERSHIP_REQUIRED",
@@ -189,6 +191,7 @@ class MembershipAccessServiceTest {
     "MANAGE_MEMBERSHIP, ALLOWED",
     "INVITE_STAFF, ALLOWED",
     "VIEW_TASK, ALLOWED",
+    "DISTRIBUTE_TASK, ALLOWED",
     "ASSIGN_TASK, ALLOWED",
     "EXECUTE_TASK, FORBIDDEN",
     "REVIEW_TASK, ALLOWED",
@@ -198,13 +201,17 @@ class MembershipAccessServiceTest {
   void validatesHqAdminActionsWithBranchMembership(BranchAction action, String expected) {
     mockBranchAccess(TenantRole.HQ_ADMIN);
 
-    if (action == BranchAction.READ_BOARD || action == BranchAction.WRITE_BOARD) {
+    if (action == BranchAction.ASSIGN_TASK
+        || action == BranchAction.READ_BOARD
+        || action == BranchAction.WRITE_BOARD) {
       mockActiveBranchMembership(BranchRole.STAFF);
     }
 
     assertBranchAccess(action, expected);
 
-    if (action != BranchAction.READ_BOARD && action != BranchAction.WRITE_BOARD) {
+    if (action != BranchAction.ASSIGN_TASK
+        && action != BranchAction.READ_BOARD
+        && action != BranchAction.WRITE_BOARD) {
       verifyNoInteractions(branchMembershipRepository);
     }
   }
@@ -217,6 +224,7 @@ class MembershipAccessServiceTest {
     "MANAGE_MEMBERSHIP, ALLOWED",
     "INVITE_STAFF, ALLOWED",
     "VIEW_TASK, ALLOWED",
+    "DISTRIBUTE_TASK, FORBIDDEN",
     "ASSIGN_TASK, ALLOWED",
     "EXECUTE_TASK, ALLOWED",
     "REVIEW_TASK, ALLOWED",
@@ -238,6 +246,7 @@ class MembershipAccessServiceTest {
     "MANAGE_MEMBERSHIP, FORBIDDEN",
     "INVITE_STAFF, FORBIDDEN",
     "VIEW_TASK, ALLOWED",
+    "DISTRIBUTE_TASK, FORBIDDEN",
     "ASSIGN_TASK, FORBIDDEN",
     "EXECUTE_TASK, ALLOWED",
     "REVIEW_TASK, FORBIDDEN",
@@ -306,7 +315,6 @@ class MembershipAccessServiceTest {
   @Test
   void rejectsBranchAccessWithInactiveTenantMembership() {
     mockActiveUser();
-    mockActiveTenant();
 
     TenantMembership membership =
         TenantMembership.join(TENANT_ID, USER_ID, TenantRole.HQ_ADMIN, JOINED_AT);
@@ -317,7 +325,7 @@ class MembershipAccessServiceTest {
 
     assertBranchAccess(BranchAction.VIEW_BRANCH, "MEMBERSHIP_REQUIRED");
 
-    verifyNoInteractions(branchRepository, branchMembershipRepository);
+    verifyNoInteractions(tenantRepository, branchRepository, branchMembershipRepository);
   }
 
   @Test

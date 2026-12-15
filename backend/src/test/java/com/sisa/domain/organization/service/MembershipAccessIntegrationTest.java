@@ -62,13 +62,19 @@ public class MembershipAccessIntegrationTest {
 
   // 회사 소속이 없는 회원의 접근 거부
   @Test
-  void rejectsUserWithoutTenantMembership() {
+  void rejectsNonmemberWithSameErrorForExistingAndMissingTenant() {
     Tenant tenant = createTenant("A会社");
     User user = createUser();
 
     flushAndClear();
 
     assertTenantAccessRejected(user, tenant, OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    assertThatThrownBy(() -> membershipAccess.requireTenant(user.getId(), Long.MAX_VALUE))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
   }
 
   // 비활성 회사 소속의 접근 거부
@@ -131,6 +137,9 @@ public class MembershipAccessIntegrationTest {
     flushAndClear();
 
     assertBranchAccessAllowed(user, tenant, branch, BranchAction.UPDATE_BRANCH);
+    assertBranchAccessAllowed(user, tenant, branch, BranchAction.DISTRIBUTE_TASK);
+    assertBranchAccessRejected(
+        user, tenant, branch, BranchAction.ASSIGN_TASK, OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   // HQ_ADMIN이라도 다른 회사의 지점에는 접근 불가
@@ -155,6 +164,8 @@ public class MembershipAccessIntegrationTest {
 
     assertBranchAccessRejected(
         user, tenantA, branchB, BranchAction.VIEW_BRANCH, OrganizationErrorCode.NOT_FOUND);
+    assertBranchAccessRejected(
+        user, tenantA, branchB, BranchAction.DISTRIBUTE_TASK, OrganizationErrorCode.NOT_FOUND);
 
     assertBranchAccessRejected(
         user, tenantB, branchA, BranchAction.VIEW_BRANCH, OrganizationErrorCode.NOT_FOUND);
@@ -227,6 +238,8 @@ public class MembershipAccessIntegrationTest {
     flushAndClear();
 
     assertBranchAccessAllowed(user, tenant, branch, BranchAction.ASSIGN_TASK);
+    assertBranchAccessRejected(
+        user, tenant, branch, BranchAction.DISTRIBUTE_TASK, OrganizationErrorCode.FORBIDDEN);
   }
 
   // STAFF의 업무 담당자 지정 거부
@@ -244,6 +257,8 @@ public class MembershipAccessIntegrationTest {
 
     assertBranchAccessRejected(
         user, tenant, branch, BranchAction.ASSIGN_TASK, OrganizationErrorCode.FORBIDDEN);
+    assertBranchAccessRejected(
+        user, tenant, branch, BranchAction.DISTRIBUTE_TASK, OrganizationErrorCode.FORBIDDEN);
   }
 
   // 비활성 지점 접근 거부
@@ -266,6 +281,8 @@ public class MembershipAccessIntegrationTest {
 
     assertBranchAccessRejected(
         user, tenant, branch, BranchAction.VIEW_BRANCH, OrganizationErrorCode.NOT_FOUND);
+    assertBranchAccessRejected(
+        user, tenant, branch, BranchAction.DISTRIBUTE_TASK, OrganizationErrorCode.NOT_FOUND);
   }
 
   // 비활성 지점 소속의 접근 거부
