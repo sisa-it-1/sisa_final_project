@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新APIを実装済み。ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -261,3 +261,19 @@ Dummy Hashと統一401は列挙・時間差への対策の一部であり、完�
 現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
 
 <!-- issue85-docs:v1 -->
+
+## Issue #92との連携
+
+ログインによって作成された独立したFamilyを、
+`POST /api/auth/logout` により失効できる。
+
+LogoutはLocal Credentialや会員情報を変更しない。
+発行時と同じCookieのName・Path・Domainを使用して
+Max-Age=0の削除用Cookieを返す。
+
+他のログインFamilyおよび既発行Access Tokenを
+一括失効するものではない。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->

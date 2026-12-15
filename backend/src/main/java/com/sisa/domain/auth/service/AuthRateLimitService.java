@@ -90,6 +90,15 @@ public class AuthRateLimitService {
 
         yield properties.refresh().ip();
       }
+
+      case LOGOUT -> {
+        if (scope != RateLimitScope.IP) {
+
+          throw new IllegalArgumentException("Logout endpoint supports IP rate limiting only.");
+        }
+
+        yield properties.logout().ip();
+      }
     };
   }
 

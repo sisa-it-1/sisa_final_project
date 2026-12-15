@@ -87,7 +87,10 @@ public enum AuthErrorCode implements ErrorCode {
   LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "AUTH_LOGIN_FAILED", "Invalid email or password."),
 
   LOGIN_OPERATION_FAILED(
-      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGIN_OPERATION_FAILED", "Login operation failed.");
+      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGIN_OPERATION_FAILED", "Login operation failed."),
+
+  LOGOUT_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGOUT_OPERATION_FAILED", "Logout operation failed.");
 
   private final HttpStatus status;
   private final String code;

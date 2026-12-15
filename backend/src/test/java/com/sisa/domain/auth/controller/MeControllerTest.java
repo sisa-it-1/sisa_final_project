@@ -74,6 +74,8 @@ class MeControllerTest {
 
   @MockitoBean private RefreshService refreshService;
 
+  @MockitoBean private LogoutService logoutService;
+
   @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @MockitoBean private JwtTokenProvider jwtTokenProvider;

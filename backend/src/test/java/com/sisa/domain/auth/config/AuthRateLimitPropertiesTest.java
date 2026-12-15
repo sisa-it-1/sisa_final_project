@@ -41,6 +41,9 @@ class AuthRateLimitPropertiesTest {
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
+  private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
   private static ValidatorFactory validatorFactory;
 
   private static Validator validator;
@@ -82,7 +85,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
@@ -147,11 +151,11 @@ class AuthRateLimitPropertiesTest {
   void rejectsMissingEndpointPolicies() {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(SECRET, List.of(), null, null, null, null, null);
+        new AuthRateLimitProperties(SECRET, List.of(), null, null, null, null, null, null);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
-        .contains("signup", "verifyEmail", "resendVerificationCode", "login", "refresh");
+        .contains("signup", "verifyEmail", "resendVerificationCode", "login", "refresh", "logout");
   }
 
   @Test
@@ -180,7 +184,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
@@ -199,7 +204,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(properties.trustedProxies()).isEmpty();
 
@@ -218,7 +224,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties)).isNotEmpty();
   }
@@ -237,7 +244,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     proxies.add("192.0.2.11");
 
@@ -267,7 +275,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
@@ -289,7 +298,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties)).isEmpty();
   }
@@ -306,7 +316,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThatThrownBy(() -> properties.trustedProxies().add("192.0.2.11"))
         .isInstanceOf(UnsupportedOperationException.class);
@@ -339,7 +350,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             invalidLoginPolicy,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
@@ -379,6 +391,44 @@ class AuthRateLimitPropertiesTest {
         .contains("ip.maxRequests", "ip.windowValid");
   }
 
+  @Test
+  @DisplayName("正常なLogout IP制限設定を許可する")
+  void acceptsLogoutIpPolicy() {
+
+    AuthRateLimitProperties properties = createProperties();
+
+    assertThat(validator.validate(properties)).isEmpty();
+
+    assertThat(properties.logout().ip().maxRequests()).isEqualTo(60);
+
+    assertThat(properties.logout().ip().window()).isEqualTo(Duration.ofMinutes(1));
+
+    assertThat(properties.toString())
+        .contains("logout=")
+        .contains("hmacSecret=REDACTED")
+        .doesNotContain(SECRET);
+  }
+
+  @Test
+  @DisplayName("Logout IP制限の不正な回数と期間を拒否する")
+  void rejectsInvalidLogoutIpPolicy() {
+
+    AuthRateLimitProperties properties =
+        new AuthRateLimitProperties(
+            SECRET,
+            List.of(),
+            ENDPOINT_POLICY,
+            ENDPOINT_POLICY,
+            ENDPOINT_POLICY,
+            LOGIN_POLICY,
+            REFRESH_POLICY,
+            new IpOnlyEndpointPolicy(new LimitPolicy(0, Duration.ZERO)));
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .contains("logout.ip.maxRequests", "logout.ip.windowValid");
+  }
+
   private static AuthRateLimitProperties createProperties() {
 
     return new AuthRateLimitProperties(
@@ -388,7 +438,8 @@ class AuthRateLimitPropertiesTest {
         ENDPOINT_POLICY,
         ENDPOINT_POLICY,
         LOGIN_POLICY,
-        REFRESH_POLICY);
+        REFRESH_POLICY,
+        LOGOUT_POLICY);
   }
 
   private static Stream<Duration> invalidWindows() {

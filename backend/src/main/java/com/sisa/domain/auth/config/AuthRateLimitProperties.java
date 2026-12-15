@@ -20,7 +20,8 @@ public record AuthRateLimitProperties(
     @NotNull @Valid EndpointPolicy verifyEmail,
     @NotNull @Valid EndpointPolicy resendVerificationCode,
     @NotNull @Valid EndpointPolicy login,
-    @NotNull @Valid IpOnlyEndpointPolicy refresh) {
+    @NotNull @Valid IpOnlyEndpointPolicy refresh,
+    @NotNull @Valid IpOnlyEndpointPolicy logout) {
 
   private static final int MINIMUM_KEY_LENGTH = 32;
 
@@ -83,6 +84,8 @@ public record AuthRateLimitProperties(
         + login
         + ", refresh="
         + refresh
+        + ", logout="
+        + logout
         + "]";
   }
 }
