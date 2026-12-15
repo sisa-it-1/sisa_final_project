@@ -27,6 +27,7 @@ import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.service.AuthenticatedUserService;
 import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.LogoutService;
 import com.sisa.domain.auth.service.RefreshResult;
 import com.sisa.domain.auth.service.RefreshService;
 import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
@@ -116,6 +117,8 @@ class RefreshControllerTest {
   @MockitoBean private LoginService loginService;
 
   @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private LogoutService logoutService;
 
   @MockitoBean private AuthenticatedUserService authenticatedUserService;
 

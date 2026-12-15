@@ -84,6 +84,11 @@ app:
           max-requests: 10000
           window: 1m
 
+      logout:
+        ip:
+          max-requests: 10000
+          window: 1m
+
     jwt:
       secret: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
       issuer: tsunagu-work-test

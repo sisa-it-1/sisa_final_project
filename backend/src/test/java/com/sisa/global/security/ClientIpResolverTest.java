@@ -32,6 +32,9 @@ class ClientIpResolverTest {
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
+  private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
   private ClientIpResolver resolver;
 
   @BeforeEach
@@ -250,7 +253,7 @@ class ClientIpResolverTest {
 
     AuthRateLimitProperties properties =
         new AuthRateLimitProperties(
-            SECRET, trustedProxies, POLICY, POLICY, POLICY, POLICY, REFRESH_POLICY);
+            SECRET, trustedProxies, POLICY, POLICY, POLICY, POLICY, REFRESH_POLICY, LOGOUT_POLICY);
 
     return new ClientIpResolver(properties);
   }
