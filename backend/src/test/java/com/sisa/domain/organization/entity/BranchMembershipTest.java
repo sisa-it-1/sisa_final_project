@@ -13,6 +13,13 @@ class BranchMembershipTest {
   private static final LocalDateTime UNASSIGNED_AT = ASSIGNED_AT.plusDays(1);
 
   @Test
+  void rejectsMissingInitialAssignmentTime() {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> BranchMembership.assign(1L, 2L, 3L, BranchRole.STAFF, null))
+        .withMessage("Assigned At cannot be null");
+  }
+
+  @Test
   void initializesActiveAssignment() {
     BranchMembership membership = createMembership();
 

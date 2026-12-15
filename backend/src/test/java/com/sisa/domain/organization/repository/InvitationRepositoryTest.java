@@ -162,6 +162,7 @@ public class InvitationRepositoryTest {
     entityManager.clear();
 
     Invitation pending = invitationRepository.findByTokenHashForUpdate(tokenHash).orElseThrow();
+    LocalDateTime previousUpdatedAt = pending.getUpdatedAt();
     LocalDateTime acceptedAt = expiresAt.minusSeconds(1);
     pending.accept(invitee.getId(), acceptedAt);
 
@@ -175,6 +176,7 @@ public class InvitationRepositoryTest {
     assertThat(accepted.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
     assertThat(accepted.getAcceptedBy()).isEqualTo(invitee.getId());
     assertThat(accepted.getAcceptedAt()).isEqualTo(acceptedAt);
+    assertThat(accepted.getUpdatedAt()).isAfter(previousUpdatedAt);
   }
 
   private Tenant createTenant(String name) {
