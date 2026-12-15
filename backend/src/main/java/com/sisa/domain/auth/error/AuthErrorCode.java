@@ -97,6 +97,11 @@ public enum AuthErrorCode implements ErrorCode {
       "AUTH_GOOGLE_AUTH_DISABLED",
       "Google authentication is disabled."),
 
+  GOOGLE_CHALLENGE_INVALID(
+      HttpStatus.UNAUTHORIZED,
+      "AUTH_GOOGLE_CHALLENGE_INVALID",
+      "Google authentication challenge is invalid."),
+
   GOOGLE_ID_TOKEN_INVALID(
       HttpStatus.UNAUTHORIZED, "AUTH_GOOGLE_ID_TOKEN_INVALID", "Google ID token is invalid."),
 

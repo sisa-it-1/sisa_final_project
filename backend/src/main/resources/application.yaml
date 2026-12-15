@@ -119,6 +119,8 @@ app:
       client-id: ${AUTH_GOOGLE_CLIENT_ID:}
       connect-timeout: ${AUTH_GOOGLE_CONNECT_TIMEOUT:3s}
       read-timeout: ${AUTH_GOOGLE_READ_TIMEOUT:3s}
+      challenge:
+        ttl: ${AUTH_GOOGLE_CHALLENGE_TTL:5m}
 
     refresh-token:
       ttl: 7d

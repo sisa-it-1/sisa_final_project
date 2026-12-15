@@ -22,7 +22,7 @@ import org.springframework.web.client.RestOperations;
 import org.springframework.web.client.RestTemplate;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(GoogleAuthProperties.class)
+@EnableConfigurationProperties({GoogleAuthProperties.class, GoogleChallengeProperties.class})
 public class GoogleAuthConfig {
 
   static final String GOOGLE_JWK_SET_URI = "https://www.googleapis.com/oauth2/v3/certs";
@@ -30,7 +30,9 @@ public class GoogleAuthConfig {
   @Bean
   public GoogleIdTokenVerifier googleIdTokenVerifier(
       GoogleAuthProperties properties, Validator validator, @Qualifier("jwtClock") Clock clock) {
+
     if (!Boolean.TRUE.equals(properties.enabled())) {
+
       return new GoogleIdTokenVerifier(properties, null, validator, clock);
     }
 
@@ -41,22 +43,30 @@ public class GoogleAuthConfig {
   }
 
   static SimpleClientHttpRequestFactory createRequestFactory(GoogleAuthProperties properties) {
+
     SimpleClientHttpRequestFactory factory =
         new SimpleClientHttpRequestFactory() {
+
           @Override
           protected void prepareConnection(HttpURLConnection connection, String method)
               throws IOException {
+
             super.prepareConnection(connection, method);
+
             connection.setInstanceFollowRedirects(false);
           }
         };
+
     factory.setConnectTimeout(Math.toIntExact(properties.connectTimeout().toMillis()));
+
     factory.setReadTimeout(Math.toIntExact(properties.readTimeout().toMillis()));
+
     return factory;
   }
 
   // Google専用Decoderを内部で保持し、既存のHS256 Decoderと分離する。
   static NimbusJwtDecoder createDecoder(RestOperations rest, Clock clock) {
+
     NimbusJwtDecoder decoder =
         NimbusJwtDecoder.withJwkSetUri(GOOGLE_JWK_SET_URI)
             .jwsAlgorithm(SignatureAlgorithm.RS256)
@@ -64,24 +74,32 @@ public class GoogleAuthConfig {
             .build();
 
     JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ofSeconds(30));
+
     timestamps.setClock(clock);
     timestamps.setAllowEmptyExpiryClaim(false);
+
     decoder.setJwtValidator(timestamps);
 
     // 必須時刻の補完やIssuer・Subjectの暗黙変換を許可しない。
     MappedJwtClaimSetConverter converter =
         MappedJwtClaimSetConverter.withDefaults(
-            Map.of(JwtClaimNames.ISS, value -> value, JwtClaimNames.SUB, value -> value));
+            Map.of(
+                JwtClaimNames.ISS, value -> value,
+                JwtClaimNames.SUB, value -> value));
+
     decoder.setClaimSetConverter(
         claims -> {
           if (claims.get(JwtClaimNames.IAT) == null
               || claims.get(JwtClaimNames.EXP) == null
               || !(claims.get(JwtClaimNames.ISS) instanceof String)
               || !(claims.get(JwtClaimNames.SUB) instanceof String)) {
+
             throw new BadJwtException("Required Google ID token claims are invalid.");
           }
+
           return converter.convert(claims);
         });
+
     return decoder;
   }
 }
