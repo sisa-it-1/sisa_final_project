@@ -11,7 +11,7 @@
 
 LocalログインのRefresh Token管理をv1からv2へ切り替え、Token Family単位の原子的Rotation、Reuse Detection、失効を提供する。Token原文はRedis・MySQLに保存しない。既存ログインAPIのレスポンス・Cookie属性・CSRF・Rate Limiting・JWT認証・MySQLスキーマを変更しない。
 
-Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPI、全端末失効、Access Token Blacklist、Google OAuth2 / OIDC、Redis Cluster対応、Frontend連携、AWSデプロイは引き続き対象外である。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
+Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。全端末失効、Access Token Blacklist、Google OAuth2 / OIDC、Redis Cluster対応、Frontend連携、AWSデプロイは引き続き対象外である。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
 
 ## 2. TokenとFamilyのポリシー
 
@@ -209,7 +209,7 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 
 ## 9. 制約事項・後続課題
 
-- 公開Refresh APIはIssue #85で実装済み。Logout APIは未実装。
+- 公開Refresh APIはIssue #85、Logout APIはIssue #92で実装済み。
 - Refresh Tokenの自動再送信・重複更新を避けるFrontend設計、公開APIの実環境検証が必要。
 - Strict Rotationでは正常な競合・応答消失でもFamilyが失効し得る。Grace Periodは導入しない。
 - Family期限まで履歴が残るため、更新頻度に応じたRedisメモリ容量、Eviction・永続化・障害復旧・本番運用を別途検討する。Redis Clusterは対象外。
@@ -234,3 +234,18 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 `RotatedRefreshToken` は会員IDと新しい `IssuedRefreshToken` を保持する。`RefreshService` は原子的Rotation後に現在の会員状態を再確認し、Access Token発行とCookie更新を行う。失敗時のFamily失効補償・CSRF・IP制限・HTTP応答・最新計測は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。第8章のIssue #67計測値は履歴として保持する。
 
 <!-- issue85-docs:v1 -->
+
+## 12. Issue #92との連携
+
+LogoutServiceは既存の `revokeRefreshToken` を再利用する。
+
+ACTIVE Tokenに加えてUSED Tokenからも対象Familyを失効する。
+Token Recordの即時削除やFamilyの絶対期限延長は行わない。
+別のFamilyは同一会員の場合でも維持する。
+
+新しいToken用Redis KeyやLua Scriptは追加しない。
+Strict Rotation、Reuse DetectionおよびFail Closedを維持する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->

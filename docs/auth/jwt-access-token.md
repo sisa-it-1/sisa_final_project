@@ -223,7 +223,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 12. 制約事項・後続課題
 
-- Refresh Token公開更新APIはIssue #85で実装済み。ログアウトは後続課題。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62、v2 Rotation・Reuse Detection・Family単位の失効はIssue #67で実装済み。Family失効は既発行Access Tokenを即時失効させない。
+- Refresh Token公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62、v2 Rotation・Reuse Detection・Family単位の失効はIssue #67で実装済み。Family失効は既発行Access Tokenを即時失効させない。
 - テナント・店舗単位の認可。JWT認証Filter、会員状態確認、SecurityContextはIssue #64で実装済み。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
@@ -262,3 +262,18 @@ Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` �
 現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
 
 <!-- issue85-docs:v1 -->
+
+## 16. Issue #92との連携
+
+Logout APIによってRefresh Token Familyは失効するが、
+既発行Access Tokenを即時失効させるものではない。
+
+JWTの署名・Claim・時刻検証および
+JWT認証時の会員状態確認を維持する。
+
+Access Token Blacklistは本Issueの対象外である。
+FrontendはLogout操作後にメモリ上のAccess Tokenを破棄する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->

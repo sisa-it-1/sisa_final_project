@@ -1406,11 +1406,12 @@ global/security/
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
 | POST   | `/api/auth/login` | 不要 | 必要 |
 | POST | `/api/auth/refresh` | Access Token不要（Refresh Cookie必須） | 必要 |
+| POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 |
 | GET | `/api/auth/me` | 必要 | 不要 |
 | その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
 
 公開APIはHTTPメソッドおよびパスを個別に指定します。
-会員登録、メール認証、再発行、ログイン、Refresh APIはAccess Tokenによる認証なしでアクセスできますが、
+会員登録、メール認証、再発行、ログイン、Refresh、Logout APIはAccess Tokenによる認証なしでアクセスできますが、
 POSTでは有効なCSRFトークンが必要です。
 permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象外です。保護APIではAuthorization HeaderのBearer Tokenを検証します。
 
@@ -1521,7 +1522,6 @@ Issue #62でLocalログインとIP・メール単位の試行制限を実装済�
 
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
-- ログアウト
 - Google OAuth2 / OIDC認証
 - Googleアカウント連携
 - テナントおよび店舗単位の権限管理
@@ -2478,6 +2478,7 @@ Issue #54では認証関連APIへの過剰なリクエストを
 | POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST /api/auth/logout | 60回 / 1分 | 対象外 |
 
 ### 処理順序
 
@@ -2587,7 +2588,7 @@ Issue #60でv1内部管理基盤を実装し、Issue #67で既存ログインを
 - Redis Luaで原子的Rotation・Reuse Detection・Family単位の失効を行う。USED TokenによるRotationで対象Familyを失効し、他のFamilyには影響しない。
 - 厳格なRotation（猶予なし）を採用し、通信障害や結果不明時はFail Closed、自動再試行しない。
 - v1 Keyは使用せず元のTTLで自然消滅させる。旧Refresh Token利用者は再ログインが必要。Access Tokenの即時失効は行わない。
-- 公開更新APIはIssue #85で実装済み。ログアウト、Google OAuth2 / OIDC、Frontend自動更新は後続課題。
+- 公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済み。Google OAuth2 / OIDC、Frontend自動更新・ログアウト連携は後続課題。
 
 設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリ・Flyway Migrationは不要です。
 
@@ -2607,7 +2608,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新APIを実装済み。ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -2630,7 +2631,7 @@ HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`
 - Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal` と `principal.userId()` を使用します。
 - クライアント指定の会員IDを認証情報として信頼しません。テナント・店舗・業務の認可は各ドメインで別途実施します。
 - MySQL障害時はFail Closed。Redis障害のみでは正常なJWT認証を妨げません。
-- Issue #67で内部Rotation・Reuse Detection・Family失効を実装済み。公開更新APIはIssue #85で実装済みです。ログアウトは後続課題です。
+- Issue #67で内部Rotation・Reuse Detection・Family失効を実装済み。公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済みです。
 
 詳細：[JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
@@ -2642,8 +2643,56 @@ HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`
 
 ## Refresh Token更新API（Issue #85）
 
-`POST /api/auth/refresh` はAccess Token不要、Refresh CookieとCSRF Cookie・Header必須、Body不要です。IP制限60回/1分（メール制限なし）を適用し、Rotation・会員状態再確認の後に新しいAccess TokenをJSON、新しいRefresh TokenをHttpOnly Cookieで配送します。Familyの絶対期限は延長しません。旧Token再利用で該当Familyを失効します。FrontendのSingle Flight・タブ間競合対策、Logout等は後続課題です。
+`POST /api/auth/refresh` はAccess Token不要、Refresh CookieとCSRF Cookie・Header必須、Body不要です。IP制限60回/1分（メール制限なし）を適用し、Rotation・会員状態再確認の後に新しいAccess TokenをJSON、新しいRefresh TokenをHttpOnly Cookieで配送します。Familyの絶対期限は延長しません。旧Token再利用で該当Familyを失効します。Logout APIはIssue #92で実装済みです。FrontendのSingle Flight・タブ間競合対策・Logout連携は後続課題です。
 
 詳細：[Refresh Token更新API設計・実装ガイド](docs/auth/refresh-api.md)。
 
 <!-- issue85-docs:v1 -->
+
+## ログアウトAPI（Issue #92）
+
+`POST /api/auth/logout` を実装しました。
+Access TokenおよびBodyは不要ですが、有効なCSRF Cookie・Headerが必要です。
+
+- IP Rate Limiting: 60回 / 1分。メール単位の制限なし。
+- Refresh Cookieから対象Familyを特定し、Redis上で失効する。
+- ACTIVE TokenおよびUSED Tokenの両方でFamily失効が可能。
+- Cookieの欠落・不正・重複・未発行・期限切れ・失効済みも正常終了とする。
+- 正常時は204 No Content、Cache-Control: no-store、Max-Age=0の削除用Cookieを返す。
+- Redis障害等のエラー時はCookieを削除せず、処理結果不明時の自動再試行を行わない。
+- 別Family、会員情報、既発行Access Tokenの有効期限は変更しない。
+- 新規環境変数、依存ライブラリ、Flyway Migrationの追加なし。
+
+詳細：[ログアウトAPI設計・実装ガイド](docs/auth/logout-api.md)
+
+### テスト実行結果（2026-12-15、Commit 16b5c43）
+
+| 項目 | 結果 |
+| --- | ---: |
+| Total Tests | 1,849 |
+| Passed | 1,848 |
+| Failures / Errors | 0 / 0 |
+| Expected Skips / Unexpected Skips | 1 / 0 |
+| Test Classes | 107 |
+| Auth / Security Tests | 1,746 / 1,746 |
+| LogoutIntegrationTest | 17 / 17 |
+| Executed Pass Rate | 100.00% |
+
+Expected Skipは実Azure翻訳連携テストです。
+
+| JaCoCo | Backend全体 | Auth / Security |
+| --- | ---: | ---: |
+| Instruction | 97.03% | 99.34% |
+| Branch | 91.99% | 98.03% |
+| Line | 96.93% | 99.09% |
+| Complexity | 91.78% | 97.83% |
+| Method | 99.25% | 99.69% |
+| Class | 100.00% | 100.00% |
+
+Auth / Securityの範囲は `com.sisa.domain.auth.*` と
+`com.sisa.global.security.*` です。
+既存のテスト結果を置き換えるものではありません。
+
+Frontend連携・Google認証・本番環境検証は後続課題です。
+
+<!-- issue92-docs:v1 -->
