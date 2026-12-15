@@ -10,7 +10,8 @@ public enum AuthRateLimitEndpoint {
   VERIFY_EMAIL("verify-email"),
   RESEND_VERIFICATION_CODE("resend-verification-code"),
   LOGIN("login"),
-  REFRESH("refresh");
+  REFRESH("refresh"),
+  LOGOUT("logout");
 
   private final String key;
 }

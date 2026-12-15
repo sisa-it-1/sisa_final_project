@@ -68,6 +68,7 @@ IPアドレス単位およびメールアドレス単位で
 | POST        | /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST | /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST | /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST | /api/auth/logout | 60回 / 1分 | 対象外 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -948,3 +949,34 @@ POST /api/auth/refreshはIPのみ60回/1分（`app.auth.rate-limit.refresh.ip`�
 実Redis・MySQL統合テストおよび既存Redis障害試験の拡張により検証済み。最新の集計は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
 
 <!-- issue85-docs:v1 -->
+
+## 26. Issue #92：Logout APIへの適用
+
+`POST /api/auth/logout` はIP専用のRate Limiting対象とする。
+
+| 項目 | 設定 |
+| --- | --- |
+| Endpoint | LOGOUT |
+| 設定Prefix | app.auth.rate-limit.logout.ip |
+| Max Requests | 60 |
+| Window | 1m |
+| Email Scope | 対象外 |
+
+Key: `auth:rate-limit:ip:logout:{identifierHash}`
+
+Login、Refreshとは独立したCounterを使用する。
+既存Fixed Window、HMAC、信頼Proxyの処理を再利用する。
+
+Cookieの欠落や不正にかかわらず、
+CSRF・Family失効処理より先にIP制限を適用する。
+
+429時はRetry-After、Redis通信障害時は503
+`AUTH_RATE_LIMIT_UNAVAILABLE` を返す。
+LogoutServiceを呼び出さず、Refresh Cookieを削除しない。
+
+実RedisのTimeoutおよびConnection Failureを
+AuthRateLimitRedisFailureIntegrationTestで検証する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->

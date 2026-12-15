@@ -11,7 +11,7 @@
 
 既存Localログインで発行されたOpaque Refresh Tokenを使用し、新しいJWT Access TokenとRefresh Token Cookieを発行する。Issue #67のv2 Family管理・Strict Rotation・Reuse Detectionを再利用する。新しいMySQLテーブル、Flyway Migration、ライブラリ、必須環境変数は追加しない。
 
-対象外: Logout API、Access Token Blacklist、全端末失効、Google OAuth2 / OIDC、テナント・店舗認可、Frontend自動更新の実装、Redis Cluster、本番デプロイ。
+対象外: Logout API（#92で別途実装済み）、Access Token Blacklist、全端末失効、Google OAuth2 / OIDC、テナント・店舗認可、Frontend自動更新の実装、Redis Cluster、本番デプロイ。
 
 ## 2. API仕様
 
@@ -109,7 +109,7 @@ IP制限はCSRF検証とCookie検証より先に行う。成功・失敗を問�
 - 同一OriginのNginx経由を基本とする。Cookie配送に対応するHTTPクライアント設定を使い、別Origin利用時はCORS・credentials・Cookie属性を個別に検証する。本番はHTTPSとSecureを維持する。
 - 初回表示で必要に応じてCSRFを取得してRefreshを1回試行する。保護APIのAccess Token期限切れ等による401では、同一実行環境内で共有Promise等のSingle Flightを使う。後続リクエストは同じ更新結果を待ち、成功時に新Access Tokenで元リクエストを最大1回再送する（再送可能な操作に限定）。Refresh・Login等の認証API自体は自動更新Interceptorの対象にしない。
 - 複数タブもCookieを共有するため、タブ内Single Flightだけでは競合を防げない。Web Locks / BroadcastChannel等によるタブ間調整を別途設計・検証する。応答消失や通信タイムアウトでRotation結果が不明な場合は同一Tokenの自動再送を禁止する。
-- 401による更新失敗は再ログインへ誘導する。403・429・503・500は原因を区別し、無限ループや即時の自動再試行を行わない。Logout APIは別Issueで実装する。
+- 401による更新失敗は再ログインへ誘導する。403・429・503・500は原因を区別し、無限ループや即時の自動再試行を行わない。Logout APIはIssue #92で実装済み。Logout自身を自動更新Interceptorの対象外とする。
 
 ## 7. クラス構成
 
@@ -169,7 +169,7 @@ Dockerを起動してTestcontainersを利用する。JUnit XML: `backend/build/t
 
 ## 9. 制約事項・後続課題
 
-Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運用設計、Logout、Google連携、テナント・店舗認可、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
+Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運用設計、FrontendのLogout連携、Google連携、テナント・店舗認可、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
 
 ## 10. 関連資料
 
@@ -181,3 +181,24 @@ Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運
 - [README](../../README.md)
 
 <!-- issue85-docs:v1 -->
+
+## 11. Issue #92との連携
+
+Logoutは対象Refresh Token FamilyをREVOKEDへ変更する。
+旧USED TokenからのLogoutでも同じFamilyの失効が可能である。
+
+RefreshとLogoutが並行した場合、Rotationが先に成功しても、
+Logout完了後は新旧Refresh Tokenが利用できない。
+
+ただしHTTP応答の順序およびブラウザーのCookie更新は
+BackendのFamily失効だけでは制御できない。
+
+FrontendではLogout開始時に新規Refreshを停止し、
+進行中Refreshと他タブの認証操作を調整する。
+古いRefresh応答から認証状態を復元しない。
+
+Logout後も既発行Access Tokenは既存の時刻・会員状態検証に従う。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
