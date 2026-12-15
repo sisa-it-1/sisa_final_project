@@ -14,9 +14,7 @@ class TaskAssignmentTest {
   void createAssignment() {
     LocalDateTime assignedAt = LocalDateTime.now();
 
-    TaskAssignment assignment = TaskAssignment.create(
-      1L, 100L, 10L, 50L, 20L, assignedAt
-    );
+    TaskAssignment assignment = TaskAssignment.create(1L, 100L, 10L, 50L, 20L, assignedAt);
 
     assertThat(assignment.getTenantId()).isEqualTo(1L);
     assertThat(assignment.getTaskId()).isEqualTo(100L);
@@ -30,9 +28,8 @@ class TaskAssignmentTest {
   @Test
   @DisplayName("담당자가 없어도 지점 전체 할당을 생성할 수 있다")
   void createBranchWideAssignment() {
-    TaskAssignment assignment = TaskAssignment.create(
-      1L, 100L, 10L, null, 20L, LocalDateTime.now()
-    );
+    TaskAssignment assignment =
+        TaskAssignment.create(1L, 100L, 10L, null, 20L, LocalDateTime.now());
 
     assertThat(assignment.getTenantMembershipId()).isNull();
     assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
@@ -41,29 +38,21 @@ class TaskAssignmentTest {
   @Test
   @DisplayName("필수 정보가 없으면 할당을 생성할 수 없다")
   void createWithoutRequiredInformation() {
-    assertThatThrownBy(() ->
-      TaskAssignment.create(
-        null, 100L, 10L, 50L, 20L, LocalDateTime.now()
-      )
-    ).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> TaskAssignment.create(null, 100L, 10L, 50L, 20L, LocalDateTime.now()))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   @DisplayName("할당 시간이 없으면 생성할 수 없다")
   void createWithoutAssignedAt() {
-    assertThatThrownBy(() ->
-      TaskAssignment.create(
-        1L, 100L, 10L, 50L, 20L, null
-      )
-    ).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> TaskAssignment.create(1L, 100L, 10L, 50L, 20L, null))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   @DisplayName("할당 상태를 변경할 수 있다")
   void changeStatus() {
-    TaskAssignment assignment = TaskAssignment.create(
-      1L, 100L, 10L, 50L, 20L, LocalDateTime.now()
-    );
+    TaskAssignment assignment = TaskAssignment.create(1L, 100L, 10L, 50L, 20L, LocalDateTime.now());
 
     assignment.changeStatus(TaskAssignmentStatus.APPROVED);
 
@@ -73,20 +62,16 @@ class TaskAssignmentTest {
   @Test
   @DisplayName("상태 변경에 null을 전달하면 예외가 발생한다")
   void changeStatusToNull() {
-    TaskAssignment assignment = TaskAssignment.create(
-      1L, 100L, 10L, 50L, 20L, LocalDateTime.now()
-    );
+    TaskAssignment assignment = TaskAssignment.create(1L, 100L, 10L, 50L, 20L, LocalDateTime.now());
 
     assertThatThrownBy(() -> assignment.changeStatus(null))
-      .isInstanceOf(IllegalArgumentException.class);
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   @DisplayName("담당자를 변경할 수 있다")
   void changeAssignee() {
-    TaskAssignment assignment = TaskAssignment.create(
-      1L, 100L, 10L, 50L, 20L, LocalDateTime.now()
-    );
+    TaskAssignment assignment = TaskAssignment.create(1L, 100L, 10L, 50L, 20L, LocalDateTime.now());
 
     assignment.changeAssignee(60L);
 

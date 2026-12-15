@@ -12,13 +12,7 @@ class TaskTest {
   @Test
   @DisplayName("작업을 생성하면 기본 상태는 DRAFT다")
   void createTask() {
-    Task task = Task.create(
-      1L,
-      10L,
-      "테스트 작업",
-      "작업 내용",
-      LocalDateTime.now().plusDays(1)
-    );
+    Task task = Task.create(1L, 10L, "테스트 작업", "작업 내용", LocalDateTime.now().plusDays(1));
 
     assertThat(task.getTenantId()).isEqualTo(1L);
     assertThat(task.getCreatedBy()).isEqualTo(10L);
@@ -29,17 +23,15 @@ class TaskTest {
   @Test
   @DisplayName("테넌트 ID가 없으면 생성할 수 없다")
   void createWithoutTenantId() {
-    assertThatThrownBy(() ->
-      Task.create(null, 10L, "테스트 작업", "내용", null)
-    ).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> Task.create(null, 10L, "테스트 작업", "내용", null))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   @DisplayName("제목이 비어 있으면 생성할 수 없다")
   void createWithBlankTitle() {
-    assertThatThrownBy(() ->
-      Task.create(1L, 10L, " ", "내용", null)
-    ).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> Task.create(1L, 10L, " ", "내용", null))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
@@ -81,8 +73,7 @@ class TaskTest {
     Task task = Task.create(1L, 10L, "테스트 작업", "내용", null);
     task.cancel(LocalDateTime.now());
 
-    assertThatThrownBy(() ->
-      task.cancel(LocalDateTime.now())
-    ).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> task.cancel(LocalDateTime.now()))
+        .isInstanceOf(IllegalStateException.class);
   }
 }
