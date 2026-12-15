@@ -1,10 +1,13 @@
 package com.sisa.domain.community.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.community.entity.Board;
+import com.sisa.domain.community.entity.BoardScope;
 import com.sisa.domain.community.entity.Comment;
 import com.sisa.domain.community.entity.Post;
+import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
@@ -14,11 +17,13 @@ import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -92,6 +97,86 @@ class CommunityRepositoryTest {
 
     Post deleted = postRepository.findById(postId).orElseThrow();
     assertThat(deleted.isDeleted()).isTrue();
+  }
+
+  @Test
+  void listsCommentsOldestFirst() {
+    Long postId = savePost("会議のお知らせ");
+    Long first = saveComment(postId, "了解です");
+    Long second = saveComment(postId, "何時からですか");
+    flushAndClear();
+
+    List<Comment> comments =
+        commentRepository.findByTenantIdAndPostIdAndDeletedAtIsNullOrderByCreatedAtAscIdAsc(
+            tenantAId, postId);
+
+    assertThat(comments).hasSize(2);
+    assertThat(comments.get(0).getId()).isEqualTo(first);
+    assertThat(comments.get(1).getId()).isEqualTo(second);
+  }
+
+  @Test
+  void hidesCommentWhenParentPostIsDeleted() {
+    Long postId = savePost("会議のお知らせ");
+    Long commentId = saveComment(postId, "了解です");
+    Post post = postRepository.findById(postId).orElseThrow();
+    post.delete(LocalDateTime.now());
+    flushAndClear();
+
+    assertThat(commentRepository.findActive(tenantAId, commentId)).isEmpty();
+  }
+
+  @Test
+  void rejectsCommentOnOtherTenantPost() {
+    Long postId = savePost("A社の投稿");
+
+    assertThatThrownBy(
+            () ->
+                commentRepository.saveAndFlush(
+                    Comment.create(tenantBId, postId, userBId, "B社からのコメント")))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  void rejectsPostByUserWhoIsNotMember() {
+    assertThatThrownBy(
+            () ->
+                postRepository.saveAndFlush(
+                    Post.create(tenantAId, boardAId, userBId, "社外の投稿", "本文")))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  void findsBoardsByScopeAndBranchWithinTenant() {
+    Long branchId = branchRepository.saveAndFlush(Branch.create(tenantAId, "新宿店", null)).getId();
+    Long branchBoardId =
+        boardRepository
+            .saveAndFlush(Board.createBranchBoard(tenantAId, branchId, "新宿店掲示板"))
+            .getId();
+    flushAndClear();
+
+    assertThat(
+            boardRepository
+                .findByTenantIdAndScope(tenantAId, BoardScope.TENANT)
+                .orElseThrow()
+                .getId())
+        .isEqualTo(boardAId);
+    assertThat(boardRepository.findByTenantIdAndBranchId(tenantAId, branchId).orElseThrow().getId())
+        .isEqualTo(branchBoardId);
+    assertThat(boardRepository.findByTenantIdAndId(tenantBId, boardAId)).isEmpty();
+  }
+
+  @Test
+  void recordsTimesAndFindsWithLock() {
+    Long postId = savePost("会議のお知らせ");
+    Long commentId = saveComment(postId, "了解です");
+    flushAndClear();
+
+    Post locked = postRepository.findForUpdate(tenantAId, postId).orElseThrow();
+    assertThat(locked.getCreatedAt()).isNotNull();
+    assertThat(locked.getUpdatedAt()).isNotNull();
+    assertThat(commentRepository.findForUpdate(tenantAId, commentId)).isPresent();
+    assertThat(commentRepository.findForUpdate(tenantBId, commentId)).isEmpty();
   }
 
   // ===== 準備用の道具 =====
