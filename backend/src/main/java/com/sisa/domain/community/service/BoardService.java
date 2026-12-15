@@ -18,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class BoardService {
 
   private static final String TENANT_BOARD_NAME = "全社掲示板";
-  private static final String BRANCH_BOARD_SUFFIX = "掲示板";
 
   private final BoardRepository boardRepository;
   private final BranchRepository branchRepository;
@@ -32,7 +31,11 @@ public class BoardService {
     boardRepository.save(Board.createTenantBoard(tenantId, TENANT_BOARD_NAME));
   }
 
-  /** 店舗の掲示板を用意する。既にあれば何もしない。名前は「店舗名 + 掲示板」 */
+  /**
+   * 店舗の掲示板を用意する。既にあれば何もしない。
+   *
+   * <p>掲示板の名前は店舗名をそのまま使う。店舗名も掲示板名も最大100文字のため、文字を足すと入りきらない。
+   */
   @Transactional
   public void ensureBranchBoard(Long tenantId, Long branchId) {
     if (boardRepository.findByTenantIdAndBranchId(tenantId, branchId).isPresent()) {
@@ -42,8 +45,7 @@ public class BoardService {
         branchRepository
             .findByTenantIdAndId(tenantId, branchId)
             .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
-    boardRepository.save(
-        Board.createBranchBoard(tenantId, branchId, branch.getName() + BRANCH_BOARD_SUFFIX));
+    boardRepository.save(Board.createBranchBoard(tenantId, branchId, branch.getName()));
   }
 
   /** 会社内の掲示板を ID で取得する。他社の掲示板は見つからない扱い */

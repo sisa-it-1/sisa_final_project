@@ -64,7 +64,19 @@ class BoardServiceTest {
     assertThat(boardRepository.count()).isEqualTo(1L);
     Board board = boardRepository.findByTenantIdAndBranchId(tenantAId, branchId).orElseThrow();
     assertThat(board.getScope()).isEqualTo(BoardScope.BRANCH);
-    assertThat(board.getName()).isEqualTo("新宿店掲示板");
+    assertThat(board.getName()).isEqualTo("新宿店");
+  }
+
+  @Test
+  void ensuresBranchBoardForLongestBranchName() {
+    String longestName = "店".repeat(100);
+    Long longBranchId =
+        branchRepository.saveAndFlush(Branch.create(tenantAId, longestName, null)).getId();
+
+    boardService.ensureBranchBoard(tenantAId, longBranchId);
+
+    Board board = boardRepository.findByTenantIdAndBranchId(tenantAId, longBranchId).orElseThrow();
+    assertThat(board.getName()).isEqualTo(longestName);
   }
 
   @Test

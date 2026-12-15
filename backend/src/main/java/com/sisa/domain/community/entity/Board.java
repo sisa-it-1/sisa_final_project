@@ -19,6 +19,8 @@ import org.hibernate.type.SqlTypes;
 @Getter
 public class Board extends BaseTimeEntity {
 
+  private static final int MAX_NAME_LENGTH = 100;
+
   /** JPA が使う空のコンストラクタ。外からは使わない。 */
   protected Board() {}
 
@@ -61,9 +63,13 @@ public class Board extends BaseTimeEntity {
     if (name == null || name.isBlank()) {
       throw new IllegalArgumentException("Board name cannot be empty");
     }
+    String stripped = name.strip();
+    if (stripped.length() > MAX_NAME_LENGTH) {
+      throw new IllegalArgumentException("Board name is too long");
+    }
     this.tenantId = tenantId;
     this.branchId = branchId;
     this.scope = scope;
-    this.name = name.strip();
+    this.name = stripped;
   }
 }
