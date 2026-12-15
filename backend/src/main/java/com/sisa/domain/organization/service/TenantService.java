@@ -31,9 +31,13 @@ public class TenantService {
   public Tenant create(Long userId, String name) {
     User creator =
         userRepository
-            .findById(userId)
+            .findByIdForUpdate(userId)
             .filter(User::isActive)
             .orElseThrow(() -> new BusinessException(OrganizationErrorCode.FORBIDDEN));
+
+    if (!tenantMembershipRepository.findActiveByUserId(creator.getId()).isEmpty()) {
+      throw new BusinessException(OrganizationErrorCode.FORBIDDEN);
+    }
 
     Tenant tenant = tenantRepository.save(Tenant.create(name));
 

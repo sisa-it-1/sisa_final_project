@@ -22,6 +22,9 @@ import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -82,15 +85,20 @@ class TenantServiceIntegrationTest {
         tenantMembershipRepository.save(
             TenantMembership.join(tenantB.getId(), creator.getId(), TenantRole.MEMBER, joinedAt));
 
-    Tenant endedTenant = tenantService.create(creator.getId(), "所属解除");
+    Tenant endedTenant = tenantRepository.save(Tenant.create("所属解除"));
     TenantMembership endedMembership =
-        tenantMembershipRepository
-            .findByTenantIdAndUserId(endedTenant.getId(), creator.getId())
-            .orElseThrow();
+        tenantMembershipRepository.save(
+            TenantMembership.join(
+                endedTenant.getId(), creator.getId(), TenantRole.MEMBER, joinedAt));
     endedMembership.deactivate(endedMembership.getJoinedAt().plusDays(1));
 
-    Tenant inactiveTenant = tenantService.create(creator.getId(), "無効な会社");
-    tenantService.create(otherUser.getId(), "別の会社");
+    Tenant inactiveTenant = tenantRepository.save(Tenant.create("無効な会社"));
+    tenantMembershipRepository.save(
+        TenantMembership.join(
+            inactiveTenant.getId(), creator.getId(), TenantRole.MEMBER, joinedAt));
+    Tenant otherTenant = tenantRepository.save(Tenant.create("別の会社"));
+    tenantMembershipRepository.save(
+        TenantMembership.join(otherTenant.getId(), otherUser.getId(), TenantRole.MEMBER, joinedAt));
     entityManager.flush();
     jdbcTemplate.update(
         "UPDATE tenants SET status = 'INACTIVE' WHERE id = ?", inactiveTenant.getId());
@@ -218,6 +226,72 @@ class TenantServiceIntegrationTest {
     entityManager.flush();
     entityManager.clear();
     assertThat(tenantRepository.findById(tenant.getId()).orElseThrow().getName()).isEqualTo("A会社");
+  }
+
+  @Test
+  void allowsCreationWhenPreviousCompanyMembershipHasEnded() {
+    User user = createRenameTestUser("former@example.com");
+    Tenant previousTenant = tenantService.create(user.getId(), "以前の会社");
+    TenantMembership membership =
+        tenantMembershipRepository
+            .findByTenantIdAndUserId(previousTenant.getId(), user.getId())
+            .orElseThrow();
+    membership.deactivate(membership.getJoinedAt().plusDays(1));
+    entityManager.flush();
+    entityManager.clear();
+
+    Tenant created = tenantService.create(user.getId(), "新しい会社");
+
+    assertThat(created.getId()).isNotEqualTo(previousTenant.getId());
+    assertThat(tenantMembershipRepository.findActiveByUserId(user.getId()))
+        .extracting(TenantMembership::getTenantId)
+        .containsExactly(created.getId());
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void createsOnlyOneCompanyForConcurrentRequestsByTheSameUser() throws Exception {
+    String suffix = UUID.randomUUID().toString();
+    User user = createRenameTestUser("creator-" + suffix + "@example.com");
+    String firstName = "First " + suffix;
+    String secondName = "Second " + suffix;
+    CountDownLatch start = new CountDownLatch(1);
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var first = executor.submit(() -> createAfterSignal(start, user.getId(), firstName));
+      var second = executor.submit(() -> createAfterSignal(start, user.getId(), secondName));
+      start.countDown();
+
+      assertThat(
+              java.util.List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+      assertThat(tenantMembershipRepository.findActiveByUserId(user.getId())).hasSize(1);
+      assertThat(
+              jdbcTemplate.queryForObject(
+                  "SELECT COUNT(*) FROM tenants WHERE name IN (?, ?)",
+                  Long.class,
+                  firstName,
+                  secondName))
+          .isEqualTo(1L);
+    } finally {
+      jdbcTemplate.update("DELETE FROM tenant_memberships WHERE user_id = ?", user.getId());
+      jdbcTemplate.update("DELETE FROM tenants WHERE name IN (?, ?)", firstName, secondName);
+      userRepository.deleteById(user.getId());
+    }
+  }
+
+  private boolean createAfterSignal(CountDownLatch start, Long userId, String name)
+      throws InterruptedException {
+    if (!start.await(5, TimeUnit.SECONDS)) {
+      throw new IllegalStateException("Company creation test did not start");
+    }
+    try {
+      tenantService.create(userId, name);
+      return true;
+    } catch (BusinessException exception) {
+      assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN);
+      return false;
+    }
   }
 
   @Test
