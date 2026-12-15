@@ -69,6 +69,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
           where r.tenantId = :tenantId
             and r.assignmentId in (:assignmentIds)
             and r.status = :status
+            and r.submittedBy <> :reviewerId
             and not exists (
               select newer.id
               from Report newer
@@ -85,6 +86,7 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
           where r.tenantId = :tenantId
             and r.assignmentId in (:assignmentIds)
             and r.status = :status
+            and r.submittedBy <> :reviewerId
             and not exists (
               select newer.id
               from Report newer
@@ -97,5 +99,6 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
       @Param("tenantId") Long tenantId,
       @Param("assignmentIds") List<Long> assignmentIds,
       @Param("status") ReportStatus status,
+      @Param("reviewerId") Long reviewerId,
       Pageable pageable);
 }
