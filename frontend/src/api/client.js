@@ -1,15 +1,16 @@
 import axios from "axios"
 import { ApiError, normalizeApiError } from "./errors.js"
 
-const policy = {
+const policy = Object.freeze({
   baseURL: "/api",
   timeout: 10000,
   allowAbsoluteUrls: false,
   withXSRFToken: false,
   withCredentials: "same-origin",
   adapter: "fetch",
-  fetchOptions: { mode: "same-origin", redirect: "error" },
-}
+  fetchOptions: Object.freeze({ mode: "same-origin", redirect: "error" }),
+})
+export { policy as transportPolicy }
 const accept = "application/json, application/problem+json"
 const api = axios.create({ ...policy, headers: { Accept: accept } })
 

@@ -7,7 +7,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth"
 
 export default function AccountPage() {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const { user, status } = useAuth()
   const heading = useRef(null)
 
   useEffect(() => {
@@ -32,7 +32,7 @@ export default function AccountPage() {
         <CardContent className="max-sm:px-4">
           <p className="flex items-center gap-2 pb-4 text-sm font-medium text-success">
             <CircleCheck aria-hidden="true" className="size-5 shrink-0" />
-            {t("account.verified")}
+            <span role="status">{t(status === "refreshing" ? "auth.renewing" : "account.verified")}</span>
           </p>
           <dl>
             {fields.map(([label, value]) => (

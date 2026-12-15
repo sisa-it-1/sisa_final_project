@@ -8,7 +8,7 @@ import { FieldError } from "@/components/common/FieldError"
 import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { signup } from "@/features/auth/api/authApi"
+import { useAuth } from "../hooks/useAuth"
 import { setAuthValidationErrors } from "@/features/auth/lib/authFormErrors"
 import { signupSchema } from "@/features/auth/schemas/signupSchema"
 import { PasswordInput } from "./PasswordInput"
@@ -44,6 +44,7 @@ function showSignupError(error, setError) {
 
 export function SignupForm({ onSuccess }) {
   const { t } = useTranslation()
+  const { signup } = useAuth()
   const active = useRef(null)
   const {
     register, handleSubmit, reset, setError, formState: { errors, isSubmitting },

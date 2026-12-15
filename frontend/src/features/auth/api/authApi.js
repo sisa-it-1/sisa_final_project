@@ -26,7 +26,7 @@ const resendResult = z.object({
   status: z.literal("PENDING"),
   verificationDeliveryStatus: z.enum(["SENT", "NOT_CONFIRMED"]),
 })
-const loginResult = z.object({
+const tokenResult = z.object({
   accessToken: text,
   tokenType: z.literal("Bearer"),
   expiresIn: z.number().int().positive(),
@@ -40,11 +40,14 @@ function readResult(response, schema, status, signal) {
   return result.data
 }
 
-async function post(path, body, schema, signal, status = 200) {
-  if (Object.values(body).some(value => typeof value !== "string")) {
+async function post(path, body, schema, signal, status, beforePost) {
+  if (path === "/auth/refresh"
+    ? body !== undefined
+    : Object.values(body).some(value => typeof value !== "string")) {
     throw new ApiError("validation")
   }
   return withCsrfToken(signal, async ({ headerName, token }) => {
+    beforePost?.()
     const response = await api.post(path, body, { headers: { [headerName]: token }, signal })
     return readResult(response, schema, status, signal)
   })
@@ -54,22 +57,30 @@ export function getCsrfToken(signal) {
   return withCsrfToken(signal, csrf => csrf)
 }
 
-export function signup({ email, password, displayName }, signal) {
-  return post("/auth/signup", { email, password, displayName }, signupResult, signal, 201)
+export function signup({ email, password, displayName }, signal, beforePost) {
+  return post("/auth/signup", { email, password, displayName }, signupResult, signal, 201, beforePost)
 }
 
-export function verifyEmail({ email, password, code }, signal) {
-  return post("/auth/verify-email", { email, password, code }, verificationResult, signal)
+export function verifyEmail({ email, password, code }, signal, beforePost) {
+  return post("/auth/verify-email", { email, password, code }, verificationResult, signal, 200, beforePost)
 }
 
-export function resendVerificationCode({ email, password }, signal) {
-  return post("/auth/resend-verification-code", { email, password }, resendResult, signal)
+export function resendVerificationCode({ email, password }, signal, beforePost) {
+  return post("/auth/resend-verification-code", { email, password }, resendResult, signal, 200, beforePost)
 }
 
-export async function login({ email, password }, signal) {
+export async function login({ email, password }, signal, beforePost) {
   const startedAt = Date.now()
-  const result = await post("/auth/login", { email, password }, loginResult, signal)
+  const result = await post("/auth/login", { email, password }, tokenResult, signal, 200, beforePost)
   return { candidate: createAccessToken(result, startedAt), user: result.user }
+}
+
+export async function refresh(signal, beforePost) {
+  const startedAt = Date.now()
+  const result = await post("/auth/refresh", undefined, tokenResult, signal, 200, beforePost)
+  const candidate = createAccessToken(result, startedAt)
+  if (signal?.aborted) throw new ApiError("cancelled")
+  return { candidate, user: result.user }
 }
 
 export async function getMe(token, signal) {

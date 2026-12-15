@@ -1,0 +1,742 @@
+import assert from "node:assert/strict"
+import { after, test } from "node:test"
+
+const origin = "https://app.example.test"
+const NativeRequest = globalThis.Request
+globalThis.Request = class extends NativeRequest {
+  constructor(url, options) {
+    super(typeof url === "string" ? new URL(url, origin) : url, options)
+  }
+}
+after(() => { globalThis.Request = NativeRequest })
+
+const { createCoordinatedAuth } = await import("../src/features/auth/lib/refreshCoordinator.js")
+const key = "tsunagu-work.auth.control"
+const user = { userId: 17, email: "test@example.test", displayName: "Test", status: "ACTIVE" }
+const credentials = { email: user.email, password: "fixture-only" }
+const result = { accessToken: "test.access.value", tokenType: "Bearer", expiresIn: 30, user }
+const csrf = { headerName: "X-XSRF-TOKEN", parameterName: "_csrf", token: "test_csrf" }
+const ready = {
+  version: 1, epoch: crypto.randomUUID(), revision: 2, operation: crypto.randomUUID(),
+  kind: "login", state: "ready",
+}
+let tabId = 0
+
+function fails(promise, kind = "authentication") {
+  return assert.rejects(promise, { name: "ApiError", kind })
+}
+
+function gate() {
+  const entered = Promise.withResolvers()
+  const released = Promise.withResolvers()
+  return {
+    entered: entered.promise, release: released.resolve,
+    pause() {
+      entered.resolve()
+      return released.promise
+    },
+  }
+}
+
+// Model FIFO exclusive grants. Abort only removes requests that are still queued.
+function lockManager() {
+  let tail = Promise.resolve()
+  const queue = []
+  const locks = {
+    held: false, grants: 0,
+    next() {
+      const queued = Promise.withResolvers()
+      queue.push(queued)
+      return queued.promise
+    },
+    request(name, options, work) {
+      assert.equal(name, "tsunagu-work.auth")
+      assert.deepEqual(Object.keys(options).sort(), ["mode", "signal"])
+      assert.equal(options.mode, "exclusive")
+      queue.shift()?.resolve()
+      const { signal } = options
+      const grant = Promise.withResolvers()
+      function cancel() { grant.reject(signal.reason) }
+      if (signal.aborted) cancel()
+      else signal.addEventListener("abort", cancel, { once: true })
+      const run = tail.then(async () => {
+        signal.removeEventListener("abort", cancel)
+        if (signal.aborted) return
+        locks.held = true
+        locks.grants++
+        try {
+          grant.resolve(await work())
+        } catch (error) {
+          grant.reject(error)
+        } finally {
+          locks.held = false
+        }
+      })
+      tail = run
+      return grant.promise
+    },
+  }
+  return locks
+}
+
+function context(t, initial = ready) {
+  const locks = lockManager()
+  const writes = []
+  const messages = []
+  const calls = []
+  const commits = []
+  const env = {
+    locks, calls, writes, messages, commits,
+    raw: initial === null ? null : JSON.stringify(initial),
+    record: () => JSON.parse(env.raw),
+    replies: {},
+  }
+  const storage = {
+    getItem(name) {
+      assert.equal(name, key)
+      if (env.readFailure) throw new Error("Storage denied")
+      return env.raw
+    },
+    setItem(name, value) {
+      assert.equal(locks.held, true)
+      assert.equal(name, key)
+      if (env.writeFailure === JSON.parse(value).state) throw new Error("Quota exceeded")
+      writes.push(JSON.parse(value))
+      env.raw = value
+    },
+  }
+
+  env.tab = async (options = {}) => {
+    // Distinct ESM instances give each tab its own real accessToken.js state.
+    const tokens = await import(`../src/features/auth/lib/accessToken.js?tab=${++tabId}`)
+    let current = null
+    let listener
+    let channel
+    const changes = []
+    const browser = {
+      navigator: { locks }, localStorage: storage, crypto, location: { origin }, isSecureContext: true,
+      addEventListener(type, callback) {
+        assert.equal(type, "storage")
+        listener = callback
+      },
+      removeEventListener(type, callback) {
+        assert.equal(type, "storage")
+        assert.equal(listener, callback)
+        listener = null
+      },
+      BroadcastChannel: class {
+        constructor(name) {
+          assert.equal(name, key)
+          channel = this
+        }
+        postMessage(message) {
+          if (env.sendFailure) throw new Error("Unavailable")
+          messages.push(message)
+        }
+        close() { channel = null }
+      },
+      ...options,
+    }
+    const auth = createCoordinatedAuth({
+      getUser: () => current,
+      onChange(session) {
+        current = session?.user ?? null
+        changes.push(session)
+        if (session) commits.push([locks.held, env.record()?.state])
+      },
+    }, { browser, origin, tokens })
+    t.after(auth.dispose)
+    return {
+      auth, changes, tokens,
+      message: data => channel?.onmessage({ data }),
+      storage: event => listener?.(event),
+      cleaned: () => !listener && !channel,
+    }
+  }
+
+  t.mock.method(globalThis, "fetch", async request => {
+    const path = request.url.slice((origin + "/api/auth/").length)
+    calls.push(path)
+    assert.equal(locks.held, true)
+    assert.ok(request.url === origin + "/api/auth/" + path)
+    assert.equal(request.mode, "same-origin")
+    assert.equal(request.redirect, "error")
+    assert.equal(request.credentials, "same-origin")
+    assert.equal(request.headers.has("Authorization"), path === "me")
+    if (request.method === "POST") assert.ok(request.headers.get(csrf.headerName) === csrf.token)
+    if (path === "refresh") assert.ok(request.body === null)
+    if (["login", "refresh", "me"].includes(path)) assert.equal(env.record().state, "pending")
+    const response = await env.replies[path]?.(request)
+    if (response) return response
+    if (path === "csrf") return Response.json(csrf)
+    if (path === "me") return Response.json(user)
+    if (path === "login" || path === "refresh") return Response.json(result)
+    throw new Error("Unexpected request")
+  })
+  return env
+}
+
+test("explicit bootstrap writes only control IDs and commits after durable verification", async t => {
+  const env = context(t, null)
+  const { auth, tokens } = await env.tab()
+  await fails(auth.request())
+  assert.deepEqual(env.calls, [])
+  await auth.login(credentials)
+  assert.deepEqual(env.calls, ["csrf", "login", "me"])
+  assert.deepEqual(env.commits, [[true, "ready"]])
+  assert.deepEqual(env.messages, ["changed", "changed"])
+  assert.equal(env.writes.length, 2)
+  const [pending, final] = env.writes
+  assert.deepEqual(Object.keys(pending).sort(), Object.keys(ready).sort())
+  assert.deepEqual(pending, { ...ready, revision: 1, epoch: pending.epoch, operation: pending.operation, state: "pending" })
+  assert.match(pending.epoch, /^[0-9a-f-]{36}$/)
+  assert.match(pending.operation, /^[0-9a-f-]{36}$/)
+  assert.notEqual(pending.epoch, pending.operation)
+  assert.deepEqual(final, { ...pending, state: "ready", revision: 2 })
+  assert.ok(tokens.getAccessToken())
+  assert.equal(auth.blocked, false)
+})
+
+test("separate tabs rotate the latest shared cookie serially while local callers share one flight", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const b = await env.tab()
+  const post = gate()
+  const me = gate()
+  let cookie = 0
+  const consumed = new Set()
+  let reused = false
+  async function rotate(wait) {
+    const sent = cookie
+    if (consumed.has(sent)) reused = true
+    consumed.add(sent)
+    if (wait) await wait()
+    cookie++
+  }
+  // Negative control: overlapping dispatch reads the same cookie twice.
+  const delay = gate()
+  const old = rotate(delay.pause)
+  await rotate()
+  delay.release()
+  await old
+  assert.ok(reused)
+  cookie = 0
+  consumed.clear()
+  reused = false
+
+  env.replies.refresh = async () => {
+    await rotate(cookie === 0 ? post.pause : null)
+    return Response.json({ ...result, accessToken: "test.access." + cookie })
+  }
+  env.replies.me = async () => { if (cookie === 1) await me.pause() }
+  const callers = [new AbortController(), new AbortController()]
+  const waiting = callers.map(caller => fails(a.auth.request(caller.signal), "cancelled"))
+  await post.entered
+  const queued = env.locks.next()
+  const second = b.auth.request()
+  await queued
+  callers.forEach(caller => caller.abort())
+  await Promise.all(waiting)
+  assert.equal(env.locks.grants, 1)
+  post.release()
+  await me.entered
+  assert.deepEqual(env.calls, ["csrf", "refresh", "me"])
+  assert.equal(env.record().state, "pending")
+  assert.equal(a.tokens.getAccessToken(), null)
+  me.release()
+  await Promise.all([a.auth.whenSettled(), second])
+  assert.equal(reused, false)
+  assert.deepEqual([...consumed], [0, 1])
+  assert.equal(env.record().epoch, ready.epoch)
+  assert.equal(env.record().revision, 6)
+  assert.equal(env.locks.grants, 2)
+  assert.deepEqual(env.commits, [[true, "ready"], [true, "ready"]])
+  assert.ok(a.tokens.getAccessToken().accessToken !== b.tokens.getAccessToken().accessToken)
+})
+
+for (const kind of ["login", "refresh"]) {
+  test(`queued ${kind} cannot consume a replacement login cookie without notifications`, async t => {
+    const env = context(t)
+    const a = await env.tab()
+    const b = await env.tab()
+    const pause = gate()
+    env.replies.login = pause.pause
+    const login = a.auth.login(credentials)
+    await pause.entered
+    const queued = env.locks.next()
+    const stale = fails(kind === "login" ? b.auth.login(credentials) : b.auth.request(), "cancelled")
+    await queued
+    pause.release()
+    await Promise.all([login, stale])
+    assert.notEqual(env.record().epoch, ready.epoch)
+    assert.deepEqual(env.calls, ["csrf", "login", "me"])
+    assert.equal(b.tokens.getAccessToken(), null)
+    assert.ok(a.tokens.getAccessToken())
+  })
+}
+
+test("login waits for refresh confirmation, and cannot be committed directly or reentrantly", async t => {
+  const env = context(t)
+  const { auth } = await env.tab()
+  const second = await env.tab()
+  const me = gate()
+  env.replies.me = me.pause
+  const first = auth.request()
+  await me.entered
+  const queued = env.locks.next()
+  const next = second.auth.login(credentials)
+  await queued
+  assert.throws(() => auth.commitVerifiedLogin(auth.generation, {}, user), { kind: "busy" })
+  await fails(auth.login(credentials), "busy")
+  await fails(auth.getCsrfToken(), "busy")
+  assert.equal(env.locks.grants, 1)
+  me.release()
+  await Promise.all([first, next])
+  assert.deepEqual(env.calls, ["csrf", "refresh", "me", "csrf", "login", "me"])
+  assert.equal(env.locks.grants, 2)
+})
+
+test("all participating CSRF paths hold one lock across acquisition and POST", async t => {
+  const env = context(t, null)
+  const tabs = await Promise.all(Array.from({ length: 4 }, () => env.tab()))
+  const pause = gate()
+  const pending = { ...user, status: "PENDING", verificationDeliveryStatus: "SENT" }
+  env.replies.csrf = pause.pause
+  env.replies.signup = () => Response.json(pending, { status: 201 })
+  env.replies["resend-verification-code"] = () => Response.json(pending)
+  env.replies["verify-email"] = () => Response.json({ ...user, emailVerifiedAt: "2026-12-15T00:00:00" })
+  const signup = tabs[0].auth.signup({ ...credentials, displayName: "Test" })
+  await pause.entered
+  const other = [
+    tabs[1].auth.verifyEmail({ ...credentials, code: "123456" }),
+    tabs[2].auth.resendVerificationCode(credentials),
+    tabs[3].auth.getCsrfToken(),
+  ]
+  await fails(tabs[0].auth.getCsrfToken(), "busy")
+  assert.deepEqual(env.calls, ["csrf"])
+  pause.release()
+  await Promise.all([signup, ...other])
+  assert.deepEqual(env.calls, ["csrf", "signup", "csrf", "verify-email", "csrf", "resend-verification-code", "csrf"])
+  assert.equal(env.locks.grants, 4)
+  assert.deepEqual(env.writes, [])
+})
+
+for (const action of ["login", "refresh", "invalidate", "dispose", "csrf"]) {
+  test(`${action} cancellation while queued prevents dispatch`, async t => {
+    const env = context(t)
+    const holder = await env.tab()
+    const { auth } = await env.tab()
+    const pause = gate()
+    env.replies.csrf = pause.pause
+    const first = holder.auth.getCsrfToken()
+    await pause.entered
+    const queued = env.locks.next()
+    const caller = new AbortController()
+    const waiting = action === "login" ? auth.login(credentials, caller.signal) :
+      action === "csrf" ? auth.getCsrfToken(caller.signal) : auth.request(caller.signal)
+    await queued
+    if (action === "invalidate") auth.invalidate(auth.generation)
+    else if (action === "dispose") auth.dispose()
+    else caller.abort()
+    await fails(waiting, "cancelled")
+    await auth.whenSettled()
+    pause.release()
+    await first
+    assert.deepEqual(env.calls, ["csrf"])
+    assert.equal(env.locks.grants, 1)
+    assert.deepEqual(env.writes, [])
+  })
+}
+
+test("a remaining waiter keeps a queued flight alive", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const b = await env.tab()
+  const pause = gate()
+  env.replies.csrf = pause.pause
+  const first = a.auth.getCsrfToken()
+  await pause.entered
+  const queued = env.locks.next()
+  const caller = new AbortController()
+  const waiting = b.auth.request(caller.signal)
+  const remaining = b.auth.request()
+  await queued
+  caller.abort()
+  await fails(waiting, "cancelled")
+  pause.release()
+  await Promise.all([first, remaining])
+  assert.deepEqual(env.calls, ["csrf", "csrf", "refresh", "me"])
+})
+
+for (const phase of ["csrf", "login", "refresh", "me"]) {
+  test(`invalidation during ${phase} keeps the lock until observed settlement`, async t => {
+    const env = context(t)
+    const { auth, tokens } = await env.tab()
+    const pause = gate()
+    env.replies[phase] = pause.pause
+    const caller = new AbortController()
+    const waiting = phase === "login" ? auth.login(credentials, caller.signal) : auth.request()
+    await pause.entered
+    if (phase === "login") caller.abort()
+    else auth.invalidate(auth.generation)
+    assert.equal(env.locks.held, true)
+    assert.equal(env.record().state, "pending")
+    pause.release()
+    await fails(waiting, "cancelled")
+    await auth.whenSettled()
+    assert.equal(env.locks.held, false)
+    assert.equal(env.record().state, "blocked")
+    if (phase === "csrf") assert.deepEqual(env.calls, ["csrf"])
+    assert.equal(tokens.getAccessToken(), null)
+    assert.deepEqual(env.commits, [])
+  })
+}
+
+for (const [name, reply, error] of [
+  ["network", () => { throw new TypeError("Failed to fetch") }, "network"],
+  ["malformed", () => Response.json({ ...result, expiresIn: 0 }), "invalidResponse"],
+  ["internal", () => Response.json({ code: "AUTH_REFRESH_TOKEN_OPERATION_FAILED" }, { status: 500 }), "http"],
+  ["unavailable", () => Response.json({ code: "AUTH_REFRESH_TOKEN_UNAVAILABLE" }, { status: 503 }), "http"],
+]) {
+  test(`${name} after dispatch remains uncertain across reload and explicit login`, async t => {
+    const env = context(t)
+    env.replies.refresh = reply
+    const a = await env.tab()
+    await fails(a.auth.request(), error)
+    assert.equal(env.record().state, "uncertain")
+    a.auth.dispose()
+    const b = await env.tab()
+    await fails(b.auth.request())
+    await fails(b.auth.login(credentials))
+    assert.throws(() => b.auth.commitVerifiedLogin(b.auth.generation, {}, user), { kind: "busy" })
+    assert.equal(env.record().state, "uncertain")
+    assert.deepEqual(env.calls, ["csrf", "refresh"])
+    assert.equal(env.locks.held, false)
+  })
+}
+
+test("a login timeout leaves an uncertainty barrier even when the caller has cancelled", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const env = context(t, null)
+  const { auth } = await env.tab()
+  const caller = new AbortController()
+  env.replies.login = request => new Promise((resolve, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true })
+    caller.abort()
+    assert.equal(request.signal.aborted, false)
+    t.mock.timers.tick(10000)
+  })
+  await fails(auth.login(credentials, caller.signal), "timeout")
+  assert.equal(env.record().state, "uncertain")
+  await fails(auth.login(credentials))
+  assert.deepEqual(env.calls, ["csrf", "login"])
+})
+
+for (const [status, code] of [
+  [401, "AUTH_REFRESH_TOKEN_INVALID"],
+  [403, "SECURITY_ACCESS_DENIED"],
+  [429, "AUTH_RATE_LIMIT_EXCEEDED"],
+  [503, "AUTH_RATE_LIMIT_UNAVAILABLE"],
+]) {
+  test(`${code} blocks automatic refresh until a verified login`, async t => {
+    const env = context(t)
+    env.replies.refresh = () => Response.json({ code }, { status, headers: { "Retry-After": "15" } })
+    const { auth } = await env.tab()
+    await assert.rejects(auth.request(), { status, code, retryAfterSeconds: status === 429 ? 15 : null })
+    assert.equal(env.record().state, "blocked")
+    const another = await env.tab()
+    await fails(another.auth.request())
+    await another.auth.login(credentials)
+    assert.equal(env.record().state, "ready")
+    assert.notEqual(env.record().epoch, ready.epoch)
+    assert.deepEqual(env.calls, ["csrf", "refresh", "csrf", "login", "me"])
+  })
+}
+
+for (const phase of ["identity", "email", "expiry", "confirmation"]) {
+  test(`${phase} failure after a completed response never commits`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 })
+    const env = context(t)
+    const { auth, tokens } = await env.tab()
+    env.replies.me = () => {
+      if (phase === "identity") return Response.json({ ...user, userId: 18 })
+      if (phase === "expiry") t.mock.timers.tick(30000)
+      if (phase === "confirmation") throw new TypeError("Failed to fetch")
+    }
+    const pending = phase === "email" ? auth.login({ ...credentials, email: "other@example.test" }) : auth.request()
+    await fails(pending, phase === "confirmation" ? "network" : phase === "expiry" ? "authentication" : "invalidResponse")
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(env.record().state, "blocked")
+    assert.deepEqual(env.commits, [])
+    assert.equal(env.calls.length, 3)
+  })
+}
+
+test("simulated abandoned pending record is never recovered by lock acquisition or login", async t => {
+  const env = context(t, { ...ready, revision: 3, kind: "refresh", state: "pending" })
+  const a = await env.tab()
+  await fails(a.auth.login(credentials))
+  assert.equal(env.record().state, "uncertain")
+  const b = await env.tab()
+  await fails(b.auth.request())
+  await fails(b.auth.login(credentials))
+  assert.deepEqual(env.calls, [])
+})
+
+for (const [name, record] of [
+  ["malformed JSON", "{"],
+  ["unsupported version", JSON.stringify({ ...ready, version: 2 })],
+  ["extra field", JSON.stringify({ ...ready, extra: true })],
+  ["invalid epoch", JSON.stringify({ ...ready, epoch: "unknown" })],
+  ["unsafe revision", JSON.stringify({ ...ready, revision: 2 ** 53 })],
+  ["invalid state", JSON.stringify({ ...ready, state: "ok" })],
+]) {
+  test(`${name} prevents controller initialization`, async t => {
+    const env = context(t)
+    env.raw = record
+    await fails(env.tab())
+    assert.deepEqual(env.writes, [])
+    assert.deepEqual(env.calls, [])
+  })
+}
+
+for (const phase of ["read", "pending", "ready"]) {
+  test(`storage failure at ${phase} fails closed`, async t => {
+    const env = context(t)
+    const { auth, tokens } = await env.tab()
+    if (phase === "read") env.readFailure = true
+    else env.writeFailure = phase
+    await fails(auth.request())
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(auth.blocked, true)
+    assert.deepEqual(env.calls, phase === "ready" ? ["csrf", "refresh", "me"] : [])
+    assert.deepEqual(env.commits, [])
+    if (phase === "ready") {
+      assert.equal(env.record().state, "pending")
+      const b = await env.tab()
+      await fails(b.auth.request())
+      assert.equal(env.record().state, "uncertain")
+    }
+  })
+}
+
+for (const value of [null, JSON.stringify({ ...ready, revision: 1 }), JSON.stringify({ ...ready, epoch: crypto.randomUUID() })]) {
+  test(`observed record deletion or replacement (${value === null ? "missing" : JSON.parse(value).revision})`, async t => {
+    const env = context(t)
+    const { auth, tokens, storage } = await env.tab()
+    await auth.request()
+    env.raw = value
+    storage({ key: null })
+    assert.equal(tokens.getAccessToken(), null)
+    await fails(auth.login(credentials))
+    assert.equal(env.calls.length, 3)
+  })
+}
+
+test("advisory notifications re-read current state, never adopt an account or dispatch", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const b = await env.tab()
+  await a.auth.request()
+  const before = a.auth.generation
+  await b.auth.login(credentials)
+  a.message({ state: "ready" })
+  a.storage({ key: "unrelated" })
+  assert.equal(a.auth.generation, before)
+  a.message("changed")
+  assert.equal(a.tokens.getAccessToken(), null)
+  assert.equal(a.auth.generation, before + 1)
+  a.message("changed")
+  a.storage({ key, newValue: JSON.stringify(ready) })
+  assert.equal(a.auth.generation, before + 1)
+  await fails(a.auth.request())
+  assert.equal(env.calls.length, 6)
+  assert.ok(b.tokens.getAccessToken())
+  b.message("changed")
+  assert.equal(b.auth.blocked, false)
+  await a.auth.login(credentials)
+  a.storage({ key, newValue: null })
+  a.message("changed")
+  assert.ok(a.tokens.getAccessToken())
+  assert.equal(env.calls.length, 9)
+  a.auth.dispose()
+  a.auth.dispose()
+  assert.ok(a.cleaned())
+  await fails(a.auth.request(), "cancelled")
+})
+
+for (const mode of ["unavailable", "constructor throws", "send throws"]) {
+  test(`storage events invalidate even when BroadcastChannel is ${mode}`, async t => {
+    const env = context(t)
+    const options = mode === "unavailable" ? { BroadcastChannel: undefined } : {}
+    if (mode === "constructor throws") {
+      options.BroadcastChannel = class { constructor() { throw new Error("Unavailable") } }
+    }
+    env.sendFailure = mode === "send throws"
+    const a = await env.tab(options)
+    const b = await env.tab(options)
+    await a.auth.request()
+    await b.auth.login(credentials)
+    a.storage({ key })
+    assert.equal(a.tokens.getAccessToken(), null)
+    assert.equal(a.auth.blocked, true)
+    assert.equal(env.record().state, "ready")
+    assert.deepEqual(env.messages, [])
+    assert.deepEqual(env.commits, [[true, "ready"], [true, "ready"]])
+    assert.equal(env.locks.held, false)
+  })
+}
+
+test("a missed change is caught on reconciliation, and same-epoch rotation leaves other sessions intact", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const b = await env.tab()
+  await a.auth.request()
+  const local = a.tokens.getAccessToken()
+  await b.auth.request()
+  a.message("changed")
+  assert.ok(a.tokens.getAccessToken() === local)
+  await b.auth.login(credentials)
+  a.auth.reconcile()
+  assert.equal(a.tokens.getAccessToken(), null)
+  assert.equal(a.auth.blocked, true)
+})
+
+for (const [name, options] of [
+  ["different port", { location: { origin: origin + ":5174" } }],
+  ["insecure context", { isSecureContext: false }],
+  ["no Web Locks", { navigator: {} }],
+  ["no storage", { localStorage: null }],
+  ["no secure UUIDs", { crypto: {} }],
+  ["no storage events", { addEventListener: undefined }],
+]) {
+  test(`${name} fails closed`, async t => {
+    const env = context(t)
+    await fails(env.tab(options))
+    assert.deepEqual(env.calls, [])
+    assert.deepEqual(env.writes, [])
+  })
+}
+
+test("explicit login failure is recoverable without adopting the previous account", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const b = await env.tab()
+  await a.auth.request()
+  env.replies.login = () => Response.json({ code: "AUTH_LOGIN_FAILED" }, { status: 401 })
+  await assert.rejects(b.auth.login(credentials), { code: "AUTH_LOGIN_FAILED", status: 401 })
+  assert.equal(env.record().state, "blocked")
+  a.message("changed")
+  assert.equal(a.tokens.getAccessToken(), null)
+  delete env.replies.login
+  await b.auth.login(credentials)
+  assert.ok(b.tokens.getAccessToken())
+  assert.equal(env.record().state, "ready")
+})
+
+test("an established tab rejects a different identity even when Refresh and Me agree", async t => {
+  const env = context(t)
+  const { auth, tokens } = await env.tab()
+  await auth.request()
+  const different = { ...user, userId: 22 }
+  env.replies.refresh = () => Response.json({ ...result, user: different })
+  env.replies.me = () => Response.json(different)
+  await fails(auth.request(), "invalidResponse")
+  assert.equal(tokens.getAccessToken(), null)
+  assert.equal(env.record().state, "blocked")
+})
+
+test("a disposed owner observes late failure without clearing a replacement tab's verified token", async t => {
+  const env = context(t)
+  const a = await env.tab()
+  const pause = gate()
+  env.replies.refresh = pause.pause
+  const old = a.auth.request()
+  await pause.entered
+  a.auth.dispose()
+  assert.ok(a.cleaned())
+  pause.release()
+  await fails(old, "cancelled")
+  const b = await env.tab()
+  await b.auth.login(credentials)
+  a.message("changed")
+  a.storage({ key })
+  assert.ok(b.tokens.getAccessToken())
+  assert.equal(env.record().state, "ready")
+})
+
+test("a changed pending record cannot be overwritten after confirmation", async t => {
+  const env = context(t)
+  const { auth, tokens } = await env.tab()
+  const pause = gate()
+  env.replies.me = pause.pause
+  const waiting = auth.request()
+  await pause.entered
+  const replacement = JSON.stringify({ ...ready, revision: 5, epoch: crypto.randomUUID() })
+  env.raw = replacement
+  pause.release()
+  await fails(waiting)
+  assert.equal(env.raw, replacement)
+  assert.equal(tokens.getAccessToken(), null)
+  assert.equal(auth.blocked, true)
+})
+
+test("a conflicting storage event during CSRF cannot rebase the pending operation", async t => {
+  const env = context(t)
+  const tab = await env.tab()
+  const pause = gate()
+  env.replies.csrf = pause.pause
+  const waiting = tab.auth.request()
+  await pause.entered
+  const replacement = JSON.stringify({ ...ready, revision: 6, kind: "refresh", operation: crypto.randomUUID() })
+  env.raw = replacement
+  tab.storage({ key })
+  pause.release()
+  await fails(waiting, "cancelled")
+  assert.equal(env.raw, replacement)
+  assert.deepEqual(env.calls, ["csrf"])
+  assert.equal(tab.auth.blocked, true)
+})
+
+test("a CSRF participant discovering an abandoned rotation invalidates its local token", async t => {
+  const env = context(t)
+  const tab = await env.tab()
+  await tab.auth.request()
+  env.raw = JSON.stringify({ ...env.record(), revision: 5, operation: crypto.randomUUID(), state: "pending" })
+  await fails(tab.auth.getCsrfToken())
+  assert.equal(env.record().state, "uncertain")
+  assert.equal(tab.tokens.getAccessToken(), null)
+  assert.equal(env.calls.length, 3)
+})
+
+test("a lock request rejection cannot fall back to unlocked dispatch", async t => {
+  const env = context(t)
+  const { auth } = await env.tab({ navigator: { locks: { request() { throw new Error("Unavailable") } } } })
+  await fails(auth.request(), "unknown")
+  assert.equal(auth.blocked, true)
+  assert.deepEqual(env.calls, [])
+  assert.deepEqual(env.writes, [])
+})
+
+test("unsuccessful CSRF acquisition never dispatches login or leaves uncertain rotation", async t => {
+  const env = context(t, null)
+  env.replies.csrf = () => Response.json({ ...csrf, headerName: "Authorization" })
+  const { auth } = await env.tab()
+  await fails(auth.login(credentials), "invalidResponse")
+  assert.equal(env.record().state, "blocked")
+  assert.deepEqual(env.calls, ["csrf"])
+})
+
+test("metadata write failure during an uncertain outcome preserves the original error and pending barrier", async t => {
+  const env = context(t)
+  env.writeFailure = "uncertain"
+  env.replies.refresh = () => { throw new TypeError("Failed to fetch") }
+  const tab = await env.tab()
+  await fails(tab.auth.request(), "network")
+  assert.equal(env.record().state, "pending")
+  env.writeFailure = null
+  const next = await env.tab()
+  await fails(next.auth.login(credentials))
+  assert.equal(env.record().state, "uncertain")
+  assert.deepEqual(env.calls, ["csrf", "refresh"])
+})
