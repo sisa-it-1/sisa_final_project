@@ -1,0 +1,243 @@
+import { z } from "zod"
+import { ApiError, normalizeApiError } from "../../../api/errors.js"
+
+const key = "tsunagu-work.auth.control"
+const lockName = "tsunagu-work.auth"
+const schema = z.strictObject({
+  version: z.literal(1),
+  epoch: z.uuidv4(),
+  revision: z.number().int().positive(),
+  operation: z.uuidv4(),
+  kind: z.enum(["login", "refresh", "logout"]),
+  state: z.enum(["pending", "ready", "blocked", "uncertain"]),
+}).refine(record => record.operation !== record.epoch &&
+  (record.kind !== "logout" || record.state !== "ready"))
+
+function follows(previous, next) {
+  if (!previous) return true
+  if (!next || next.revision < previous.revision) return false
+  if (next.revision === previous.revision) return JSON.stringify(next) === JSON.stringify(previous)
+  if (previous.state === "uncertain") return false
+  if (next.epoch !== previous.epoch) return next.operation !== previous.operation
+  if (previous.state === "blocked") return false
+  if (next.operation === previous.operation) {
+    return next.kind === previous.kind && next.state !== "pending" &&
+      (previous.state === "pending" || (previous.state === "ready" && next.state === "blocked"))
+  }
+  // Intermediate same-session rotations can be missed. Login always changes epoch.
+  return next.kind === "refresh"
+}
+
+function denied() {
+  return new ApiError("authentication")
+}
+
+// Only recognized, completed rejections are recoverable after dispatch.
+// In particular, a generic 5xx or a client timeout says nothing about rotation.
+function knownRejection({ status, code }, kind) {
+  return (status === 401 && kind === "login" && code === "AUTH_LOGIN_FAILED") ||
+    (status === 401 && kind === "refresh" && code === "AUTH_REFRESH_TOKEN_INVALID") ||
+    (status === 400 && kind === "login" && code === "COMMON_VALIDATION_FAILED") ||
+    (status === 403 && code === "SECURITY_ACCESS_DENIED") ||
+    (status === 429 && code === "AUTH_RATE_LIMIT_EXCEEDED") ||
+    (status === 503 && code === "AUTH_RATE_LIMIT_UNAVAILABLE")
+}
+
+export function createAuthSessionControl({ browser, origin }, invalidate) {
+  const locks = browser.navigator?.locks
+  const storage = browser.localStorage
+  if (!origin || origin === "null" || browser.location?.origin !== origin ||
+    !browser.isSecureContext || typeof locks?.request !== "function" ||
+    typeof storage?.setItem !== "function" || typeof browser.crypto?.randomUUID !== "function" ||
+    typeof browser.addEventListener !== "function" || typeof browser.removeEventListener !== "function"
+  ) throw denied()
+
+  let channel
+  let closed = false
+  let broken = false
+  let busy = false
+  let holding = false
+  let seen = null
+
+  function read() {
+    if (broken) throw denied()
+    try {
+      const raw = storage.getItem(key)
+      const next = raw === null ? null : schema.parse(JSON.parse(raw))
+      if (!follows(seen, next)) throw denied()
+      return next
+    } catch {
+      broken = true
+      throw denied()
+    }
+  }
+
+  // Observations never authorize a mutation. Only the lock holder can do that.
+  function observe() {
+    const next = read()
+    if (next?.revision !== seen?.revision) {
+      const previous = seen
+      seen = next
+      if (next.epoch !== previous?.epoch || next.state === "blocked" || next.state === "uncertain") {
+        invalidate()
+      }
+    }
+    return seen
+  }
+
+  function reconcile() {
+    if (closed || broken) return
+    try {
+      // Never rebase a transaction on another writer's record.
+      if (holding) unchanged()
+      else observe()
+    } catch {
+      invalidate()
+    }
+  }
+
+  function onStorage(event) {
+    if (event.key === key || event.key === null) reconcile()
+  }
+
+  seen = read()
+  browser.addEventListener("storage", onStorage)
+  try {
+    channel = new browser.BroadcastChannel(key)
+    channel.onmessage = event => {
+      if (event.data === "changed") reconcile()
+    }
+  } catch {
+    // Storage events and mandatory lock-time reads remain available.
+    channel = null
+  }
+
+  function unchanged() {
+    if (read()?.revision !== seen?.revision) {
+      broken = true
+      throw denied()
+    }
+  }
+
+  // All writes and their read-back checks run inside the exclusive lock.
+  function write(record) {
+    unchanged()
+    try {
+      const value = JSON.stringify(schema.parse(record))
+      storage.setItem(key, value)
+      if (storage.getItem(key) !== value) throw denied()
+      seen = record
+    } catch {
+      broken = true
+      throw denied()
+    }
+    try {
+      channel?.postMessage("changed")
+    } catch {
+      // A failed advisory notification cannot change the transaction outcome.
+    }
+  }
+
+  async function perform(kind, signal, work, fail, expected) {
+    const check = () => {
+      if (closed || signal?.aborted) throw new ApiError("cancelled")
+      if (broken) throw denied()
+    }
+    let pending
+    let dispatched = false
+    let received = false
+    try {
+      check()
+      const current = observe()
+      if (current?.state === "pending") {
+        // A previous holder left without completing its mutation.
+        write({ ...current, state: "uncertain", revision: current.revision + 1 })
+        throw denied()
+      }
+      check()
+      if (current?.epoch !== expected?.epoch ||
+        (expected?.state === "pending" && expected.kind === "login")) {
+        throw new ApiError("cancelled")
+      }
+      if (current?.state === "uncertain" || (kind === "refresh" && current?.state !== "ready")) {
+        throw denied()
+      }
+
+      const beforePost = () => {
+        check()
+        unchanged()
+        dispatched = true
+      }
+      if (kind === "csrf") {
+        const result = await work({ beforePost })
+        check()
+        unchanged()
+        return result
+      }
+
+      pending = {
+        version: 1,
+        epoch: kind === "refresh" ? current.epoch : browser.crypto.randomUUID(),
+        revision: (current?.revision ?? 0) + 1,
+        operation: browser.crypto.randomUUID(),
+        kind, state: "pending",
+      }
+      write(pending)
+      const commit = await work({ beforePost, received() { received = true } })
+      check()
+      if (!received || !dispatched || seen !== pending) throw denied()
+      write({ ...pending, state: kind === "logout" ? "blocked" : "ready", revision: pending.revision + 1 })
+      check()
+      return commit()
+    } catch (error) {
+      const failure = normalizeApiError(error)
+      if (pending && !broken && seen?.operation === pending.operation) {
+        const unknown = dispatched && !received && !knownRejection(failure, kind)
+        try {
+          write({ ...pending, state: unknown ? "uncertain" : "blocked", revision: seen.revision + 1 })
+        } catch {
+          // Keep the original error. Never retry a failed persistence operation.
+        }
+      }
+      if (kind !== "csrf" || broken || seen?.state === "uncertain") fail()
+      throw failure
+    }
+  }
+
+  async function run(kind, signal, work, fail) {
+    if (closed || signal?.aborted) throw new ApiError("cancelled")
+    if (busy) throw new ApiError("busy")
+    busy = true
+    const expected = seen
+    let acquired = false
+    try {
+      return await locks.request(lockName, { mode: "exclusive", signal }, async () => {
+        acquired = true
+        holding = true
+        try {
+          return await perform(kind, signal, work, fail, expected)
+        } finally {
+          holding = false
+        }
+      })
+    } catch (error) {
+      if (!acquired && signal?.aborted) throw new ApiError("cancelled")
+      if (!acquired) fail()
+      throw normalizeApiError(error)
+    } finally {
+      busy = false
+    }
+  }
+
+  function dispose() {
+    if (closed) return
+    closed = true
+    browser.removeEventListener("storage", onStorage)
+    if (channel) {
+      channel.onmessage = null
+      channel.close()
+    }
+  }
+
+  return { run, reconcile, dispose }
+}
