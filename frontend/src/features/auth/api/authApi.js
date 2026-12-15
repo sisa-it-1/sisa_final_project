@@ -26,7 +26,7 @@ const resendResult = z.object({
   status: z.literal("PENDING"),
   verificationDeliveryStatus: z.enum(["SENT", "NOT_CONFIRMED"]),
 })
-const loginResult = z.object({
+const tokenResult = z.object({
   accessToken: text,
   tokenType: z.literal("Bearer"),
   expiresIn: z.number().int().positive(),
@@ -41,7 +41,9 @@ function readResult(response, schema, status, signal) {
 }
 
 async function post(path, body, schema, signal, status = 200) {
-  if (Object.values(body).some(value => typeof value !== "string")) {
+  if (path === "/auth/refresh"
+    ? body !== undefined
+    : Object.values(body).some(value => typeof value !== "string")) {
     throw new ApiError("validation")
   }
   return withCsrfToken(signal, async ({ headerName, token }) => {
@@ -68,8 +70,16 @@ export function resendVerificationCode({ email, password }, signal) {
 
 export async function login({ email, password }, signal) {
   const startedAt = Date.now()
-  const result = await post("/auth/login", { email, password }, loginResult, signal)
+  const result = await post("/auth/login", { email, password }, tokenResult, signal)
   return { candidate: createAccessToken(result, startedAt), user: result.user }
+}
+
+export async function refresh(signal) {
+  const startedAt = Date.now()
+  const result = await post("/auth/refresh", undefined, tokenResult, signal)
+  const candidate = createAccessToken(result, startedAt)
+  if (signal?.aborted) throw new ApiError("cancelled")
+  return { candidate, user: result.user }
 }
 
 export async function getMe(token, signal) {
