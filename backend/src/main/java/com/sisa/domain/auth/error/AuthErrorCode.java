@@ -67,7 +67,27 @@ public enum AuthErrorCode implements ErrorCode {
   ACCESS_TOKEN_VALIDATION_FAILED(
       HttpStatus.INTERNAL_SERVER_ERROR,
       "AUTH_ACCESS_TOKEN_VALIDATION_FAILED",
-      "Access token validation failed.");
+      "Access token validation failed."),
+
+  REFRESH_TOKEN_INVALID(
+      HttpStatus.UNAUTHORIZED,
+      "AUTH_REFRESH_TOKEN_INVALID",
+      "The refresh token is invalid or expired."),
+
+  REFRESH_TOKEN_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "AUTH_REFRESH_TOKEN_UNAVAILABLE",
+      "Refresh token management is temporarily unavailable."),
+
+  REFRESH_TOKEN_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "AUTH_REFRESH_TOKEN_OPERATION_FAILED",
+      "Refresh token operation failed."),
+
+  LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "AUTH_LOGIN_FAILED", "Invalid email or password."),
+
+  LOGIN_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR, "AUTH_LOGIN_OPERATION_FAILED", "Login operation failed.");
 
   private final HttpStatus status;
   private final String code;

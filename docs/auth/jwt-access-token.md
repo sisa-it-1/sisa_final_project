@@ -103,7 +103,7 @@ JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
 
 ```mermaid
 flowchart TD
-    A["呼び出し元（将来のログイン処理）"] --> B["issueAccessToken(userId)"]
+    A["呼び出し元（Localログイン処理等）"] --> B["issueAccessToken(userId)"]
     B --> C["正の会員IDを検証"]
     C --> D["UTC時刻を秒単位に正規化・expとUUIDを設定"]
     D --> E["JwtEncoder / HS256"]
@@ -162,7 +162,7 @@ DecoderがJWT形式および署名を検証する。Headerのalg・typ、Issuer�
 
 null・空白および `BadJwtException`（Claim検証失敗を含む）は401相当とし、それ以外の想定外のRuntimeExceptionは500相当のBusinessExceptionに変換する。ライブラリの例外分類に従うため、内部原因の完全な識別を保証するものではない。
 
-検証時の例外の原文・Causeを外部へ伝播せず、内部エラーログは例外クラス名のみを記録する。詳細な障害調査が難しくなるトレードオフがある。JWT認証FilterでのHTTPレスポンス、WWW-Authenticateは後続Issueの対象である。
+検証時の例外の原文・Causeを外部へ伝播せず、内部エラーログは例外クラス名のみを記録する。詳細な障害調査が難しくなるトレードオフがある。JWT認証FilterでのHTTPレスポンス、WWW-AuthenticateはIssue #64で実装済み。
 
 ## 10. テスト設計
 
@@ -223,11 +223,11 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 12. 制約事項・後続課題
 
-- ログイン・Refresh Token管理、Rotation、Reuse Detectionおよびログアウト。
-- JWT認証Filter、会員状態確認、SecurityContextおよびテナント・店舗単位の認可。
+- Refresh Token公開更新APIはIssue #85で実装済み。ログアウトは後続課題。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62、v2 Rotation・Reuse Detection・Family単位の失効はIssue #67で実装済み。Family失効は既発行Access Tokenを即時失効させない。
+- テナント・店舗単位の認可。JWT認証Filter、会員状態確認、SecurityContextはIssue #64で実装済み。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
-- ログイン固有の試行制限、アカウント列挙対策、安全な所有権回復等。
+- ログインの試行制限はIssue #62で実装済み。アカウント列挙への追加対策、安全な所有権回復等。
 - 機密情報のログ検証は対象コンポーネントのテスト範囲に限定される。
 
 必要なセキュリティ対策が完了するまで開発・テスト環境での利用を前提とする。
@@ -235,8 +235,30 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 ## 13. 関連資料
 
 - [会員・認証API設計書](api-design.md)
+- [Refresh Token設計・実装ガイド（v1履歴）](refresh-token.md)
+- [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 - [JWT実装](../../backend/src/main/java/com/sisa/domain/auth/jwt/)
 - [JWT設定](../../backend/src/main/java/com/sisa/domain/auth/config/)
 - [Authテスト](../../backend/src/test/java/com/sisa/domain/auth/)
 - [README](../../README.md)
+
+## 14. Issue #62との連携
+
+Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証FilterはIssue #64で実装済み。第11章はIssue #56時点の計測記録として保持する。
+
+- [Localログイン設計・実装ガイド](local-login.md)
+
+## 15. Issue #64との連携
+
+`JwtTokenProvider.verifyAccessToken` をJWT認証Filterで再利用し、検証後にMySQLの現在の会員状態を確認する。既発行Token自体の即時失効とは区別する。
+
+- [JWT認証設計・実装ガイド](jwt-authentication.md)
+
+<!-- issue64-docs:v1 -->
+
+<!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->

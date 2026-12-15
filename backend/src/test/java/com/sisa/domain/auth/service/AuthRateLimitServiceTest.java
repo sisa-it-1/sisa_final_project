@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.IpOnlyEndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
@@ -61,6 +62,13 @@ class AuthRateLimitServiceTest {
       new EndpointPolicy(
           new LimitPolicy(20, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(10)));
 
+  private static final EndpointPolicy LOGIN_POLICY =
+      new EndpointPolicy(
+          new LimitPolicy(30, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(5)));
+
+  private static final IpOnlyEndpointPolicy REFRESH_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
   @Mock private AuthRateLimitRepository repository;
 
   private RateLimitIdentifierHasher hasher;
@@ -72,7 +80,13 @@ class AuthRateLimitServiceTest {
 
     AuthRateLimitProperties properties =
         new AuthRateLimitProperties(
-            SECRET, List.of(), SIGNUP_POLICY, VERIFY_EMAIL_POLICY, RESEND_POLICY);
+            SECRET,
+            List.of(),
+            SIGNUP_POLICY,
+            VERIFY_EMAIL_POLICY,
+            RESEND_POLICY,
+            LOGIN_POLICY,
+            REFRESH_POLICY);
 
     hasher = new RateLimitIdentifierHasher(properties);
 
@@ -248,7 +262,10 @@ class AuthRateLimitServiceTest {
         Arguments.of(
             AuthRateLimitEndpoint.RESEND_VERIFICATION_CODE,
             RateLimitScope.EMAIL,
-            RESEND_POLICY.email()));
+            RESEND_POLICY.email()),
+        Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.IP, LOGIN_POLICY.ip()),
+        Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, LOGIN_POLICY.email()),
+        Arguments.of(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, REFRESH_POLICY.ip()));
   }
 
   @ParameterizedTest
@@ -275,6 +292,17 @@ class AuthRateLimitServiceTest {
     verify(repository).consume(endpoint, scope, hash, policy);
 
     verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("Refresh APIではメール単位の制限を許可しない")
+  void rejectsEmailRateLimitForRefresh() {
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.REFRESH, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Refresh endpoint supports IP rate limiting only.");
+
+    verifyNoInteractions(repository);
   }
 
   @ParameterizedTest
@@ -404,6 +432,69 @@ class AuthRateLimitServiceTest {
             eq(RateLimitScope.EMAIL),
             anyString(),
             eq(SIGNUP_POLICY.email()));
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("ログイン時のメールアドレスを正規化して制限する")
+  void normalizesLoginEmailForRateLimiting() {
+
+    String normalizedHash = hasher.hash(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, EMAIL);
+
+    when(repository.consume(
+            AuthRateLimitEndpoint.LOGIN,
+            RateLimitScope.EMAIL,
+            normalizedHash,
+            LOGIN_POLICY.email()))
+        .thenReturn(RateLimitResult.permitted());
+
+    service.checkEmail(AuthRateLimitEndpoint.LOGIN, "  USER@EXAMPLE.COM  ");
+
+    verify(repository)
+        .consume(
+            AuthRateLimitEndpoint.LOGIN,
+            RateLimitScope.EMAIL,
+            normalizedHash,
+            LOGIN_POLICY.email());
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @EnumSource(RateLimitScope.class)
+  @DisplayName("ログイン制限のRedis障害時はFail Closedとする")
+  void rejectsLoginWhenRedisIsUnavailable(RateLimitScope scope) {
+
+    String identifier = scope == RateLimitScope.IP ? IP : EMAIL;
+
+    String hash = hasher.hash(AuthRateLimitEndpoint.LOGIN, scope, identifier);
+
+    LimitPolicy policy = scope == RateLimitScope.IP ? LOGIN_POLICY.ip() : LOGIN_POLICY.email();
+
+    when(repository.consume(AuthRateLimitEndpoint.LOGIN, scope, hash, policy))
+        .thenThrow(new RedisConnectionFailureException("Redis unavailable."));
+
+    assertThatThrownBy(
+            () -> {
+              if (scope == RateLimitScope.IP) {
+
+                service.checkIp(AuthRateLimitEndpoint.LOGIN, identifier);
+
+              } else {
+
+                service.checkEmail(AuthRateLimitEndpoint.LOGIN, identifier);
+              }
+            })
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception -> {
+              assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE);
+
+              assertThat(exception.getCause()).isNull();
+            });
+
+    verify(repository).consume(AuthRateLimitEndpoint.LOGIN, scope, hash, policy);
 
     verifyNoMoreInteractions(repository);
   }

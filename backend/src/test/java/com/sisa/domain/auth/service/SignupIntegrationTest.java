@@ -1,17 +1,25 @@
 package com.sisa.domain.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.entity.LocalCredential;
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.domain.auth.jwt.VerifiedAccessToken;
+import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
+import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
+import com.sisa.domain.auth.ratelimit.RateLimitScope;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
+import com.sisa.domain.auth.token.RefreshTokenHasher;
+import com.sisa.domain.auth.token.VerifiedRefreshToken;
 import com.sisa.domain.auth.verification.VerificationCodeHasher;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.entity.UserStatus;
@@ -45,6 +53,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
@@ -55,6 +64,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.GenericContainer;
@@ -70,15 +80,21 @@ import org.testcontainers.utility.DockerImageName;
 class SignupIntegrationTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
+
   private static final String VERIFY_EMAIL_URL = "/api/auth/verify-email";
+
   private static final String RESEND_URL = "/api/auth/resend-verification-code";
+
   private static final String MAILPIT_IMAGE = "ghcr.io/axllent/mailpit:v1.33.1";
 
   private static final int SMTP_PORT = 1025;
+
   private static final int HTTP_PORT = 8025;
 
   private static final String RAW_PASSWORD = "TestPassword123!";
+
   private static final String DISPLAY_NAME = "テストユーザー";
+
   private static final String MAIL_FROM = "no-reply@example.com";
 
   private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
@@ -90,6 +106,18 @@ class SignupIntegrationTest {
   private static final String MAIL_SUBJECT = "【Tsunagu-Work】メールアドレス認証コード";
 
   private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("認証コード：([0-9]{6})");
+
+  private static final String LOGIN_URL = "/api/auth/login";
+
+  private static final String ME_URL = "/api/auth/me";
+
+  private static final String LOGIN_IP = "192.0.2.121";
+
+  private static final String RATE_LIMIT_KEY_PREFIX = "auth:rate-limit:";
+
+  private static final String REFRESH_TOKEN_KEY_PREFIX = "auth:refresh-token:v2:";
+
+  private static final String REFRESH_FAMILY_KEY_PREFIX = "auth:refresh-family:v2:";
 
   private final String email = "signup-integration-" + UUID.randomUUID() + "@example.com";
 
@@ -111,6 +139,18 @@ class SignupIntegrationTest {
   @Autowired
   @Qualifier("signupMailpit") private GenericContainer<?> mailpit;
 
+  @Autowired private JwtTokenProvider jwtTokenProvider;
+
+  @Autowired private RefreshTokenService refreshTokenService;
+
+  @Autowired private RefreshTokenHasher refreshTokenHasher;
+
+  @Autowired private RateLimitIdentifierHasher identifierHasher;
+
+  private String issuedRefreshToken;
+
+  private UUID issuedRefreshFamilyId;
+
   @MockitoSpyBean private PasswordEncoder passwordEncoder;
 
   @MockitoSpyBean private JavaMailSender javaMailSender;
@@ -120,26 +160,62 @@ class SignupIntegrationTest {
 
     try {
 
-      userRepository
-          .findByEmail(email)
-          .ifPresent(
-              user -> {
-                Long userId = user.getId();
+      try {
 
-                redisTemplate.delete(
-                    List.of(
-                        createRedisKey(userId),
-                        COOLDOWN_KEY_PREFIX + userId,
-                        RESEND_COUNT_KEY_PREFIX + userId));
+        if (issuedRefreshToken != null) {
 
-                jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
+          try {
 
-                jdbcTemplate.update("DELETE FROM local_credentials WHERE user_id = ?", userId);
+            refreshTokenService.revokeRefreshToken(issuedRefreshToken);
 
-                jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
-              });
+          } finally {
+
+            redisTemplate.delete(
+                REFRESH_TOKEN_KEY_PREFIX + refreshTokenHasher.hash(issuedRefreshToken));
+
+            if (issuedRefreshFamilyId != null) {
+
+              redisTemplate.delete(REFRESH_FAMILY_KEY_PREFIX + issuedRefreshFamilyId);
+            }
+          }
+        }
+
+        String emailLimitKey =
+            RATE_LIMIT_KEY_PREFIX
+                + "email:login:"
+                + identifierHasher.hash(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, email);
+
+        String ipLimitKey =
+            RATE_LIMIT_KEY_PREFIX
+                + "ip:login:"
+                + identifierHasher.hash(AuthRateLimitEndpoint.LOGIN, RateLimitScope.IP, LOGIN_IP);
+
+        redisTemplate.delete(List.of(emailLimitKey, ipLimitKey));
+
+      } finally {
+
+        userRepository
+            .findByEmail(email)
+            .ifPresent(
+                user -> {
+                  Long userId = user.getId();
+
+                  redisTemplate.delete(
+                      List.of(
+                          createRedisKey(userId),
+                          COOLDOWN_KEY_PREFIX + userId,
+                          RESEND_COUNT_KEY_PREFIX + userId));
+
+                  jdbcTemplate.update("DELETE FROM oauth_accounts WHERE user_id = ?", userId);
+
+                  jdbcTemplate.update("DELETE FROM local_credentials WHERE user_id = ?", userId);
+
+                  jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
+                });
+      }
 
     } finally {
+
       httpClient.close();
     }
   }
@@ -305,7 +381,7 @@ class SignupIntegrationTest {
   }
 
   @Test
-  @DisplayName("会員登録から認証メール受信およびメール認証完了まで正常に実行できる")
+  @DisplayName("会員登録からメール認証およびログインまで正常に実行できる")
   void completesSignupAndEmailVerification() throws Exception {
 
     performSignup(email)
@@ -382,6 +458,19 @@ class SignupIntegrationTest {
     assertThat(countLocalCredentials()).isEqualTo(1L);
 
     assertThat(findReceivedMails()).extracting(ReceivedMail::id).containsExactly(receivedMail.id());
+
+    // メール認証完了後に実際のログイン処理を検証する。
+    assertSuccessfulLogin(userId);
+
+    User loggedInUser = userRepository.findById(userId).orElseThrow();
+
+    assertThat(loggedInUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+    assertThat(loggedInUser.getEmailVerifiedAt()).isEqualTo(originalVerifiedAt);
+
+    assertThat(countUsers()).isEqualTo(1L);
+
+    assertThat(countLocalCredentials()).isEqualTo(1L);
   }
 
   @Test
@@ -504,6 +593,131 @@ class SignupIntegrationTest {
     assertThat(countUsers()).isEqualTo(1L);
 
     assertThat(countLocalCredentials()).isEqualTo(1L);
+  }
+
+  private void assertSuccessfulLogin(long userId) throws Exception {
+
+    String request =
+        """
+        {
+          "email": "%s",
+          "password": "%s"
+        }
+        """
+            .formatted(email, RAW_PASSWORD);
+
+    MvcResult result =
+        mockMvc
+            .perform(
+                post(LOGIN_URL)
+                    .with(
+                        servletRequest -> {
+                          servletRequest.setRemoteAddr(LOGIN_IP);
+
+                          return servletRequest;
+                        })
+                    .with(csrf().asHeader())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(request))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.accessToken").isNotEmpty())
+            .andExpect(jsonPath("$.tokenType").value("Bearer"))
+            .andExpect(jsonPath("$.expiresIn").isNumber())
+            .andExpect(jsonPath("$.user.userId").value(userId))
+            .andExpect(jsonPath("$.user.email").value(email))
+            .andExpect(jsonPath("$.user.displayName").value(DISPLAY_NAME))
+            .andExpect(jsonPath("$.user.status").value("ACTIVE"))
+            .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+            .andReturn();
+
+    String responseJson = result.getResponse().getContentAsString();
+
+    String refreshCookie =
+        result.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream()
+            .filter(value -> value.startsWith("refresh_token="))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Refresh Token Cookie was not issued."));
+
+    String cookieValue = refreshCookie.split(";", 2)[0];
+
+    issuedRefreshToken = cookieValue.substring("refresh_token=".length());
+
+    String accessToken = JsonPath.read(responseJson, "$.accessToken");
+
+    Number expiresIn = JsonPath.read(responseJson, "$.expiresIn");
+
+    assertThat(expiresIn.longValue()).isPositive().isLessThanOrEqualTo(900L);
+
+    assertThat(issuedRefreshToken.matches("[A-Za-z0-9_-]{43}")).isTrue();
+
+    assertThat(responseJson.contains(issuedRefreshToken)).isFalse();
+
+    List<String> cookieAttributes = List.of(refreshCookie.split(";\\s*"));
+
+    assertThat(cookieAttributes.subList(1, cookieAttributes.size()))
+        .contains("HttpOnly", "Secure", "SameSite=Lax", "Path=/api/auth");
+
+    VerifiedAccessToken verifiedAccessToken = jwtTokenProvider.verifyAccessToken(accessToken);
+
+    VerifiedRefreshToken verifiedRefreshToken =
+        refreshTokenService.verifyRefreshToken(issuedRefreshToken);
+
+    issuedRefreshFamilyId = verifiedRefreshToken.familyId();
+
+    assertThat(verifiedAccessToken.userId()).isEqualTo(userId);
+
+    assertThat(verifiedAccessToken.tokenId()).isNotBlank();
+
+    assertThat(verifiedRefreshToken.userId()).isEqualTo(userId);
+
+    assertThat(verifiedRefreshToken.familyId()).isNotNull();
+
+    String tokenHash = refreshTokenHasher.hash(issuedRefreshToken);
+
+    String refreshTokenKey = REFRESH_TOKEN_KEY_PREFIX + tokenHash;
+
+    String familyKey = REFRESH_FAMILY_KEY_PREFIX + issuedRefreshFamilyId;
+
+    assertThat(redisTemplate.hasKey(refreshTokenKey)).isTrue();
+
+    assertThat(redisTemplate.hasKey(familyKey)).isTrue();
+
+    assertThat(redisTemplate.opsForValue().get(familyKey))
+        .isNotNull()
+        .contains("|ACTIVE|")
+        .doesNotContain(issuedRefreshToken);
+
+    // ログインAPIで発行されたAccess Tokenによる認証を検証する。
+    mockMvc
+        .perform(get(ME_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+        .andExpect(jsonPath("$.*", hasSize(4)))
+        .andExpect(jsonPath("$.userId").value(userId))
+        .andExpect(jsonPath("$.email").value(email))
+        .andExpect(jsonPath("$.displayName").value(DISPLAY_NAME))
+        .andExpect(jsonPath("$.status").value("ACTIVE"))
+        .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.passwordHash").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath());
+
+    // Refresh TokenをAccess Tokenとして使用することはできない。
+    mockMvc
+        .perform(get(ME_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + issuedRefreshToken))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+        .andExpect(jsonPath("$.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+
+    // 前のリクエストの認証情報は引き継がれない。
+    mockMvc
+        .perform(get(ME_URL))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
   }
 
   private ResultActions performSignup(String requestedEmail) throws Exception {
@@ -715,6 +929,7 @@ class SignupIntegrationTest {
       List<String> recipients = JsonPath.read(messageJson, "$.To[*].Address");
 
       if (!recipients.contains(email)) {
+
         continue;
       }
 
@@ -751,6 +966,7 @@ class SignupIntegrationTest {
     Matcher matcher = VERIFICATION_CODE_PATTERN.matcher(body);
 
     if (!matcher.find()) {
+
       throw new AssertionError("Verification code was not found in the email.");
     }
 
@@ -758,6 +974,7 @@ class SignupIntegrationTest {
   }
 
   private static String createRedisKey(long userId) {
+
     return REDIS_KEY_PREFIX + userId;
   }
 

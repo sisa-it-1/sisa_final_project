@@ -42,6 +42,7 @@ public class AuthRateLimitService {
   public void checkEmail(AuthRateLimitEndpoint endpoint, String email) {
 
     if (email == null || email.isBlank()) {
+
       throw new IllegalArgumentException("Email must not be blank.");
     }
 
@@ -54,15 +55,10 @@ public class AuthRateLimitService {
       AuthRateLimitEndpoint endpoint, RateLimitScope scope, String normalizedIdentifier) {
 
     Objects.requireNonNull(endpoint, "Endpoint must not be null.");
+
     Objects.requireNonNull(scope, "Scope must not be null.");
 
-    EndpointPolicy endpointPolicy = resolveEndpointPolicy(endpoint);
-
-    LimitPolicy limitPolicy =
-        switch (scope) {
-          case IP -> endpointPolicy.ip();
-          case EMAIL -> endpointPolicy.email();
-        };
+    LimitPolicy limitPolicy = resolveLimitPolicy(endpoint, scope);
 
     String identifierHash = identifierHasher.hash(endpoint, scope, normalizedIdentifier);
 
@@ -74,12 +70,35 @@ public class AuthRateLimitService {
     }
   }
 
-  private EndpointPolicy resolveEndpointPolicy(AuthRateLimitEndpoint endpoint) {
+  private LimitPolicy resolveLimitPolicy(AuthRateLimitEndpoint endpoint, RateLimitScope scope) {
 
     return switch (endpoint) {
-      case SIGNUP -> properties.signup();
-      case VERIFY_EMAIL -> properties.verifyEmail();
-      case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode();
+      case SIGNUP -> resolveEndpointScope(properties.signup(), scope);
+
+      case VERIFY_EMAIL -> resolveEndpointScope(properties.verifyEmail(), scope);
+
+      case RESEND_VERIFICATION_CODE ->
+          resolveEndpointScope(properties.resendVerificationCode(), scope);
+
+      case LOGIN -> resolveEndpointScope(properties.login(), scope);
+
+      case REFRESH -> {
+        if (scope != RateLimitScope.IP) {
+
+          throw new IllegalArgumentException("Refresh endpoint supports IP rate limiting only.");
+        }
+
+        yield properties.refresh().ip();
+      }
+    };
+  }
+
+  private static LimitPolicy resolveEndpointScope(EndpointPolicy policy, RateLimitScope scope) {
+
+    return switch (scope) {
+      case IP -> policy.ip();
+
+      case EMAIL -> policy.email();
     };
   }
 

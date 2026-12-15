@@ -88,6 +88,20 @@ app:
         email:
           max-requests: 5
           window: 10m
+
+      login:
+        ip:
+          max-requests: 30
+          window: 1m
+        email:
+          max-requests: 5
+          window: 5m
+
+      refresh:
+        ip:
+          max-requests: 60
+          window: 1m
+
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}
       issuer: tsunagu-work
@@ -95,6 +109,12 @@ app:
       access-token-ttl: 15m
       clock-skew: 30s
 
+    refresh-token:
+      ttl: 7d
+
+    login:
+      cookie:
+        secure: ${AUTH_REFRESH_COOKIE_SECURE:true}
 management:
   endpoints:
     web:

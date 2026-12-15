@@ -18,7 +18,9 @@ public record AuthRateLimitProperties(
     List<@NotBlank String> trustedProxies,
     @NotNull @Valid EndpointPolicy signup,
     @NotNull @Valid EndpointPolicy verifyEmail,
-    @NotNull @Valid EndpointPolicy resendVerificationCode) {
+    @NotNull @Valid EndpointPolicy resendVerificationCode,
+    @NotNull @Valid EndpointPolicy login,
+    @NotNull @Valid IpOnlyEndpointPolicy refresh) {
 
   private static final int MINIMUM_KEY_LENGTH = 32;
 
@@ -27,30 +29,36 @@ public record AuthRateLimitProperties(
   private static final Duration MAXIMUM_WINDOW = Duration.ofMillis(9_007_199_254_740_991L);
 
   public AuthRateLimitProperties {
+
     trustedProxies = trustedProxies == null ? List.of() : List.copyOf(trustedProxies);
   }
 
   @AssertTrue(
-      message = "Rate limit HMAC secret must be valid Base64 and contain at least 32 bytes.")
+      message = "Rate limit HMAC secret must be valid Base64 " + "and contain at least 32 bytes.")
   public boolean isHmacSecretValid() {
 
     if (hmacSecret == null || hmacSecret.isBlank()) {
+
       return false;
     }
 
     try {
+
       return Base64.getDecoder().decode(hmacSecret).length >= MINIMUM_KEY_LENGTH;
 
     } catch (IllegalArgumentException exception) {
+
       return false;
     }
   }
 
   public record EndpointPolicy(@NotNull @Valid LimitPolicy ip, @NotNull @Valid LimitPolicy email) {}
 
+  public record IpOnlyEndpointPolicy(@NotNull @Valid LimitPolicy ip) {}
+
   public record LimitPolicy(@Min(1) int maxRequests, @NotNull Duration window) {
 
-    @AssertTrue(message = "Rate limit window must be within the supported millisecond range.") public boolean isWindowValid() {
+    @AssertTrue(message = "Rate limit window must be within " + "the supported millisecond range.") public boolean isWindowValid() {
 
       return window == null
           || (window.compareTo(MINIMUM_WINDOW) >= 0
@@ -61,6 +69,7 @@ public record AuthRateLimitProperties(
 
   @Override
   public String toString() {
+
     return "AuthRateLimitProperties[hmacSecret=REDACTED"
         + ", trustedProxies="
         + trustedProxies
@@ -70,6 +79,10 @@ public record AuthRateLimitProperties(
         + verifyEmail
         + ", resendVerificationCode="
         + resendVerificationCode
+        + ", login="
+        + login
+        + ", refresh="
+        + refresh
         + "]";
   }
 }

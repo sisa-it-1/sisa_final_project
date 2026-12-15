@@ -1,0 +1,16 @@
+{
+  "required": "필수 입력 항목입니다.",
+  "email": "올바른 형식의 이메일 주소를 입력해 주세요.",
+  "invalid": "입력값이 올바르지 않습니다.",
+  "minLength": "{{min}}자 이상 입력해 주세요.",
+  "maxLength": "{{max}}자 이내로 입력해 주세요.",
+  "mismatch": "입력한 값이 일치하지 않습니다.",
+  "range": "{{min}} 이상 {{max}} 이하의 숫자를 입력해 주세요.",
+  "displayNameLength": "표시 이름은 100자 이내로 입력해 주세요. 일부 이모지는 2자로 계산됩니다.",
+  "emailLength": "이메일 주소는 254자 이내로 입력해 주세요.",
+  "passwordInvalid": "비밀번호에 사용할 수 없는 문자가 있습니다.",
+  "passwordShort": "유니코드 코드 포인트 기준 8자 이상 입력해 주세요.",
+  "passwordBytes": "UTF-8 기준 72바이트 이내로 입력해 주세요.",
+  "passwordMismatch": "비밀번호가 일치하지 않습니다.",
+  "verificationCode": "0부터 9까지의 숫자 6자리를 입력해 주세요."
+}

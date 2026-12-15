@@ -1,11 +1,12 @@
 package com.sisa.global.security;
 
+import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.domain.auth.service.AuthenticatedUserService;
 import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -22,11 +23,15 @@ import org.springframework.security.web.csrf.CsrfFilter;
 public class SecurityConfig {
 
   private final CustomAuthenticationEntryPoint authenticationEntryPoint;
+
   private final CustomAccessDeniedHandler accessDeniedHandler;
 
   @Bean
   public SecurityFilterChain securityFilterChain(
-      HttpSecurity http, AuthRateLimitFilter authRateLimitFilter) throws Exception {
+      HttpSecurity http,
+      AuthRateLimitFilter authRateLimitFilter,
+      JwtAuthenticationFilter jwtAuthenticationFilter)
+      throws Exception {
 
     http.csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository()))
         .formLogin(AbstractHttpConfigurer::disable)
@@ -41,25 +46,29 @@ public class SecurityConfig {
                     .authenticationEntryPoint(authenticationEntryPoint)
                     .accessDeniedHandler(accessDeniedHandler))
         .addFilterBefore(authRateLimitFilter, CsrfFilter.class)
+        .addFilterAfter(jwtAuthenticationFilter, CsrfFilter.class)
         .authorizeHttpRequests(
             authorize ->
                 authorize
                     .dispatcherTypeMatchers(DispatcherType.ERROR)
                     .permitAll()
-                    .requestMatchers(HttpMethod.GET, "/actuator/health")
-                    .permitAll()
-                    .requestMatchers(HttpMethod.GET, "/api/auth/csrf")
-                    .permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/auth/signup")
-                    .permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/auth/verify-email")
-                    .permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/auth/resend-verification-code")
+                    .requestMatchers(PublicApiEndpoints.MATCHER)
                     .permitAll()
                     .anyRequest()
                     .authenticated());
 
     return http.build();
+  }
+
+  @Bean
+  public JwtAuthenticationFilter jwtAuthenticationFilter(
+      BearerTokenResolver bearerTokenResolver,
+      JwtTokenProvider jwtTokenProvider,
+      AuthenticatedUserService authenticatedUserService,
+      SecurityErrorResponseWriter errorResponseWriter) {
+
+    return new JwtAuthenticationFilter(
+        bearerTokenResolver, jwtTokenProvider, authenticatedUserService, errorResponseWriter);
   }
 
   @Bean
@@ -75,7 +84,20 @@ public class SecurityConfig {
   }
 
   @Bean
+  public FilterRegistrationBean<JwtAuthenticationFilter> jwtAuthenticationFilterRegistration(
+      JwtAuthenticationFilter jwtAuthenticationFilter) {
+
+    FilterRegistrationBean<JwtAuthenticationFilter> registration =
+        new FilterRegistrationBean<>(jwtAuthenticationFilter);
+
+    registration.setEnabled(false);
+
+    return registration;
+  }
+
+  @Bean
   public PasswordEncoder passwordEncoder() {
+
     return PasswordEncoderFactories.createDelegatingPasswordEncoder();
   }
 }

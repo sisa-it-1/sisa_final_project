@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.IpOnlyEndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
 import java.time.Duration;
 import java.util.Base64;
@@ -28,6 +29,9 @@ class RateLimitIdentifierHasherTest {
   private static final EndpointPolicy POLICY =
       new EndpointPolicy(
           new LimitPolicy(10, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(10)));
+
+  private static final IpOnlyEndpointPolicy REFRESH_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
   private RateLimitIdentifierHasher hasher;
 
@@ -171,10 +175,11 @@ class RateLimitIdentifierHasherTest {
         .isInstanceOf(NullPointerException.class);
   }
 
-  private static RateLimitIdentifierHasher createHasher(String secret) {
+  private RateLimitIdentifierHasher createHasher(String secret) {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(secret, List.of(), POLICY, POLICY, POLICY);
+        new AuthRateLimitProperties(
+            secret, List.of(), POLICY, POLICY, POLICY, POLICY, REFRESH_POLICY);
 
     return new RateLimitIdentifierHasher(properties);
   }

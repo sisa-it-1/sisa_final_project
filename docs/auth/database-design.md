@@ -13,7 +13,7 @@
 
 会員の共通情報と認証方式固有の情報を分離し、メールアドレス・パスワード認証およびGoogle OAuth2 / OIDC認証に対応可能なデータ構造を提供する。会員は認証方式に依存しない共通の `users.id` で識別する。
 
-本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。会員登録API、メール送信、メール認証、ログイン、JWT、Redisによるトークン管理、Googleとの通信および所属管理は後続実装の対象である。
+本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。V1の範囲外となる会員登録・メール送信・メール認証・Localログイン・JWT/Redis Token内部基盤は後続Issueで実装済みである。Googleとの通信および所属管理は別途扱う。
 
 ## 2. 基本設計方針
 
@@ -179,9 +179,9 @@ User.normalizeEmail()で前後の空白をstrip()により除去し、Locale.ROO
 - 両方の方式を連携した場合は同じusers.idで認証する。
 - これらの業務ルール、ID Tokenの検証、本人確認および連携の認可は後続Serviceで実装・検証する。V1の制約だけでは保証されない。
 
-### 7.3 一時的な認証データ（後続実装方針）
+### 7.3 一時的な認証データ（実装状況）
 
-メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理し、Rotationを導入する。コードの安全な保存、再発行制限、並行処理、失効処理などの詳細は各機能の設計時に定義する。
+メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理する。Issue #67でv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装済み。MySQLのスキーマ変更はない。公開更新APIはIssue #85で実装済み。MySQLスキーマの追加変更はない。詳細は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照する。
 
 ## 8. JPAマッピング
 
@@ -268,9 +268,9 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 | V1マイグレーション・3テーブル     | 実装済み                |
 | Entity・Repository・JPA Auditing  | 実装済み                |
 | 永続化テスト14件                  | 実装済み・PR #32 CI成功 |
-| メール会員登録API                 | 未実装                  |
-| メール送信・Redis認証コード・再送 | 未実装                  |
-| ログイン・JWT・Refresh Token      | 未実装                  |
+| メール会員登録API | #34で実装済み |
+| メール送信・Redis認証コード・再送 | #37・#39・#43・#48・#52で実装済み |
+| Localログイン・JWT・Refresh Token | #56・#60・#62・#64・#67・#85で実装済み |
 | Google OAuth2 / OIDC・手動連携    | 未実装                  |
 | 組織・店舗所属との連携            | 後続ドメインで実装      |
 
@@ -284,3 +284,13 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 - [LocalCredential永続化テスト](../../backend/src/test/java/com/sisa/domain/auth/repository/LocalCredentialRepositoryTest.java)
 - [OAuthAccount永続化テスト](../../backend/src/test/java/com/sisa/domain/auth/repository/OAuthAccountRepositoryTest.java)
 - [プロジェクトREADME](../../README.md)
+
+Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
+
+<!-- issue64-docs:v1 -->
+
+<!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
