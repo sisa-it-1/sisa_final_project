@@ -75,7 +75,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
       "app.auth.rate-limit.resend-verification-code.ip.max-requests=8",
       "app.auth.rate-limit.resend-verification-code.email.max-requests=6",
       "app.auth.rate-limit.login.ip.max-requests=30",
-      "app.auth.rate-limit.login.email.max-requests=5"
+      "app.auth.rate-limit.login.email.max-requests=5",
+      "app.auth.rate-limit.refresh.ip.max-requests=8"
     })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -163,7 +164,7 @@ class AuthRateLimitIntegrationTest {
   @DisplayName("CSRF検証より先にIP単位のリクエスト制限を適用する")
   void appliesIpRateLimitBeforeCsrf(AuthRateLimitEndpoint endpoint) throws Exception {
 
-    LimitPolicy policy = endpointPolicy(endpoint).ip();
+    LimitPolicy policy = ipPolicy(endpoint);
 
     String key = rateLimitKey(endpoint, RateLimitScope.IP, IP_A);
 
@@ -196,6 +197,7 @@ class AuthRateLimitIntegrationTest {
     assertNoBusinessProcessing();
 
     assertThat(countUsers()).isZero();
+
     assertThat(countCredentials()).isZero();
   }
 
@@ -221,7 +223,10 @@ class AuthRateLimitIntegrationTest {
   }
 
   @ParameterizedTest
-  @EnumSource(AuthRateLimitEndpoint.class)
+  @EnumSource(
+      value = AuthRateLimitEndpoint.class,
+      names = {"REFRESH"},
+      mode = EnumSource.Mode.EXCLUDE)
   @DisplayName("不正なJSONや入力値ではメールアドレス単位の制限を消費しない")
   void skipsEmailRateLimitForInvalidRequests(AuthRateLimitEndpoint endpoint) throws Exception {
 
@@ -885,6 +890,8 @@ class AuthRateLimitIntegrationTest {
           }
           """
               .formatted(requestEmail, password);
+
+      case REFRESH -> "";
     };
   }
 
@@ -957,6 +964,24 @@ class AuthRateLimitIntegrationTest {
       case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode();
 
       case LOGIN -> properties.login();
+
+      case REFRESH ->
+          throw new IllegalArgumentException("Refresh uses an IP-only endpoint policy.");
+    };
+  }
+
+  private LimitPolicy ipPolicy(AuthRateLimitEndpoint endpoint) {
+
+    return switch (endpoint) {
+      case SIGNUP -> properties.signup().ip();
+
+      case VERIFY_EMAIL -> properties.verifyEmail().ip();
+
+      case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode().ip();
+
+      case LOGIN -> properties.login().ip();
+
+      case REFRESH -> properties.refresh().ip();
     };
   }
 

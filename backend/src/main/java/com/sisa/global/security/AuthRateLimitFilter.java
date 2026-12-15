@@ -37,6 +37,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
   private static final RequestMatcher LOGIN_MATCHER =
       PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login");
 
+  private static final RequestMatcher REFRESH_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh");
+
   private final AuthRateLimitService rateLimitService;
 
   private final ClientIpResolver clientIpResolver;
@@ -111,6 +114,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     if (LOGIN_MATCHER.matches(request)) {
 
       return AuthRateLimitEndpoint.LOGIN;
+    }
+
+    if (REFRESH_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.REFRESH;
     }
 
     return null;

@@ -179,9 +179,9 @@ User.normalizeEmail()で前後の空白をstrip()により除去し、Locale.ROO
 - 両方の方式を連携した場合は同じusers.idで認証する。
 - これらの業務ルール、ID Tokenの検証、本人確認および連携の認可は後続Serviceで実装・検証する。V1の制約だけでは保証されない。
 
-### 7.3 一時的な認証データ（後続実装方針）
+### 7.3 一時的な認証データ（実装状況）
 
-メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理し、Rotationを導入する。コードの安全な保存、再発行制限、並行処理、失効処理などの詳細は各機能の設計時に定義する。
+メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理する。Issue #67でv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装済み。MySQLのスキーマ変更はない。公開更新APIはIssue #85で実装済み。MySQLスキーマの追加変更はない。詳細は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照する。
 
 ## 8. JPAマッピング
 
@@ -270,7 +270,7 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 | 永続化テスト14件                  | 実装済み・PR #32 CI成功 |
 | メール会員登録API | #34で実装済み |
 | メール送信・Redis認証コード・再送 | #37・#39・#43・#48・#52で実装済み |
-| Localログイン・JWT・Refresh Token | #56・#60・#62・#64で実装済み（公開更新APIは未実装） |
+| Localログイン・JWT・Refresh Token | #56・#60・#62・#64・#67・#85で実装済み |
 | Google OAuth2 / OIDC・手動連携    | 未実装                  |
 | 組織・店舗所属との連携            | 後続ドメインで実装      |
 
@@ -288,3 +288,9 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
 
 <!-- issue64-docs:v1 -->
+
+<!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
