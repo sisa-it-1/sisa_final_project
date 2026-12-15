@@ -7,13 +7,13 @@ import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 
 class TenantMembershipTest {
+  private static final LocalDateTime JOINED_AT = LocalDateTime.of(2026, 12, 14, 10, 0);
 
   @Test
   void rejectsEndTimeBeforeJoining() {
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 14, 10, 0);
-    TenantMembership membership = TenantMembership.join(1L, 2L, TenantRole.MEMBER, joinedAt);
+    TenantMembership membership = createMembership();
 
-    assertThatThrownBy(() -> membership.deactivate(joinedAt.minusSeconds(1)))
+    assertThatThrownBy(() -> membership.deactivate(JOINED_AT.minusSeconds(1)))
         .isInstanceOf(IllegalArgumentException.class);
 
     assertThat(membership.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
@@ -22,12 +22,15 @@ class TenantMembershipTest {
 
   @Test
   void allowsEndTimeEqualToJoining() {
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 14, 10, 0);
-    TenantMembership membership = TenantMembership.join(1L, 2L, TenantRole.MEMBER, joinedAt);
+    TenantMembership membership = createMembership();
 
-    membership.deactivate(joinedAt);
+    membership.deactivate(JOINED_AT);
 
     assertThat(membership.getStatus()).isEqualTo(MembershipStatus.INACTIVE);
-    assertThat(membership.getEndedAt()).isEqualTo(joinedAt);
+    assertThat(membership.getEndedAt()).isEqualTo(JOINED_AT);
+  }
+
+  private TenantMembership createMembership() {
+    return TenantMembership.join(1L, 2L, TenantRole.MEMBER, JOINED_AT);
   }
 }

@@ -36,27 +36,16 @@ public class InvitationRepositoryTest {
   @Test
   public void savesAndFindsInvitationByTokenHashForUpdate() {
 
-    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
-    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    User inviter = userRepository.save(User.createVerified("abc@abc.com", "inviter", verifiedAt));
+    Tenant tenant = createTenant("A会社");
+    User inviter = createUser("abc@abc.com");
 
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenant.getId(), inviter.getId(), TenantRole.HQ_ADMIN, verifiedAt));
+    createMembership(tenant, inviter);
 
     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
     String tokenHash = "a".repeat(64);
 
     Invitation saved =
-        invitationRepository.save(
-            Invitation.issue(
-                tenant.getId(),
-                null,
-                "invitee@example.com",
-                TenantRole.HQ_ADMIN,
-                null,
-                tokenHash,
-                inviter.getId(),
-                now.plusHours(1)));
+        createInvitation(tenant, inviter, "invitee@example.com", tokenHash, now.plusHours(1));
     Long invitationId = saved.getId();
 
     entityManager.flush();
@@ -74,27 +63,16 @@ public class InvitationRepositoryTest {
 
   @Test
   public void findsInvitationForUpdateOnlyWithinItsTenant() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("a"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("b"));
-    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    User inviter = userRepository.save(User.createVerified("abc@abc.com", "inviter", verifiedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), inviter.getId(), TenantRole.HQ_ADMIN, verifiedAt));
+    Tenant tenantA = createTenant("a");
+    Tenant tenantB = createTenant("b");
+    User inviter = createUser("abc@abc.com");
+    createMembership(tenantA, inviter);
 
     String tokenHash = "a".repeat(64);
     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
     Invitation saved =
-        invitationRepository.save(
-            Invitation.issue(
-                tenantA.getId(),
-                null,
-                "invitee@example.com",
-                TenantRole.HQ_ADMIN,
-                null,
-                tokenHash,
-                inviter.getId(),
-                now.plusHours(1)));
+        createInvitation(tenantA, inviter, "invitee@example.com", tokenHash, now.plusHours(1));
     Long invitationId = saved.getId();
 
     Invitation found =
@@ -110,25 +88,14 @@ public class InvitationRepositoryTest {
 
   @Test
   public void detectsPendingInvitationOnlyBeforeExpiration() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("a"));
-    LocalDateTime verifiedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    User inviter = userRepository.save(User.createVerified("abc@abc.com", "inviter", verifiedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), inviter.getId(), TenantRole.HQ_ADMIN, verifiedAt));
+    Tenant tenantA = createTenant("a");
+    User inviter = createUser("abc@abc.com");
+    createMembership(tenantA, inviter);
 
     String tokenHash = "a".repeat(64);
     LocalDateTime expiresAt = LocalDateTime.now(ZoneOffset.UTC).plusHours(1).withNano(0);
 
-    invitationRepository.save(
-        Invitation.issue(
-            tenantA.getId(),
-            null,
-            "invitee@example.com",
-            TenantRole.HQ_ADMIN,
-            null,
-            tokenHash,
-            inviter.getId(),
-            expiresAt));
+    createInvitation(tenantA, inviter, "invitee@example.com", tokenHash, expiresAt);
 
     entityManager.flush();
     entityManager.clear();
@@ -149,53 +116,22 @@ public class InvitationRepositoryTest {
 
   @Test
   void listsInvitationsOnlyWithinTenantAndStatus() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("A会社"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("B会社"));
+    Tenant tenantA = createTenant("A会社");
+    Tenant tenantB = createTenant("B会社");
     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).withNano(0);
     LocalDateTime expiresAt = now.plusHours(1);
-    User inviter = userRepository.save(User.createVerified("inviter@example.com", "inviter", now));
-    Long inviterId = inviter.getId();
+    User inviter = createUser("inviter@example.com");
     Long tenantAId = tenantA.getId();
-    Long tenantBId = tenantB.getId();
 
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantAId, inviterId, TenantRole.HQ_ADMIN, now));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantBId, inviterId, TenantRole.HQ_ADMIN, now));
+    createMembership(tenantA, inviter);
+    createMembership(tenantB, inviter);
 
     Invitation pendingInA =
-        invitationRepository.save(
-            Invitation.issue(
-                tenantAId,
-                null,
-                "pending-a@example.com",
-                TenantRole.HQ_ADMIN,
-                null,
-                "a".repeat(64),
-                inviterId,
-                expiresAt));
+        createInvitation(tenantA, inviter, "pending-a@example.com", "a".repeat(64), expiresAt);
     Invitation revokedInA =
-        invitationRepository.save(
-            Invitation.issue(
-                tenantAId,
-                null,
-                "revoked-a@example.com",
-                TenantRole.HQ_ADMIN,
-                null,
-                "b".repeat(64),
-                inviterId,
-                expiresAt));
+        createInvitation(tenantA, inviter, "revoked-a@example.com", "b".repeat(64), expiresAt);
     revokedInA.revoke();
-    invitationRepository.save(
-        Invitation.issue(
-            tenantBId,
-            null,
-            "pending-b@example.com",
-            TenantRole.HQ_ADMIN,
-            null,
-            "c".repeat(64),
-            inviterId,
-            expiresAt));
+    createInvitation(tenantB, inviter, "pending-b@example.com", "c".repeat(64), expiresAt);
 
     Long expectedId = pendingInA.getId();
     entityManager.flush();
@@ -207,5 +143,69 @@ public class InvitationRepositoryTest {
 
     assertThat(result.getContent()).extracting(Invitation::getId).containsExactly(expectedId);
     assertThat(result.getTotalElements()).isEqualTo(1L);
+  }
+
+  @Test
+  void persistsAcceptedInvitation() {
+    Tenant tenant = createTenant("A会社");
+    User inviter = createUser("inviter@example.com");
+    User invitee = createUser("invitee@example.com");
+    createMembership(tenant, inviter);
+    createMembership(tenant, invitee);
+    String tokenHash = "a".repeat(64);
+    LocalDateTime expiresAt = LocalDateTime.now(ZoneOffset.UTC).withNano(0).plusHours(1);
+    Invitation saved =
+        createInvitation(tenant, inviter, "invitee@example.com", tokenHash, expiresAt);
+    Long invitationId = saved.getId();
+
+    entityManager.flush();
+    entityManager.clear();
+
+    Invitation pending = invitationRepository.findByTokenHashForUpdate(tokenHash).orElseThrow();
+    LocalDateTime acceptedAt = expiresAt.minusSeconds(1);
+    pending.accept(invitee.getId(), acceptedAt);
+
+    entityManager.flush();
+    entityManager.clear();
+
+    Invitation accepted =
+        invitationRepository
+            .findByTenantIdAndIdForUpdate(tenant.getId(), invitationId)
+            .orElseThrow();
+    assertThat(accepted.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+    assertThat(accepted.getAcceptedBy()).isEqualTo(invitee.getId());
+    assertThat(accepted.getAcceptedAt()).isEqualTo(acceptedAt);
+  }
+
+  private Tenant createTenant(String name) {
+    return tenantRepository.save(Tenant.create(name));
+  }
+
+  private User createUser(String email) {
+    return userRepository.save(
+        User.createVerified(email, "社員", LocalDateTime.of(2026, 12, 13, 10, 0)));
+  }
+
+  private TenantMembership createMembership(Tenant tenant, User user) {
+    return tenantMembershipRepository.save(
+        TenantMembership.join(
+            tenant.getId(),
+            user.getId(),
+            TenantRole.HQ_ADMIN,
+            LocalDateTime.of(2026, 12, 13, 10, 0)));
+  }
+
+  private Invitation createInvitation(
+      Tenant tenant, User inviter, String email, String tokenHash, LocalDateTime expiresAt) {
+    return invitationRepository.save(
+        Invitation.issue(
+            tenant.getId(),
+            null,
+            email,
+            TenantRole.HQ_ADMIN,
+            null,
+            tokenHash,
+            inviter.getId(),
+            expiresAt));
   }
 }

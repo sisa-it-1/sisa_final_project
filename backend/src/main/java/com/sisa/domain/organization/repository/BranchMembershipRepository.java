@@ -19,13 +19,19 @@ public interface BranchMembershipRepository extends JpaRepository<BranchMembersh
   @Query(
       """
       SELECT b
-      FROM BranchMembership m, Branch b
+      FROM BranchMembership m, Branch b,
+           TenantMembership tm, Tenant t
       WHERE m.tenantId = b.tenantId
         AND m.branchId = b.id
+        AND m.tenantId = tm.tenantId
+        AND m.tenantMembershipId = tm.id
+        AND m.tenantId = t.id
         AND m.tenantId = :tenantId
         AND m.tenantMembershipId = :membershipId
         AND m.status = com.sisa.domain.organization.entity.MembershipStatus.ACTIVE
+        AND tm.status = com.sisa.domain.organization.entity.MembershipStatus.ACTIVE
         AND b.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
+        AND t.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
       ORDER BY b.id
       """)
   List<Branch> findActiveBranches(

@@ -94,8 +94,11 @@ public class BranchMembership extends BaseTimeEntity {
     if (this.status == MembershipStatus.INACTIVE) {
       return;
     }
-    if (unassignedAt == null || unassignedAt.isBefore(this.assignedAt)) {
-      throw new IllegalArgumentException();
+    if (unassignedAt == null) {
+      throw new IllegalArgumentException("Unassigned time cannot be null");
+    }
+    if (unassignedAt.isBefore(this.assignedAt)) {
+      throw new IllegalArgumentException("Unassigned time cannot be before assigned time");
     }
     this.unassignedAt = unassignedAt;
     this.status = MembershipStatus.INACTIVE;
@@ -105,8 +108,11 @@ public class BranchMembership extends BaseTimeEntity {
     if (this.status == MembershipStatus.ACTIVE) {
       return;
     }
-    if (assignedAt == null || assignedAt.isBefore(this.unassignedAt)) {
-      throw new IllegalArgumentException();
+    if (assignedAt == null) {
+      throw new IllegalArgumentException("Reassignment time cannot be null");
+    }
+    if (assignedAt.isBefore(this.unassignedAt)) {
+      throw new IllegalArgumentException("Reassignment time cannot be before unassigned time");
     }
     this.assignedAt = assignedAt;
     this.unassignedAt = null;

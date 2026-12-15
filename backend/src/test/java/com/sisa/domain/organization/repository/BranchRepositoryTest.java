@@ -28,11 +28,11 @@ public class BranchRepositoryTest {
   @Test
   void findsBranchOnlyWithinItsTenant() {
     // 지점이 속할 회사와 비교할 다른 회사를 저장
-    Tenant tenant = tenantRepository.save(Tenant.create("A社"));
-    Tenant otherTenant = tenantRepository.save(Tenant.create("B社"));
+    Tenant tenant = createTenant("A社");
+    Tenant otherTenant = createTenant("B社");
 
     // A회사 소속 지점을 저장
-    Branch saved = branchRepository.save(Branch.create(tenant.getId(), "  新宿店  ", null));
+    Branch saved = createBranch(tenant, "  新宿店  ");
     Long branchId = saved.getId();
 
     // 저장 내용을 DB에 보내고, 이후 조회는 DB에서 다시 읽도록 하기
@@ -52,11 +52,11 @@ public class BranchRepositoryTest {
   @Test
   void detectsBranchNameOnlyWithinItsTenant() {
     //    지점이 속할 회사와 비교할 다른 회사 저장
-    Tenant tenant = tenantRepository.save(Tenant.create("A社"));
-    Tenant otherTenant = tenantRepository.save(Tenant.create("B社"));
+    Tenant tenant = createTenant("A社");
+    Tenant otherTenant = createTenant("B社");
 
     //    A회사 소속 지점 저장
-    Branch saved = branchRepository.save(Branch.create(tenant.getId(), "  新宿店  ", null));
+    Branch saved = createBranch(tenant, "  新宿店  ");
     String branchName = saved.getName();
 
     entityManager.flush();
@@ -72,11 +72,11 @@ public class BranchRepositoryTest {
   @Test
   void listsActiveBranchesOnlyWithinItsTenant() {
     //    A회사 지점1, B회사 지점1 저장
-    Tenant tenantA = tenantRepository.save(Tenant.create("A社"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("B社"));
+    Tenant tenantA = createTenant("A社");
+    Tenant tenantB = createTenant("B社");
 
-    Branch branchA = branchRepository.save(Branch.create(tenantA.getId(), "新宿店", null));
-    branchRepository.save(Branch.create(tenantB.getId(), "新宿店", null));
+    Branch branchA = createBranch(tenantA, "新宿店");
+    createBranch(tenantB, "新宿店");
 
     Long expectedBranchId = branchA.getId();
 
@@ -95,8 +95,8 @@ public class BranchRepositoryTest {
 
   @Test
   void updatesBranchNameAndAddress() {
-    Tenant tenant = tenantRepository.save(Tenant.create("A社"));
-    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Tenant tenant = createTenant("A社");
+    Branch branch = createBranch(tenant, "新宿店");
     Long tenantId = tenant.getId();
     Long branchId = branch.getId();
 
@@ -112,5 +112,13 @@ public class BranchRepositoryTest {
     assertThat(updated.getName()).isEqualTo("新宿東口店");
     assertThat(updated.getAddress()).isEqualTo("東京都新宿区");
     assertThat(updated.getStatus()).isEqualTo(OrganizationStatus.ACTIVE);
+  }
+
+  private Tenant createTenant(String name) {
+    return tenantRepository.save(Tenant.create(name));
+  }
+
+  private Branch createBranch(Tenant tenant, String name) {
+    return branchRepository.save(Branch.create(tenant.getId(), name, null));
   }
 }

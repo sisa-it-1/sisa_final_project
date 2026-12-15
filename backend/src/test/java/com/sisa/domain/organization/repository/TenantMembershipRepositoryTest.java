@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Import(TestcontainersConfiguration.class)
 @Transactional
 public class TenantMembershipRepositoryTest {
+  private static final LocalDateTime JOINED_AT = LocalDateTime.of(2026, 12, 13, 10, 0);
+
   @Autowired private TenantMembershipRepository tenantMembershipRepository;
   @Autowired private TenantRepository tenantRepository;
   @Autowired private UserRepository userRepository;
@@ -31,13 +33,10 @@ public class TenantMembershipRepositoryTest {
 
   @Test
   public void savesAndFindsMembershipByTenantAndUser() {
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    Tenant tenant = tenantRepository.save(Tenant.create("A社"));
-    User user = userRepository.save(User.createVerified("abc@abc.com", "社員A", joinedAt));
+    Tenant tenant = createTenant("A社");
+    User user = createUser("abc@abc.com", "社員A");
 
-    TenantMembership member =
-        tenantMembershipRepository.save(
-            TenantMembership.join(tenant.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
+    TenantMembership member = createMembership(tenant, user, TenantRole.MEMBER);
 
     entityManager.flush();
     entityManager.clear();
@@ -50,7 +49,7 @@ public class TenantMembershipRepositoryTest {
     assertThat(result.getId()).isEqualTo(member.getId());
     assertThat(result.getRole()).isEqualTo(TenantRole.MEMBER);
     assertThat(result.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
-    assertThat(result.getJoinedAt()).isEqualTo(joinedAt);
+    assertThat(result.getJoinedAt()).isEqualTo(JOINED_AT);
     assertThat(result.getEndedAt()).isNull();
     assertThat(result.getCreatedAt()).isNotNull();
     assertThat(result.getUpdatedAt()).isAfterOrEqualTo(result.getCreatedAt());
@@ -58,14 +57,11 @@ public class TenantMembershipRepositoryTest {
 
   @Test
   public void deactivatesAndReactivatesExistingMembership() {
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    LocalDateTime endedAt = joinedAt.plusDays(1);
-    Tenant tenant = tenantRepository.save(Tenant.create("A社"));
-    User user = userRepository.save(User.createVerified("abc@abc.com", "社員A", joinedAt));
+    LocalDateTime endedAt = JOINED_AT.plusDays(1);
+    Tenant tenant = createTenant("A社");
+    User user = createUser("abc@abc.com", "社員A");
 
-    TenantMembership member =
-        tenantMembershipRepository.save(
-            TenantMembership.join(tenant.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
+    TenantMembership member = createMembership(tenant, user, TenantRole.MEMBER);
 
     Long memberId = member.getId();
 
@@ -90,28 +86,22 @@ public class TenantMembershipRepositoryTest {
 
     assertThat(reactivated.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
     assertThat(reactivated.getEndedAt()).isNull();
-    assertThat(reactivated.getJoinedAt()).isEqualTo(joinedAt);
+    assertThat(reactivated.getJoinedAt()).isEqualTo(JOINED_AT);
   }
 
   @Test
   public void findsOnlyActiveMembershipsForUser() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("A社"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("B社"));
-    Tenant tenantC = tenantRepository.save(Tenant.create("C社"));
+    Tenant tenantA = createTenant("A社");
+    Tenant tenantB = createTenant("B社");
+    Tenant tenantC = createTenant("C社");
 
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
+    User user = createUser("abc@abc.com", "社員");
 
-    User user = userRepository.save(User.createVerified("abc@abc.com", "社員", joinedAt));
+    createMembership(tenantA, user, TenantRole.MEMBER);
+    createMembership(tenantB, user, TenantRole.MEMBER);
+    TenantMembership memberC = createMembership(tenantC, user, TenantRole.MEMBER);
 
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantB.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
-    TenantMembership memberC =
-        tenantMembershipRepository.save(
-            TenantMembership.join(tenantC.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
-
-    memberC.deactivate(joinedAt.plusDays(1));
+    memberC.deactivate(JOINED_AT.plusDays(1));
 
     entityManager.flush();
     entityManager.clear();
@@ -124,17 +114,13 @@ public class TenantMembershipRepositoryTest {
 
   @Test
   public void excludesMembershipsInInactiveTenants() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("A社"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("B社"));
+    Tenant tenantA = createTenant("A社");
+    Tenant tenantB = createTenant("B社");
 
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
+    User user = createUser("abc@abc.com", "社員");
 
-    User user = userRepository.save(User.createVerified("abc@abc.com", "社員", joinedAt));
-
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantB.getId(), user.getId(), TenantRole.MEMBER, joinedAt));
+    createMembership(tenantA, user, TenantRole.MEMBER);
+    createMembership(tenantB, user, TenantRole.MEMBER);
 
     entityManager.flush();
 
@@ -152,25 +138,19 @@ public class TenantMembershipRepositoryTest {
 
   @Test
   public void countsOnlyActiveAdminsWithinTenant() {
-    Tenant tenantA = tenantRepository.save(Tenant.create("A会社"));
-    Tenant tenantB = tenantRepository.save(Tenant.create("B会社"));
-    LocalDateTime joinedAt = LocalDateTime.of(2026, 12, 13, 10, 0);
-    User userA = userRepository.save(User.createVerified("abc1@abc.com", "管理者A", joinedAt));
-    User userB = userRepository.save(User.createVerified("abc2@abc.com", "管理者B", joinedAt));
-    User userC = userRepository.save(User.createVerified("abc3@abc.com", "社員C", joinedAt));
-    User userD = userRepository.save(User.createVerified("abc4@abc.com", "管理者D", joinedAt));
+    Tenant tenantA = createTenant("A会社");
+    Tenant tenantB = createTenant("B会社");
+    User userA = createUser("abc1@abc.com", "管理者A");
+    User userB = createUser("abc2@abc.com", "管理者B");
+    User userC = createUser("abc3@abc.com", "社員C");
+    User userD = createUser("abc4@abc.com", "管理者D");
 
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), userA.getId(), TenantRole.HQ_ADMIN, joinedAt));
-    TenantMembership inactiveAdmin =
-        tenantMembershipRepository.save(
-            TenantMembership.join(tenantA.getId(), userB.getId(), TenantRole.HQ_ADMIN, joinedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantA.getId(), userC.getId(), TenantRole.MEMBER, joinedAt));
-    tenantMembershipRepository.save(
-        TenantMembership.join(tenantB.getId(), userD.getId(), TenantRole.HQ_ADMIN, joinedAt));
+    createMembership(tenantA, userA, TenantRole.HQ_ADMIN);
+    TenantMembership inactiveAdmin = createMembership(tenantA, userB, TenantRole.HQ_ADMIN);
+    createMembership(tenantA, userC, TenantRole.MEMBER);
+    createMembership(tenantB, userD, TenantRole.HQ_ADMIN);
 
-    inactiveAdmin.deactivate(joinedAt.plusDays(1));
+    inactiveAdmin.deactivate(JOINED_AT.plusDays(1));
 
     entityManager.flush();
 
@@ -179,5 +159,18 @@ public class TenantMembershipRepositoryTest {
             tenantA.getId(), MembershipStatus.ACTIVE, TenantRole.HQ_ADMIN);
 
     assertThat(count).isEqualTo(1L);
+  }
+
+  private Tenant createTenant(String name) {
+    return tenantRepository.save(Tenant.create(name));
+  }
+
+  private User createUser(String email, String displayName) {
+    return userRepository.save(User.createVerified(email, displayName, JOINED_AT));
+  }
+
+  private TenantMembership createMembership(Tenant tenant, User user, TenantRole role) {
+    return tenantMembershipRepository.save(
+        TenantMembership.join(tenant.getId(), user.getId(), role, JOINED_AT));
   }
 }
