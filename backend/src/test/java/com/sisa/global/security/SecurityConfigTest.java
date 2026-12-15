@@ -464,7 +464,8 @@ class SecurityConfigTest {
     "POST, /api/auth/verify-email",
     "POST, /api/auth/resend-verification-code",
     "POST, /api/auth/login",
-    "POST, /api/auth/refresh"
+    "POST, /api/auth/refresh",
+    "POST, /api/auth/logout"
   })
   @DisplayName("公開APIでは不正なJWTが付与されてもJWT認証を実行しない")
   void skipsJwtAuthenticationOnPublicEndpoints(String method, String path) throws Exception {
@@ -487,7 +488,8 @@ class SecurityConfigTest {
     "GET, /api/auth/verify-email",
     "GET, /api/auth/resend-verification-code",
     "GET, /api/auth/login",
-    "GET, /api/auth/refresh"
+    "GET, /api/auth/refresh",
+    "GET, /api/auth/logout"
   })
   @DisplayName("公開対象外のHTTP MethodにはJWT認証を適用する")
   void rejectsInvalidJwtOnNonPublicHttpMethods(String method, String path) throws Exception {
@@ -664,6 +666,12 @@ class SecurityConfigTest {
 
     @PostMapping("/api/auth/refresh")
     public String refresh() {
+
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/logout")
+    public String logout() {
 
       return "OK";
     }

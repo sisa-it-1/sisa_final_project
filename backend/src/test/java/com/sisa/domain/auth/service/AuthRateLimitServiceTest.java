@@ -69,6 +69,9 @@ class AuthRateLimitServiceTest {
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
+  private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(61, Duration.ofSeconds(45)));
+
   @Mock private AuthRateLimitRepository repository;
 
   private RateLimitIdentifierHasher hasher;
@@ -86,7 +89,8 @@ class AuthRateLimitServiceTest {
             VERIFY_EMAIL_POLICY,
             RESEND_POLICY,
             LOGIN_POLICY,
-            REFRESH_POLICY);
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     hasher = new RateLimitIdentifierHasher(properties);
 
@@ -265,7 +269,8 @@ class AuthRateLimitServiceTest {
             RESEND_POLICY.email()),
         Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.IP, LOGIN_POLICY.ip()),
         Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, LOGIN_POLICY.email()),
-        Arguments.of(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, REFRESH_POLICY.ip()));
+        Arguments.of(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, REFRESH_POLICY.ip()),
+        Arguments.of(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.IP, LOGOUT_POLICY.ip()));
   }
 
   @ParameterizedTest
@@ -301,6 +306,17 @@ class AuthRateLimitServiceTest {
     assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.REFRESH, EMAIL))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Refresh endpoint supports IP rate limiting only.");
+
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("Logout APIではメール単位の制限を許可しない")
+  void rejectsEmailRateLimitForLogout() {
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.LOGOUT, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Logout endpoint supports IP rate limiting only.");
 
     verifyNoInteractions(repository);
   }

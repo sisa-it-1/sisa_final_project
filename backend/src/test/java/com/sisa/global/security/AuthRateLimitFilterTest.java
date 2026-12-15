@@ -77,6 +77,8 @@ class AuthRateLimitFilterTest {
 
   @MockitoBean private RefreshService refreshService;
 
+  @MockitoBean private LogoutService logoutService;
+
   @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @ParameterizedTest

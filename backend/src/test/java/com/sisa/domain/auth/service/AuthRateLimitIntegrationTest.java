@@ -76,7 +76,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
       "app.auth.rate-limit.resend-verification-code.email.max-requests=6",
       "app.auth.rate-limit.login.ip.max-requests=30",
       "app.auth.rate-limit.login.email.max-requests=5",
-      "app.auth.rate-limit.refresh.ip.max-requests=8"
+      "app.auth.rate-limit.refresh.ip.max-requests=8",
+      "app.auth.rate-limit.logout.ip.max-requests=8"
     })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -225,7 +226,7 @@ class AuthRateLimitIntegrationTest {
   @ParameterizedTest
   @EnumSource(
       value = AuthRateLimitEndpoint.class,
-      names = {"REFRESH"},
+      names = {"REFRESH", "LOGOUT"},
       mode = EnumSource.Mode.EXCLUDE)
   @DisplayName("不正なJSONや入力値ではメールアドレス単位の制限を消費しない")
   void skipsEmailRateLimitForInvalidRequests(AuthRateLimitEndpoint endpoint) throws Exception {
@@ -891,7 +892,7 @@ class AuthRateLimitIntegrationTest {
           """
               .formatted(requestEmail, password);
 
-      case REFRESH -> "";
+      case REFRESH, LOGOUT -> "";
     };
   }
 
@@ -967,6 +968,8 @@ class AuthRateLimitIntegrationTest {
 
       case REFRESH ->
           throw new IllegalArgumentException("Refresh uses an IP-only endpoint policy.");
+
+      case LOGOUT -> throw new IllegalArgumentException("Logout uses an IP-only endpoint policy.");
     };
   }
 
@@ -982,7 +985,48 @@ class AuthRateLimitIntegrationTest {
       case LOGIN -> properties.login().ip();
 
       case REFRESH -> properties.refresh().ip();
+
+      case LOGOUT -> properties.logout().ip();
     };
+  }
+
+  @Test
+  @DisplayName("LogoutのIP制限をLoginおよびRefreshから分離する")
+  void separatesLogoutRateLimitFromLoginAndRefresh() throws Exception {
+
+    rateLimitService.checkIp(AuthRateLimitEndpoint.LOGIN, IP_A);
+
+    rateLimitService.checkIp(AuthRateLimitEndpoint.REFRESH, IP_A);
+
+    for (int i = 0; i < properties.logout().ip().maxRequests(); i++) {
+
+      perform(AuthRateLimitEndpoint.LOGOUT, IP_A, "").andExpect(status().isNoContent());
+    }
+
+    assertRateLimited(
+        perform(AuthRateLimitEndpoint.LOGOUT, IP_A, ""),
+        AuthRateLimitEndpoint.LOGOUT,
+        properties.logout().ip().window());
+
+    assertCounter(
+        rateLimitKey(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.IP, IP_A),
+        properties.logout().ip().maxRequests(),
+        properties.logout().ip().window());
+
+    assertCounter(
+        rateLimitKey(AuthRateLimitEndpoint.LOGIN, RateLimitScope.IP, IP_A),
+        1,
+        properties.login().ip().window());
+
+    assertCounter(
+        rateLimitKey(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, IP_A),
+        1,
+        properties.refresh().ip().window());
+
+    assertThat(
+            redisTemplate.hasKey(
+                rateLimitKey(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.EMAIL, email)))
+        .isFalse();
   }
 
   private String rateLimitKey(
