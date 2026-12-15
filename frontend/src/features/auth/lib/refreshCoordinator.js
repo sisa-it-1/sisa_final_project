@@ -28,7 +28,7 @@ export function createCoordinatedAuth(owner, { origin, browser = globalThis, tok
   return createCoordinator(owner, authApi, tokens, { origin, browser })
 }
 
-function createCoordinator({ getUser, onChange }, api, tokens, options) {
+function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, options) {
   let generation = 0
   let blocked = false
   let active = null
@@ -199,6 +199,7 @@ function createCoordinator({ getUser, onChange }, api, tokens, options) {
     get generation() { return generation },
     get blocked() { return blocked },
     get active() { return active !== null },
+    get csrfActive() { return csrf !== null },
     get controlStatus() { return control?.status },
   }
   if (!options) return coordinator
@@ -242,6 +243,7 @@ function createCoordinator({ getUser, onChange }, api, tokens, options) {
 
   return Object.assign(coordinator, {
     login, dispose, reconcile: control.reconcile,
+    mutate: operation => withCsrf(operation.signal, tx => sendMutation(operation, tx)),
     getCsrfToken: signal => withCsrf(signal, () => api.getCsrfToken()),
     signup: (data, signal) => withCsrf(signal, tx => api.signup(data, undefined, tx.beforePost)),
     verifyEmail: (data, signal) => withCsrf(signal, tx => api.verifyEmail(data, undefined, tx.beforePost)),

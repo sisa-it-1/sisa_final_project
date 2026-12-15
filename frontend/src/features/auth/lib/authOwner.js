@@ -1,5 +1,6 @@
 import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import { getApiErrorKey } from "../../../api/errorMessages.js"
+import { createProtectedClient } from "../../../api/protectedClient.js"
 import * as store from "./accessToken.js"
 import { createCoordinatedAuth } from "./refreshCoordinator.js"
 
@@ -81,15 +82,29 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     const expected = coordinator.generation
     const expiresAt = session?.expiresAt
     try {
+      // Wait once for the current mutation to release the lock. New mutations
+      // join this renewal before acquiring it. Never poll a busy coordinator.
+      if (coordinator.csrfActive) await coordinator.whenSettled()
       await coordinator.request(undefined, expected)
     } catch (error) {
-      if (disposed || session || coordinator.generation > expected + 1) return
       const failure = normalizeApiError(error)
-      if (failure.kind === "cancelled" && snapshot.notice) return
+      if (disposed || session || coordinator.generation > expected + 1) return failure
+      if (failure.kind === "cancelled" && snapshot.notice) return failure
       const expired = (expiresAt != null && expiresAt <= Date.now()) || failure.code === "AUTH_REFRESH_TOKEN_INVALID"
       const notice = expired ? "auth.expired" : initial ? "auth.restoreFailed" : "auth.renewFailed"
       publish(loss(notice, failure))
+      return failure
     }
+  }
+
+  function renew() {
+    if (!renewal) {
+      renewal = refresh(false).finally(() => { renewal = null })
+      publish(tokens.hasAccessToken(session.expiresAt)
+        ? { ...snapshot, status: "refreshing" }
+        : { ...anonymous, status: "refreshing", expired: true })
+    }
+    return renewal
   }
 
   function checkSession() {
@@ -110,10 +125,43 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     if (valid) schedule(!renewal && visible && !due ? renewAt : session.expiresAt)
     else if (visible && !due && !renewal) schedule(renewAt)
 
-    if (!due || renewal) return
-    renewal = refresh(false).finally(() => { renewal = null })
-    if (valid) publish({ ...snapshot, status: "refreshing" })
+    if (due && session) renew()
   }
+
+  // Each client closes over one owner. A rotation preserves the generation,
+  // while invalidation and explicit login retire every prior operation.
+  function current({ signal, generation }, failure) {
+    if (disposed || signal?.aborted) throw new ApiError("cancelled")
+    coordinator?.reconcile()
+    if (generation !== undefined && generation !== coordinator?.generation) {
+      // The failed rotation itself can have synchronously cleared this session.
+      if (failure && !session && coordinator.generation === generation + 1) throw failure
+      throw new ApiError("cancelled")
+    }
+    if (failure) throw failure
+    if (!session || coordinator.blocked) throw new ApiError("authentication")
+    if (tokens.hasAccessToken(session.expiresAt)) return tokens.getAccessToken()
+    if (session.expiresAt > Date.now()) {
+      coordinator.invalidate(coordinator.generation)
+      throw new ApiError("authentication")
+    }
+    return null
+  }
+
+  const { api: protectedApi, sendMutation } = createProtectedClient({
+    capture(signal) {
+      current({ signal })
+      return coordinator.generation
+    },
+    current,
+    prepare(operation, rejectedToken) {
+      const token = current(operation)
+      if (renewal) return renewal
+      if (coordinator.controlStatus === "pending") throw new ApiError("busy")
+      if (!token || token.accessToken === rejectedToken) return renew()
+    },
+    mutate: operation => coordinator.mutate(operation),
+  })
 
   function pageHide(event) {
     if (!event.persisted) dispose()
@@ -128,7 +176,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     }
     try {
       if (typeof AbortSignal.any !== "function") throw new ApiError("authentication")
-      coordinator = createCoordinatedAuth({ getUser: () => session?.user ?? null, onChange },
+      coordinator = createCoordinatedAuth({ getUser: () => session?.user ?? null, onChange, sendMutation },
         { origin, browser, tokens })
     } catch {
       queryClient.clear()
@@ -204,7 +252,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   }
 
   return {
-    initialize, dispose, whenSettled, checkSession,
+    initialize, dispose, whenSettled, checkSession, protectedApi,
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener)

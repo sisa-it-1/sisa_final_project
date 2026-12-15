@@ -169,6 +169,56 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 `refetchOnWindowFocus` は false、`refetchOnReconnect` は true です。
 接続確認はボタンを押したときだけ実行し、結果を `useState` に保持します。
 
+### 保護された業務 API（FE-09 A-5）
+
+公開 API（ヘルスチェック）は従来の `api`、認証は AuthProvider と `authApi`、
+ログイン後の業務 API は [protectedApi](src/api/protectedApi.js) を使います。
+Bearer と CSRF は共通処理に任せます。認証の有効範囲は A-4 と同じです。
+以下の `path` とスコープは説明用です。この版に業務 API はありません。
+
+```js
+import { protectedApi } from "@/api/protectedApi"
+import { getApiErrorKey } from "@/api/errorMessages"
+
+export function readOptions({ domain, userId, tenantId, resource, filters, path }) {
+  return {
+    queryKey: [domain, userId, tenantId, resource, filters],
+    queryFn: ({ signal }) => protectedApi.get(path, { params: filters, signal, replay: true }),
+    retry: false,
+  }
+}
+
+export async function submit(path, body, signal, showError) {
+  try {
+    return await protectedApi.post(path, body, { signal })
+  } catch (error) {
+    if (error.kind !== "cancelled") showError(getApiErrorKey(error))
+    throw error
+  }
+}
+```
+
+- `get(path, { params, signal, replay })` のオプションは省略可能です。`params` は英字で始まる
+  英数字・`_`・`-` のキーに文字列・有限数・真偽値を指定する平坦なオブジェクトです。
+  制御文字、認証関連のキー、Bearer や JWT に似た値は拒否します。
+- `post(path, body, { signal })`、`put`、`patch` は JSON オブジェクトまたは配列（最大32階層）、
+  `delete(path, { signal })` は本文なしです。`signal` は任意の AbortSignal です。
+  ヘッダー、Axios 設定、ファイル、ストリームは渡せません。成功時は JSON の値、204 は `null` を返します。
+- パスは `/` で始め、各区間は半角英数字・`_`・`-` に限定します。先頭の `api`、`auth`、
+  `public`、`health`、`actuator`、末尾の `/`、クエリの直接記述、エンコード済みパスは禁止です。
+- 確認済みセッションが必要です。期限切れなら送信前に共通の更新を待ちます。
+  副作用がなく再送可能と確認した GET だけ `replay: true` にします（既定は無効）。
+  401 `AUTH_ACCESS_TOKEN_INVALID` の場合だけ、同じセッションで別の有効なトークンを使うか
+  更新を共有し、最大1回再送します。更新失敗は更新側の ApiError、再度の401はそのまま返します。
+  それ以外の GET と変更操作では401を契機に更新・再送しません。
+- 変更時の ApiError は `dispatched: false` なら業務リクエスト送信前です。
+  `true` での通信断・中断・時間切れは処理結果が不明です。状態確認後、利用者の操作で再試行します。
+  CSRF 発行中の中断は応答またはタイムアウトまでロックを保持します。遅延した Set-Cookie の順序は保証できません。
+- Query と Mutation の `retry: false` を維持し、Query の signal を渡します。
+  キーには実際の利用者・テナント・必要な支店の範囲を含め、認証情報は含めません。
+  同一セッションの更新ではキャッシュを維持し、利用者変更・失効時は破棄して古い応答を拒否します。
+  キャッシュ削除や中断でサーバー処理は取り消せません。テナントの認可は必ずサーバーで行います。
+
 ## デザインシステム
 
 ライトモードを基本に、操作には青、背景や本文には Zinc を使います。
@@ -545,7 +595,7 @@ Mutation キャッシュを削除してもサーバー上の処理は取り消�
 どちらも 401（`AUTH_LOGIN_FAILED`）でした。未送信・送信結果不明の表示や通信障害はスタブで確認しました。
 実行イメージの Git リビジョンと Redis 内の Token Family の保存状態は確認していません。
 
-### 認証の制約
+### 認証の制約（FE-03 時点。現在の復元・更新は上記 FE-09 を参照）
 
 - Access Token はメモリだけに保持します。ページの再読み込み、新しいタブ、期限切れの際は再ログインが必要です。
   Refresh Token はブラウザー管理の HttpOnly Cookie に任せます。JavaScript で Cookie の値を読み取りません。
