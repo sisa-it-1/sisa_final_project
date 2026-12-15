@@ -45,13 +45,40 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
 
   function loss(notice, failure) {
     const status = coordinator?.controlStatus
-    if (status === "uncertain") return unavailable("auth.uncertain")
+    if (status === "uncertain") {
+      const state = unavailable("auth.uncertain")
+      return coordinator.logoutPhase ? { ...state, logoutNotice: "auth.logoutUnconfirmed" } : state
+    }
     if (status === "unavailable") return unavailable("auth.unavailable")
     return {
       ...anonymous, notice, expired: notice === "auth.expired",
       detail: failure?.status && failure.status !== 401 ? getApiErrorKey(failure) : null,
       seconds: failure?.retryAfterSeconds,
     }
+  }
+
+  function logoutResult(failure) {
+    const phase = coordinator.logoutPhase
+    const status = coordinator.controlStatus
+    if (status === "uncertain") return loss(null)
+    if (status === "unavailable") {
+      const sent = phase === "dispatched" || phase === "received" || phase === "remote"
+      return { ...loss(null), logoutNotice: sent ? "auth.logoutUnconfirmed" : "auth.logoutNotSent" }
+    }
+    if (phase === "remote") {
+      // A shared blocked record never proves that the server accepted logout.
+      return {
+        ...anonymous, status: status === "pending" ? "loggingOut" : "anonymous",
+        logoutNotice: "auth.sessionEndedElsewhere",
+      }
+    }
+    if (!phase && coordinator.logoutReplaced) return loss("auth.changed")
+    if (!failure && phase === "received" && status === "blocked") {
+      return { ...loss(null), logoutNotice: "auth.loggedOut" }
+    }
+    const logoutNotice = !phase || phase === "preparing" ? "auth.logoutNotSent" :
+      phase === "dispatched" ? "auth.logoutFailed" : "auth.logoutUnconfirmed"
+    return { ...loss(null, failure), logoutNotice }
   }
 
   function schedule(at) {
@@ -73,7 +100,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     if (!previous || !next) queryClient.clear()
     if (disposed || next !== session) return
     if (!next) {
-      publish(signingOut ? snapshot : loss(previous ? "auth.changed" : null))
+      if (signingOut) publish(snapshot)
+      else if (coordinator.logoutPhase === "remote") publish(logoutResult())
+      else publish(loss(previous ? "auth.changed" : null))
       return
     }
     renewAt = renewalTime(next.expiresAt, Date.now())
@@ -92,6 +121,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     } catch (error) {
       const failure = normalizeApiError(error)
       if (disposed || session || expected <= retiredGeneration || coordinator.generation > expected + 1) return failure
+      if (snapshot.logoutNotice) return failure
       if (failure.kind === "cancelled" && snapshot.notice) return failure
       const expired = (expiresAt != null && expiresAt <= Date.now()) || failure.code === "AUTH_REFRESH_TOKEN_INVALID"
       const notice = expired ? "auth.expired" : initial ? "auth.restoreFailed" : "auth.renewFailed"
@@ -196,7 +226,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       await refresh(true)
     } else {
       queryClient.clear()
-      publish(loss(status === "blocked" ? "auth.restoreFailed" : null))
+      publish(loss(status === "blocked" && !coordinator.logoutPhase ? "auth.restoreFailed" : null))
     }
   }
 
@@ -249,7 +279,10 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     const result = Promise.withResolvers()
     function finish(failure) {
       try {
-        publish(loss(null, failure))
+        if (!disposed) {
+          coordinator.reconcile()
+          publish(logoutResult(failure))
+        }
       } catch (error) {
         throw failure ?? normalizeApiError(error)
       } finally {

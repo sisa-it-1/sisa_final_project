@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events"
 import { test } from "node:test"
 import { QueryClient } from "@tanstack/react-query"
 import config from "../vite.config.js"
+import { requestLogout } from "../src/features/auth/lib/logoutPresentation.js"
 import {
   createAuthOwner, credentials, login, now, origin, pause, record, rotation, setup, tokens, user,
 } from "./authOwnerFixture.js"
@@ -222,11 +223,14 @@ test("same-session renewal retains cached data and an epoch change clears it imm
   env.change("refresh")
   env.notify()
   env.notify()
+  assert.equal(owner.getSnapshot().logoutNotice, undefined)
   assert.equal(env.client.getQueryData(["private"]), "first")
   assert.equal(owner.getSnapshot().status, "authenticated")
   env.change("login")
   env.notify()
   assert.equal(owner.getSnapshot().status, "anonymous")
+  assert.equal(owner.getSnapshot().notice, "auth.changed")
+  assert.equal(owner.getSnapshot().logoutNotice, undefined)
   assert.equal(tokens.getAccessToken(), null)
   assert.equal(env.client.getQueryData(["private"]), undefined)
   t.mock.timers.tick(180000)
@@ -541,12 +545,16 @@ for (const outcome of ["success", "rejection", "lost"]) {
     if (outcome === "lost") {
       await assert.rejects(ending, { kind: "authentication" })
       assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+      assert.equal(owner.getSnapshot().status, "unavailable")
+      assert.equal(owner.getSnapshot().logoutNotice, undefined)
+      assert.equal(env.read().state, "uncertain")
       await assert.rejects(owner.actions.signIn(credentials))
     } else {
       await assert.rejects(ending, { kind: "rateLimit", code: "AUTH_RATE_LIMIT_EXCEEDED", retryAfterSeconds: 23 })
       assert.equal(owner.getSnapshot().detail, "errors.auth.rateLimitExceeded")
       assert.equal(owner.getSnapshot().seconds, 23)
       assert.equal(owner.getSnapshot().notice, null)
+      assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutFailed")
     }
     await owner.whenSettled()
     env.resume()
@@ -614,6 +622,7 @@ for (const phase of ["queued", "csrf", "login", "me"]) {
     gate.release()
     if (phase === "queued" || phase === "csrf") {
       await assert.rejects(ending, { kind: "cancelled" })
+      assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutNotSent")
       assert.deepEqual(env.calls, phase === "queued" ? [] : ["csrf"])
     } else {
       await ending
@@ -656,6 +665,8 @@ test("an anonymous owner cannot sign out a replacement observed during lock wait
   gate.release()
   await assert.rejects(ending, { kind: "cancelled" })
   await assert.rejects(owner.actions.signOut(), { kind: "authentication" })
+  assert.equal(owner.getSnapshot().notice, "auth.changed")
+  assert.equal(owner.getSnapshot().logoutNotice, undefined)
   assert.equal(env.raw, raw)
   assert.deepEqual(env.calls, rotation)
 })
@@ -701,6 +712,10 @@ test("an unknown login result never authorizes a follow-up logout POST", async t
   gate.release()
   await Promise.all([loginFailure, ending])
   assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(owner.getSnapshot().status, "unavailable")
+  assert.equal(owner.getSnapshot().logoutNotice, undefined)
+  await assert.rejects(owner.actions.signIn(credentials), { kind: "authentication" })
+  env.resume()
   assert.equal(env.read().state, "uncertain")
   assert.deepEqual(env.calls, ["csrf", "login"])
 })
@@ -787,4 +802,274 @@ test("a subscriber throwing after synchronous signOut leaves logout in control o
   assert.deepEqual(env.calls, [])
   assert.equal(tokens.getAccessToken(), null)
   assert.equal(env.raw, null)
+})
+
+for (const [status, code, notice] of [
+  [204, null, "auth.loggedOut"],
+  [403, "SECURITY_ACCESS_DENIED", "auth.logoutFailed"],
+  [429, "AUTH_RATE_LIMIT_EXCEEDED", "auth.logoutFailed"],
+  [503, "AUTH_RATE_LIMIT_UNAVAILABLE", "auth.logoutFailed"],
+  [503, "AUTH_REFRESH_TOKEN_UNAVAILABLE", "auth.logoutUnconfirmed"],
+  [500, "AUTH_LOGOUT_OPERATION_FAILED", "auth.logoutUnconfirmed"],
+  [200, null, "auth.logoutUnconfirmed"],
+]) {
+  test(`shared logout handlers observe one ${status} ${code ?? "response"} and publish one outcome`, async t => {
+    const env = setup(t)
+    const owner = env.open()
+    await owner.initialize()
+    const post = pause()
+    env.replies.logout = async () => {
+      await post.wait()
+      return code ? Response.json({ code, detail: "private" }, { status, headers: { "Retry-After": "17" } }) :
+        new Response(null, { status })
+    }
+    const notices = []
+    owner.subscribe(() => {
+      const { logoutNotice } = owner.getSnapshot()
+      if (logoutNotice) notices.push(logoutNotice)
+    })
+    const desktop = requestLogout(owner.actions.signOut)
+    const mobile = requestLogout(owner.actions.signOut)
+    await post.started
+    assert.equal(owner.getSnapshot().status, "loggingOut")
+    assert.deepEqual(notices, [])
+    post.release()
+    await Promise.all([desktop, mobile, owner.whenSettled()])
+    env.resume()
+    assert.deepEqual(notices, [notice])
+    assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
+    const snapshot = owner.getSnapshot()
+    assert.equal(snapshot.user, null)
+    assert.ok(!JSON.stringify(snapshot).includes("private"))
+    if (notice === "auth.logoutUnconfirmed") {
+      assert.equal(snapshot.status, "unavailable")
+      assert.equal(snapshot.notice, "auth.uncertain")
+      assert.equal(env.read().state, "uncertain")
+      await assert.rejects(owner.actions.signIn(credentials))
+    } else {
+      assert.equal(snapshot.status, "anonymous")
+      assert.equal(env.read().state, "blocked")
+      if (status === 429) assert.equal(snapshot.seconds, 17)
+      await owner.actions.signIn(credentials)
+      assert.equal(owner.getSnapshot().status, "authenticated")
+      assert.equal(owner.getSnapshot().logoutNotice, undefined)
+      assert.equal(owner.getSnapshot().seconds, undefined)
+    }
+  })
+}
+
+for (const phase of ["csrf", "logout", "lock", "storage"]) {
+  test(`logout failure at ${phase} distinguishes unsent from uncertain operations`, async t => {
+    const env = setup(t)
+    const owner = env.open()
+    await owner.initialize()
+    const fail = () => { throw new TypeError("Failed to fetch") }
+    if (phase === "lock") env.browser.navigator.locks.request = fail
+    else if (phase === "storage") env.browser.localStorage.setItem = fail
+    else env.replies[phase] = fail
+    await requestLogout(owner.actions.signOut)
+    const sent = phase === "logout"
+    const snapshot = owner.getSnapshot()
+    assert.equal(snapshot.logoutNotice, sent ? "auth.logoutUnconfirmed" : "auth.logoutNotSent")
+    assert.equal(snapshot.status, phase === "csrf" ? "anonymous" : "unavailable")
+    assert.equal(snapshot.user, null)
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(env.read().state, sent ? "uncertain" : phase === "csrf" ? "blocked" : "ready")
+    const calls = sent ? ["csrf", "logout"] : phase === "csrf" ? ["csrf"] : []
+    assert.deepEqual(env.calls, [...rotation, ...calls])
+  })
+}
+
+test("disposal drains a button submission without publishing a late success", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const post = pause()
+  env.replies.logout = post.wait
+  const events = []
+  owner.subscribe(() => events.push(owner.getSnapshot().status))
+  const pending = requestLogout(owner.actions.signOut)
+  await post.started
+  const next = env.open()
+  const init = next.initialize(owner.dispose())
+  post.release()
+  await Promise.all([pending, init])
+  assert.deepEqual(events, ["loggingOut"])
+  assert.equal(next.getSnapshot().status, "anonymous")
+  assert.equal(next.getSnapshot().logoutNotice, undefined)
+  assert.equal(next.getSnapshot().notice, null)
+  assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
+})
+
+for (const [delivery, outcome] of [
+  ["channel", "success"], ["channel", "rejected"], ["storage", "success"],
+  ["storage", "lost"], ["channel", "lost"], ["resume", "success"], ["resume", "lost"],
+  ["preflight", "success"],
+]) {
+  test(`second owner reconciles ${outcome} logout through ${delivery} without inferring success`, async t => {
+    const env = setup(t)
+    const local = env.open()
+    await local.initialize()
+    const remoteTokens = await import("../src/features/auth/lib/accessToken.js?remoteLogout")
+    const cache = new QueryClient()
+    if (delivery === "storage") env.browser.BroadcastChannel = undefined
+    const remote = createAuthOwner(cache, { origin, browser: env.browser, tokens: remoteTokens })
+    t.after(() => remote.dispose())
+    await remote.initialize()
+    cache.setQueryData(["private"], "old")
+    assert.ok(remoteTokens.getAccessToken())
+    const post = pause()
+    env.replies.logout = async () => {
+      await post.wait()
+      if (outcome === "lost") throw new TypeError("Failed to fetch")
+      if (outcome === "rejected") return Response.json({ code: "SECURITY_ACCESS_DENIED" }, { status: 403 })
+    }
+    function notify() {
+      if (delivery === "channel") env.notify()
+      if (delivery === "storage") {
+        env.browser.dispatchEvent(Object.assign(new Event("storage"), { key: "tsunagu-work.auth.control" }))
+      }
+    }
+    const ending = requestLogout(local.actions.signOut)
+    await post.started
+    assert.equal(env.read().state, "pending")
+    notify()
+    if (delivery === "channel" || delivery === "storage") {
+      assert.equal(remote.getSnapshot().status, "loggingOut")
+      assert.equal(remote.getSnapshot().logoutNotice, "auth.sessionEndedElsewhere")
+      assert.equal(remote.getSnapshot().user, null)
+      assert.equal(remoteTokens.getAccessToken(), null)
+      assert.equal(cache.getQueryData(["private"]), undefined)
+      await assert.rejects(remote.actions.signIn(credentials), { kind: "busy" })
+    } else {
+      assert.equal(remote.getSnapshot().status, "authenticated")
+    }
+    post.release()
+    await ending
+    notify()
+    if (delivery === "resume") {
+      t.mock.timers.setTime(now + 180000)
+      env.resume()
+    }
+    if (delivery === "preflight") await assert.rejects(remote.protectedApi.get("/fixtures/items"))
+    const state = remote.getSnapshot()
+    assert.equal(state.user, null)
+    assert.equal(remoteTokens.getAccessToken(), null)
+    assert.equal(cache.getQueryData(["private"]), undefined)
+    if (outcome === "lost") {
+      assert.equal(state.status, "unavailable")
+      assert.equal(state.notice, "auth.uncertain")
+      assert.equal(state.logoutNotice, "auth.logoutUnconfirmed")
+      await assert.rejects(remote.actions.signIn(credentials))
+      await assert.rejects(remote.actions.signup(credentials))
+    } else {
+      assert.equal(env.read().state, "blocked")
+      assert.equal(state.status, "anonymous")
+      assert.equal(state.logoutNotice, "auth.sessionEndedElsewhere")
+      assert.equal(local.getSnapshot().logoutNotice, outcome === "success" ? "auth.loggedOut" : "auth.logoutFailed")
+    }
+    t.mock.timers.tick(300000)
+    env.resume()
+    await remote.whenSettled()
+    assert.deepEqual(env.calls, [...rotation, ...rotation, "csrf", "logout"])
+    assert.equal(remote.getSnapshot().logoutNotice, state.logoutNotice)
+  })
+}
+
+for (const state of ["ready", "blocked"]) {
+  test(`a ${state} replacement login after lock release suppresses obsolete logout success`, async t => {
+    const env = setup(t)
+    const owner = env.open()
+    await owner.initialize()
+    const locks = env.browser.navigator.locks
+    const request = locks.request.bind(locks)
+    locks.request = async (...args) => {
+      const result = await request(...args)
+      env.change("login")
+      env.raw = JSON.stringify({ ...env.read(), state })
+      return result
+    }
+    const notices = []
+    owner.subscribe(() => notices.push(owner.getSnapshot().logoutNotice))
+    await requestLogout(owner.actions.signOut)
+    assert.equal(owner.getSnapshot().notice, "auth.changed")
+    assert.ok(!notices.includes("auth.loggedOut"))
+    assert.equal(env.read().kind, "login")
+    assert.equal(env.read().state, state)
+    assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
+  })
+}
+
+test("a 204 without durable completion does not publish logout success", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies.logout = () => {
+    env.browser.localStorage.setItem = () => { throw new Error("Storage denied") }
+    return new Response(null, { status: 204 })
+  }
+  await requestLogout(owner.actions.signOut)
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+  assert.equal(owner.getSnapshot().status, "unavailable")
+  assert.equal(owner.getSnapshot().notice, "auth.unavailable")
+  assert.equal(env.read().state, "pending")
+  await assert.rejects(owner.actions.signIn(credentials))
+  assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
+})
+
+for (const kind of ["login", "refresh", "logout", "local logout"]) {
+  test(`synchronous logout during login does not misidentify a prior blocked ${kind}`, async t => {
+    const local = kind === "local logout"
+    const env = setup(t, local ? record : { ...record, kind, state: "blocked" })
+    const owner = env.open()
+    await owner.initialize()
+    if (local) {
+      await owner.actions.signOut()
+      assert.equal(owner.getSnapshot().logoutNotice, "auth.loggedOut")
+      env.calls.length = 0
+    }
+    const before = env.raw
+    const notices = []
+    let ending
+    owner.subscribe(() => {
+      const { status, notice, logoutNotice } = owner.getSnapshot()
+      if (notice || logoutNotice) notices.push(notice ?? logoutNotice)
+      if (status === "authenticating") ending = owner.actions.signOut()
+    })
+    const submitting = owner.actions.signIn(credentials)
+    assert.equal(owner.actions.signOut(), ending)
+    await Promise.all([assert.rejects(submitting, { kind: "cancelled" }),
+      assert.rejects(ending, { kind: "cancelled" }), owner.whenSettled()])
+    assert.deepEqual(env.calls, [])
+    assert.equal(env.raw, before)
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(owner.getSnapshot().user, null)
+    assert.equal(owner.getSnapshot().status, "anonymous")
+    assert.deepEqual(notices, ["auth.logoutNotSent"])
+  })
+}
+
+test("a new remote logout supersedes a queued local attempt without a second POST", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.client.setQueryData(["private"], "old")
+  const gate = pause()
+  env.beforeGrant = gate.wait
+  const ending = assert.rejects(owner.actions.signOut(), { kind: "cancelled" })
+  await gate.started
+  const previous = env.read()
+  const remote = {
+    ...previous, epoch: crypto.randomUUID(), operation: crypto.randomUUID(),
+    kind: "logout", state: "blocked", revision: previous.revision + 2,
+  }
+  env.raw = JSON.stringify(remote)
+  gate.release()
+  await ending
+  assert.deepEqual(env.read(), remote)
+  assert.deepEqual(env.calls, rotation)
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.sessionEndedElsewhere")
+  assert.equal(owner.getSnapshot().user, null)
+  assert.equal(tokens.getAccessToken(), null)
+  assert.equal(env.client.getQueryData(["private"]), undefined)
 })

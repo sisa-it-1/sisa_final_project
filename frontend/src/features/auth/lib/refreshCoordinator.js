@@ -36,6 +36,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   let sessionTarget = null
   let csrf = null
   let ending = null
+  let logoutAttempt = null
   let disposed = false
 
   function check(expected) {
@@ -209,6 +210,16 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     get active() { return active !== null || ending !== null },
     get csrfActive() { return csrf !== null },
     get controlStatus() { return control?.status },
+    // Only the initiating tab can distinguish a rejection from a pre-dispatch failure.
+    get logoutPhase() {
+      const record = control?.capture()
+      if (record?.kind !== "logout" || record.operation === logoutAttempt?.targetOperation) return null
+      return record.operation === logoutAttempt?.operation ? logoutAttempt.phase : "remote"
+    },
+    get logoutReplaced() {
+      const record = control?.capture()
+      return Boolean(logoutAttempt && record && record.epoch !== logoutAttempt.epoch)
+    },
   }
   if (!options) return coordinator
 
@@ -250,6 +261,8 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     const prior = active ?? csrf
     const pendingLogin = !sessionTarget && active?.credentials ? active : null
     const target = sessionTarget ?? active.target
+    // Pin the intent even if cancellation prevents creation of a logout record.
+    logoutAttempt = { epoch: target?.epoch, targetOperation: target?.operation }
     const controller = new AbortController()
     let localFailure
     function checkOwner() {
@@ -266,12 +279,18 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
         throw new ApiError("authentication")
       }
       await control.run("logout", controller.signal, async transaction => {
+        const pending = control.capture()
+        logoutAttempt.epoch = pending.epoch
+        logoutAttempt.operation = pending.operation
+        logoutAttempt.phase = "preparing"
         checkOwner()
         await api.logout(undefined, () => {
           checkOwner()
           transaction.beforePost()
+          logoutAttempt.phase = "dispatched"
         })
         transaction.received()
+        logoutAttempt.phase = "received"
       }, invalidateLocal, target)
       if (localFailure) throw localFailure
     }).finally(() => {
