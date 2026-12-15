@@ -5,17 +5,19 @@ import { useAuth } from "@/features/auth/hooks/useAuth"
 
 export function ProtectedRoute() {
   const { t } = useTranslation()
-  const { status } = useAuth()
+  const { status, user } = useAuth()
 
-  if (status === "authenticating") {
+  if (status === "initializing" || status === "authenticating" || (status === "refreshing" && !user)) {
+    const message = t(status === "refreshing" ? "auth.renewing" :
+      status === "initializing" ? "auth.restoring" : "auth.checking")
     return (
       <main className="grid min-h-svh place-items-center">
-        <h1 className="sr-only">{t("auth.checking")}</h1>
-        <LoadingState message={t("auth.checking")} />
+        <h1 className="sr-only">{message}</h1>
+        <LoadingState message={message} />
       </main>
     )
   }
-  if (status !== "authenticated") {
+  if (!user || (status !== "authenticated" && status !== "refreshing")) {
     return <Navigate to="/login" replace state={{ loginRequired: true }} />
   }
   return <Outlet />

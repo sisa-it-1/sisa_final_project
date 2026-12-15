@@ -222,7 +222,10 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       })
     } catch (error) {
       if (!acquired && signal?.aborted) throw new ApiError("cancelled")
-      if (!acquired) fail()
+      if (!acquired) {
+        broken = true
+        fail()
+      }
       throw normalizeApiError(error)
     } finally {
       busy = false
@@ -239,5 +242,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  return { run, reconcile, dispose }
+  return {
+    run, reconcile, dispose,
+    get status() { return broken || closed ? "unavailable" : seen?.state ?? "missing" },
+  }
 }

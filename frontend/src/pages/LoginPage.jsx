@@ -8,10 +8,10 @@ import { useAuth } from "@/features/auth/hooks/useAuth"
 
 export default function LoginPage() {
   const { t } = useTranslation()
-  const { expired } = useAuth()
+  const { notice: reason, detail, seconds } = useAuth()
   const { state } = useLocation()
   const notice = useRef(null)
-  const message = expired ? "auth.expired" : state?.loginRequired ? "auth.required" : null
+  const message = reason ?? (state?.loginRequired ? "auth.required" : null)
 
   useEffect(() => {
     if (message) notice.current?.focus()
@@ -45,6 +45,8 @@ export default function LoginPage() {
           className="mb-5 rounded-md bg-accent p-3 text-sm leading-6 text-accent-foreground [&:lang(ko)]:break-keep"
         >
           {t(message)}
+          {detail && !seconds && <span className="block">{t(detail)}</span>}
+          {seconds && <span className="block">{t("signup.wait", { seconds })}</span>}
         </p>
       )}
       <LoginForm />

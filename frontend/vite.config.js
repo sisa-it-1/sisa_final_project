@@ -4,7 +4,13 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-export default defineConfig({
+export default defineConfig(({ command, mode, isPreview }) => ({
+  // Only the designated development server participates until production verification.
+  define: {
+    'import.meta.env.AUTH_ORIGIN': JSON.stringify(
+      command === 'serve' && mode === 'development' && !isPreview ? 'http://127.0.0.1:5174' : null,
+    ),
+  },
   plugins: [react(), tailwindcss()],
   server: {
     proxy: {
@@ -21,4 +27,4 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-})
+}))

@@ -8,7 +8,7 @@ import { FieldError } from "@/components/common/FieldError"
 import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { resendVerificationCode, verifyEmail } from "@/features/auth/api/authApi"
+import { useAuth } from "../hooks/useAuth"
 import { setAuthValidationErrors } from "@/features/auth/lib/authFormErrors"
 import { resendVerificationSchema, verifyEmailSchema } from "@/features/auth/schemas/verifyEmailSchema"
 import { PasswordInput } from "./PasswordInput"
@@ -60,6 +60,7 @@ function showError(error, action, setError) {
 
 export function VerifyEmailForm({ onSuccess }) {
   const { t } = useTranslation()
+  const { resendVerificationCode, verifyEmail } = useAuth()
   const active = useRef(null)
   const [pending, setPending] = useState(null)
   const [delivery, setDelivery] = useState(null)

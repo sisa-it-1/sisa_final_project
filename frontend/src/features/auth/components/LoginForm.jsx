@@ -24,14 +24,14 @@ function showLoginError(error, setError) {
   }
 
   let message = getApiErrorKey(error)
-  if (error.kind === "confirmation" && !tokenErrors.includes(error.code)) {
+  if (error.status === 429 && error.retryAfterSeconds) {
+    message = "signup.wait"
+  } else if (error.kind === "confirmation" && !tokenErrors.includes(error.code)) {
     message = "login.confirmationFailed"
   } else if (error.kind === "invalidResponse") {
     message = "login.invalidResponse"
   } else if (error.kind === "busy") {
     message = "signup.busy"
-  } else if (error.status === 429 && error.retryAfterSeconds) {
-    message = "signup.wait"
   }
   setError("root.server", { type: "server", message, seconds: error.retryAfterSeconds })
 }

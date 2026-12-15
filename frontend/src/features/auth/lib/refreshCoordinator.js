@@ -101,7 +101,15 @@ function createCoordinator({ getUser, onChange }, api, tokens, options) {
     store.requireAccessToken(candidate)
     const refreshed = profile(user)
     flight.confirming = true
-    const me = profile(await api.getMe(candidate, signal))
+    let me
+    try {
+      me = profile(await api.getMe(candidate, signal))
+    } catch (error) {
+      const failure = normalizeApiError(error)
+      if (!credentials || failure.kind === "cancelled") throw failure
+      const { status, code, retryAfterSeconds } = failure
+      throw new ApiError("confirmation", { status, code, retryAfterSeconds })
+    }
     check(expected)
     if (!sameIdentity(refreshed, me) || (previous && !sameIdentity(previous, me)) ||
       (credentials && strip(me.email).toLowerCase() !== strip(credentials.email).toLowerCase())) {
@@ -191,6 +199,7 @@ function createCoordinator({ getUser, onChange }, api, tokens, options) {
     get generation() { return generation },
     get blocked() { return blocked },
     get active() { return active !== null },
+    get controlStatus() { return control?.status },
   }
   if (!options) return coordinator
 
