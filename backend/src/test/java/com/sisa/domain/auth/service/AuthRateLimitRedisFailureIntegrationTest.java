@@ -45,6 +45,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
   private static final String REFRESH_URL = "/api/auth/refresh";
 
+  private static final String LOGOUT_URL = "/api/auth/logout";
+
   private final String email = "redis-failure-" + UUID.randomUUID() + "@example.com";
 
   @Autowired private MockMvc mockMvc;
@@ -61,6 +63,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
   @MockitoSpyBean private LoginService loginService;
 
   @MockitoSpyBean private RefreshTokenService refreshTokenService;
+
+  @MockitoSpyBean private LogoutService logoutService;
 
   @MockitoBean private VerificationMailService verificationMailService;
 
@@ -85,6 +89,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
     assertRefreshUnavailable();
 
+    assertLogoutUnavailable();
+
     assertNoSideEffects();
 
     // テスト専用Redisコンテナを停止し、接続障害を発生させる。
@@ -97,6 +103,8 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertLoginUnavailable();
 
     assertRefreshUnavailable();
+
+    assertLogoutUnavailable();
 
     assertNoSideEffects();
   }
@@ -180,9 +188,30 @@ class AuthRateLimitRedisFailureIntegrationTest {
                     .noneMatch(value -> value.startsWith("refresh_token=")));
   }
 
+  private void assertLogoutUnavailable() throws Exception {
+
+    mockMvc
+        .perform(
+            post(LOGOUT_URL)
+                .with(csrf().asHeader())
+                .cookie(new Cookie("refresh_token", "A".repeat(43))))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                    .noneMatch(value -> value.startsWith("refresh_token=")));
+  }
+
   private void assertNoSideEffects() {
 
-    verifyNoInteractions(authService, verificationMailService, loginService, refreshTokenService);
+    verifyNoInteractions(
+        authService, verificationMailService, loginService, refreshTokenService, logoutService);
 
     Long userCount =
         jdbcTemplate.queryForObject(
