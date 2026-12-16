@@ -135,6 +135,13 @@
     "submit": "보고서 제출",
     "success": "보고서가 제출되었습니다.",
     "invalidPhoto": "5MB 이하의 JPG 또는 PNG 사진을 최대 3장까지 첨부할 수 있습니다.",
-    "unknown": "요청 결과를 확인할 수 없습니다. 다시 요청하기 전에 처리 상태를 확인해 주세요."
+    "unknown": "요청 결과를 확인할 수 없습니다. 다시 요청하기 전에 처리 상태를 확인해 주세요.",
+    "reviewQueue": "승인 대기 목록",
+    "branchId": "지점 ID (선택)",
+    "approve": "승인",
+    "reject": "반려",
+    "approveConfirm": "이 보고서를 승인하시겠습니까?",
+    "rejectConfirm": "이 보고서를 반려하시겠습니까?",
+    "reviewSuccess": "보고서 검토가 완료되었습니다."
   }
 }

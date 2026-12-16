@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -11,6 +11,7 @@ import {
   deleteAttachment,
   submitReport,
 } from "../api/reportApi"
+
 
 // Long 타입 ID의 정밀도 손실을 방지하기 위해 문자열로 검증
 function validId(id) {
@@ -52,6 +53,7 @@ export default function ReportSubmitForm({
   initialVersion = "",
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
 
   // 입력값과 사진 목록 관리
   const [assignmentId, setAssignmentId] = useState(initialAssignmentId)
@@ -163,6 +165,9 @@ export default function ReportSubmitForm({
         setMemo("")
         setPhotos([])
         setVersion("")
+        queryClient.invalidateQueries({
+          queryKey: ["reports"],
+        })
       },
       true
     )
