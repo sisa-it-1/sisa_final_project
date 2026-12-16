@@ -83,6 +83,36 @@ public class BranchService {
     return toResponse(branch);
   }
 
+  @Transactional
+  public BranchResponse update(
+      Long userId,
+      Long tenantId,
+      Long branchId,
+      String name,
+      boolean addressProvided,
+      String address) {
+    membershipAccess.requireBranch(userId, tenantId, branchId, BranchAction.UPDATE_BRANCH);
+
+    Branch branch =
+        branchRepository
+            .findByTenantIdAndId(tenantId, branchId)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.NOT_FOUND));
+
+    String updatedAddress = addressProvided ? address : branch.getAddress();
+    branch.update(name, updatedAddress);
+
+    try {
+      branchRepository.flush();
+    } catch (DataIntegrityViolationException exception) {
+      if (isBranchNameConflict(exception)) {
+        throw new BusinessException(OrganizationErrorCode.BRANCH_CONFLICT);
+      }
+      throw exception;
+    }
+
+    return toResponse(branch);
+  }
+
   private void requireHqAdmin(Long userId, Long tenantId) {
     TenantMembership membership = requireActiveTenantMembership(userId, tenantId);
     if (membership.getRole() != TenantRole.HQ_ADMIN) {
