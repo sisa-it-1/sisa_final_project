@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "react-router"
 import { useAuth } from "@/features/auth/hooks/useAuth"
-import { createMockPost, fetchMockBoard, fetchMockBoards, fetchMockPosts } from "../mocks/communityMock"
+import { createMockPost, fetchMockBoard, fetchMockBoards, fetchMockPost, fetchMockPosts } from "../mocks/communityMock"
 
 // ?mock=empty / ?mock=error を読む（仮データ確認用）
 function useMockMode() {
@@ -47,5 +47,13 @@ export function useCreatePost(boardId) {
       mode,
     ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["community", "posts", boardId] }),
+  })
+}
+
+export function usePost(postId) {
+  const mode = useMockMode()
+  return useQuery({
+    queryKey: ["community", "post", postId, mode],
+    queryFn: () => fetchMockPost(postId, mode),
   })
 }

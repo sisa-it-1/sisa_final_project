@@ -20,8 +20,8 @@ export default function PostCreatePage() {
   const listPath = `/community/boards/${boardId}`
 
   async function save(values) {
-    await createPost.mutateAsync(values)
-    navigate(listPath)
+    const post = await createPost.mutateAsync(values)
+    navigate(`/community/posts/${post.id}`)
   }
 
   if (board.isPending) return <LoadingState />

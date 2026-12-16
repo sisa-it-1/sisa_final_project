@@ -28,6 +28,11 @@
       "saving": "保存中…",
       "cancel": "キャンセル",
       "leaveConfirm": "保存していない内容があります。このページを離れますか？"
+    },
+    "postDetail": {
+      "back": "投稿一覧へ",
+      "edit": "編集",
+      "delete": "削除"
     }
   }
 }

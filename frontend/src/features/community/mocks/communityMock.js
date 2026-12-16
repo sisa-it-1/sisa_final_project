@@ -36,7 +36,10 @@ const posts = Array.from({ length: 23 }, (_, index) => {
       ? { id: "2", displayName: "田中" }
       : { id: "3", displayName: "김민수" },
     commentCount: id % 4,
+    content: `お知らせ ${id} の本文です。\n来週のシフト表を確認してください。`,
+    version: 0,
     createdAt: new Date(Date.UTC(2026, 11, 1, 0, 0) + id * 60 * 60 * 1000).toISOString(),
+    updatedAt: new Date(Date.UTC(2026, 11, 1, 0, 0) + id * 60 * 60 * 1000).toISOString(),
   }
 })
 
@@ -81,5 +84,12 @@ export async function createMockPost(boardId, values, author, mode) {
     updatedAt: now,
   }
   posts.unshift(post)
+  return post
+}
+
+export async function fetchMockPost(postId, mode) {
+  await wait(mode)
+  const post = posts.find(item => item.id === postId)
+  if (!post) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
   return post
 }
