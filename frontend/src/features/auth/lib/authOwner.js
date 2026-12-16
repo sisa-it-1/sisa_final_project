@@ -31,25 +31,65 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   let coordinator
   let initialization
   let renewal
+  let signingOut
+  let retiredGeneration = -1
   let renewAt
   let timer
   let disposed = false
 
-  function publish(next) {
+  function publish(next, { propagate = false } = {}) {
     if (disposed) return
     snapshot = next
-    for (const listener of listeners) listener()
+    let failure
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        // Keep notifying other subscribers, especially when retiring a session.
+        if (propagate) failure ??= normalizeApiError(error)
+      }
+    }
+    // Only explicit actions and session commits have a caller to handle failure.
+    // Background notifications must not interrupt inspection or renewal.
+    if (failure) throw failure
   }
 
   function loss(notice, failure) {
     const status = coordinator?.controlStatus
-    if (status === "uncertain") return unavailable("auth.uncertain")
+    if (status === "uncertain") {
+      const state = unavailable("auth.uncertain")
+      return coordinator.logoutPhase ? { ...state, logoutNotice: "auth.logoutUnconfirmed" } : state
+    }
     if (status === "unavailable") return unavailable("auth.unavailable")
     return {
       ...anonymous, notice, expired: notice === "auth.expired",
       detail: failure?.status && failure.status !== 401 ? getApiErrorKey(failure) : null,
       seconds: failure?.retryAfterSeconds,
     }
+  }
+
+  function logoutResult(failure) {
+    const phase = coordinator.logoutPhase
+    const status = coordinator.controlStatus
+    if (status === "uncertain") return loss(null)
+    if (status === "unavailable") {
+      const sent = phase === "dispatched" || phase === "received" || phase === "remote"
+      return { ...loss(null), logoutNotice: sent ? "auth.logoutUnconfirmed" : "auth.logoutNotSent" }
+    }
+    if (phase === "remote") {
+      // A shared blocked record never proves that the server accepted logout.
+      return {
+        ...anonymous, status: status === "pending" ? "loggingOut" : "anonymous",
+        logoutNotice: "auth.sessionEndedElsewhere",
+      }
+    }
+    if (!phase && coordinator.logoutReplaced) return loss("auth.changed")
+    if (!failure && phase === "received" && status === "blocked") {
+      return { ...loss(null), logoutNotice: "auth.loggedOut" }
+    }
+    const logoutNotice = !phase || phase === "preparing" ? "auth.logoutNotSent" :
+      phase === "dispatched" ? "auth.logoutFailed" : "auth.logoutUnconfirmed"
+    return { ...loss(null, failure), logoutNotice }
   }
 
   function schedule(at) {
@@ -69,13 +109,16 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     // QueryClient.clear synchronously destroys (and cancels) all current queries.
     // There are no public queries yet. Never defer removal to a later session.
     if (!previous || !next) queryClient.clear()
+    if (disposed || next !== session) return
     if (!next) {
-      publish(loss(previous ? "auth.changed" : null))
+      if (signingOut) publish(snapshot, { propagate: true })
+      else if (coordinator.logoutPhase === "remote") publish(logoutResult())
+      else publish(loss(previous ? "auth.changed" : null))
       return
     }
     renewAt = renewalTime(next.expiresAt, Date.now())
     schedule(Math.min(renewAt, next.expiresAt))
-    publish({ ...next, status: "authenticated", expired: false })
+    publish({ ...next, status: "authenticated", expired: false }, { propagate: true })
   }
 
   async function refresh(initial) {
@@ -88,7 +131,8 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       await coordinator.request(undefined, expected)
     } catch (error) {
       const failure = normalizeApiError(error)
-      if (disposed || session || coordinator.generation > expected + 1) return failure
+      if (disposed || session || expected <= retiredGeneration || coordinator.generation > expected + 1) return failure
+      if (snapshot.logoutNotice) return failure
       if (failure.kind === "cancelled" && snapshot.notice) return failure
       const expired = (expiresAt != null && expiresAt <= Date.now()) || failure.code === "AUTH_REFRESH_TOKEN_INVALID"
       const notice = expired ? "auth.expired" : initial ? "auth.restoreFailed" : "auth.renewFailed"
@@ -108,7 +152,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   }
 
   function checkSession() {
-    if (disposed || !coordinator) return
+    if (disposed || !coordinator || signingOut) return
     coordinator.reconcile()
     if (!session) return
 
@@ -189,11 +233,16 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     browser.document.addEventListener("visibilitychange", checkSession)
 
     const status = coordinator.controlStatus
-    if (!coordinator.blocked && (status === "ready" || status === "pending")) {
+    if (status === "pending" && coordinator.logoutPhase === "remote") {
+      queryClient.clear()
+      publish(logoutResult())
+      coordinator.reconcile()
+      await coordinator.whenSettled()
+    } else if (!coordinator.blocked && (status === "ready" || status === "pending")) {
       await refresh(true)
     } else {
       queryClient.clear()
-      publish(loss(status === "blocked" ? "auth.restoreFailed" : null))
+      publish(loss(status === "blocked" && !coordinator.logoutPhase ? "auth.restoreFailed" : null))
     }
   }
 
@@ -205,18 +254,58 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function requireGuest(signal) {
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (!coordinator || snapshot.status === "unavailable") throw new ApiError("authentication")
-    if (snapshot.status !== "anonymous" || coordinator.active) throw new ApiError("busy")
+    if (signingOut || snapshot.status !== "anonymous" || coordinator.active) throw new ApiError("busy")
   }
 
   async function signIn(credentials, signal) {
     requireGuest(signal)
-    publish({ ...anonymous, status: "authenticating" })
+    const pending = { ...anonymous, status: "authenticating" }
+    const controller = new AbortController()
+    const login = coordinator.login(
+      credentials,
+      signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    )
     try {
-      await coordinator.login(credentials, signal)
+      publish(pending, { propagate: true })
+      await login
     } catch (error) {
-      if (!disposed && snapshot.status === "authenticating") publish(loss(null))
-      throw normalizeApiError(error)
+      // Publication can throw before the queued login starts. Retire only this flight.
+      controller.abort()
+      await Promise.allSettled([login])
+      const failure = normalizeApiError(error)
+      if (!disposed && snapshot === pending) publish(loss(null))
+      throw failure
     }
+  }
+
+  // Component lifetime cannot cancel logout. All callers share the same outcome.
+  function signOut() {
+    if (signingOut) return signingOut
+    if (disposed) return Promise.reject(new ApiError("cancelled"))
+    if (!session && !(coordinator?.active && ["initializing", "authenticating"].includes(snapshot.status))) {
+      return Promise.reject(new ApiError("authentication"))
+    }
+
+    const result = Promise.withResolvers()
+    function finish(failure) {
+      try {
+        if (!disposed) {
+          coordinator.reconcile()
+          publish(logoutResult(failure), { propagate: true })
+        }
+      } catch (error) {
+        throw failure ?? normalizeApiError(error)
+      } finally {
+        signingOut = null
+      }
+      if (failure) throw failure
+    }
+    signingOut = result.promise.then(() => finish(), error => finish(normalizeApiError(error)))
+    retiredGeneration = coordinator.generation
+    clearTimeout(timer)
+    snapshot = { ...anonymous, status: "loggingOut" }
+    result.resolve(coordinator.logout())
+    return signingOut
   }
 
   function guestOperation(name) {
@@ -230,6 +319,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     await initialization
     await renewal
     await coordinator?.whenSettled()
+    if (signingOut) await Promise.allSettled([signingOut])
   }
 
   function dispose() {
@@ -260,6 +350,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     },
     actions: {
       signIn,
+      signOut,
       signup: guestOperation("signup"),
       verifyEmail: guestOperation("verifyEmail"),
       resendVerificationCode: guestOperation("resendVerificationCode"),

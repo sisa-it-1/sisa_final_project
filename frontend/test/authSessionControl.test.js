@@ -142,6 +142,7 @@ function context(t, initial = ready) {
       onChange(session) {
         current = session?.user ?? null
         changes.push(session)
+        env.onChange?.(session)
         if (session) commits.push([locks.held, env.record()?.state])
       },
     }, { browser, origin, tokens })
@@ -169,6 +170,7 @@ function context(t, initial = ready) {
     const response = await env.replies[path]?.(request)
     if (response) return response
     if (path === "csrf") return Response.json(csrf)
+    if (path === "logout") return new Response(null, { status: 204 })
     if (path === "me") return Response.json(user)
     if (path === "login" || path === "refresh") return Response.json(result)
     throw new Error("Unexpected request")
@@ -739,4 +741,298 @@ test("metadata write failure during an uncertain outcome preserves the original 
   await fails(next.auth.login(credentials))
   assert.equal(env.record().state, "uncertain")
   assert.deepEqual(env.calls, ["csrf", "refresh"])
+})
+
+async function restored(t) {
+  const env = context(t)
+  const tab = await env.tab()
+  await tab.auth.request()
+  env.calls.length = env.writes.length = 0
+  return { ...tab, env }
+}
+
+test("logout retires the epoch and shares its barrier with synchronous reentry", async t => {
+  const { auth, tokens, env } = await restored(t)
+  const other = await env.tab()
+  await other.auth.request()
+  const before = env.record()
+  const generation = auth.generation
+  const post = gate()
+  env.replies.logout = post.pause
+  let nested
+  env.onChange = () => { nested = auth.logout() }
+  const first = auth.logout()
+  delete env.onChange
+  assert.equal(nested, first)
+  assert.equal(auth.logout(), first)
+  assert.equal(auth.generation, generation + 1)
+  assert.equal(tokens.getAccessToken(), null)
+  assert.ok(auth.blocked)
+  await fails(auth.request())
+  await fails(auth.getCsrfToken(), "busy")
+  await fails(auth.login(credentials), "busy")
+  await post.entered
+  const pending = env.record()
+  assert.notEqual(pending.epoch, before.epoch)
+  assert.notEqual(pending.operation, before.operation)
+  assert.deepEqual(pending, {
+    ...before, epoch: pending.epoch, operation: pending.operation, revision: before.revision + 1,
+    kind: "logout", state: "pending",
+  })
+  other.storage({ key })
+  assert.equal(other.tokens.getAccessToken(), null)
+  await fails(other.auth.request())
+  let settled = false
+  const waiting = auth.whenSettled().then(() => { settled = true })
+  await fails(auth.login(credentials), "busy")
+  assert.equal(settled, false)
+  post.release()
+  assert.equal(await first, undefined)
+  await waiting
+  assert.deepEqual(env.record(), { ...pending, state: "blocked", revision: pending.revision + 1 })
+  await fails(auth.logout())
+  await fails((await env.tab()).auth.request())
+  assert.deepEqual(env.calls, ["csrf", "refresh", "me", "csrf", "logout"])
+  await auth.login(credentials)
+  assert.notEqual(env.record().epoch, pending.epoch)
+  assert.equal(env.record().state, "ready")
+})
+
+for (const [status, code, state] of [
+  [403, "SECURITY_ACCESS_DENIED", "blocked"],
+  [429, "AUTH_RATE_LIMIT_EXCEEDED", "blocked"],
+  [503, "AUTH_RATE_LIMIT_UNAVAILABLE", "blocked"],
+  [503, "AUTH_REFRESH_TOKEN_UNAVAILABLE", "uncertain"],
+  [500, "AUTH_REFRESH_TOKEN_OPERATION_FAILED", "uncertain"],
+  [500, "AUTH_LOGOUT_OPERATION_FAILED", "uncertain"],
+  [500, "COMMON_INTERNAL_SERVER_ERROR", "uncertain"],
+  [401, "AUTH_REFRESH_TOKEN_INVALID", "uncertain"],
+  [500, "AUTH_RATE_LIMIT_UNAVAILABLE", "uncertain"],
+  [403, "UNKNOWN_CODE", "uncertain"],
+]) {
+  test(`logout ${status} ${code} persists ${state} and preserves the failure`, async t => {
+    const { auth, env } = await restored(t)
+    env.replies.logout = () => Response.json({ code }, { status, headers: { "Retry-After": "12" } })
+    await assert.rejects(auth.logout(), { code, status, retryAfterSeconds: status === 429 ? 12 : null })
+    assert.deepEqual(env.writes.map(item => item.state), ["pending", state])
+    await fails(auth.request())
+    await fails(auth.logout())
+    const next = await env.tab()
+    await fails(next.auth.request())
+    if (state === "uncertain") await fails(next.auth.login(credentials))
+    assert.deepEqual(env.calls, ["csrf", "logout"])
+  })
+}
+
+for (const [phase, kind, state] of [
+  ["csrf", "network", "blocked"],
+  ["logout", "network", "uncertain"],
+  ["logout", "timeout", "uncertain"],
+  ["logout", "invalidResponse", "uncertain"],
+]) {
+  test(`${phase} ${kind} during logout persists ${state} without retry`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const { auth, env } = await restored(t)
+    env.replies[phase] = request => {
+      if (kind === "network") throw new TypeError("Failed to fetch")
+      if (kind === "invalidResponse") return Response.json({})
+      return new Promise((resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason))
+        t.mock.timers.tick(10000)
+      })
+    }
+    await fails(auth.logout(), kind)
+    assert.equal(env.record().state, state)
+    assert.deepEqual(env.calls, phase === "csrf" ? ["csrf"] : ["csrf", "logout"])
+  })
+}
+
+for (const phase of ["csrf", "refresh", "me", "standalone CSRF"]) {
+  test(`logout during ${phase} waits outside the lock and prevents obsolete commits`, async t => {
+    const { auth, env, tokens } = await restored(t)
+    const pending = gate()
+    const standalone = phase === "standalone CSRF"
+    env.replies[standalone ? "csrf" : phase] = pending.pause
+    const prior = fails(standalone ? auth.getCsrfToken() : auth.request(), "cancelled")
+    await pending.entered
+    const ending = auth.logout()
+    assert.equal(tokens.getAccessToken(), null)
+    await fails(auth.request())
+    await fails(auth.login(credentials), "busy")
+    assert.equal(env.locks.grants, 2)
+    assert.ok(env.locks.held)
+    pending.release()
+    await Promise.all([prior, ending])
+    const prefix = standalone || phase === "csrf" ? ["csrf"] :
+      phase === "refresh" ? ["csrf", "refresh"] : ["csrf", "refresh", "me"]
+    assert.deepEqual(env.calls, [...prefix, "csrf", "logout"])
+    assert.equal(env.commits.length, 1)
+    assert.equal(env.record().state, "blocked")
+    assert.equal(env.record().kind, "logout")
+    assert.equal(env.locks.grants, 3)
+  })
+}
+
+test("logout cancels a queued rotation before its CSRF and POST", async t => {
+  const { auth, tokens, env } = await restored(t)
+  const holder = await env.tab()
+  const csrfGate = gate()
+  env.replies.csrf = csrfGate.pause
+  const first = holder.auth.getCsrfToken()
+  await csrfGate.entered
+  const queued = env.locks.next()
+  const renewal = fails(auth.request(), "cancelled")
+  await queued
+  const ending = auth.logout()
+  assert.equal(tokens.getAccessToken(), null)
+  await renewal
+  assert.deepEqual(env.calls, ["csrf"])
+  csrfGate.release()
+  await Promise.all([first, ending])
+  assert.deepEqual(env.calls, ["csrf", "csrf", "logout"])
+  assert.deepEqual(env.writes.map(record => record.kind), ["logout", "logout"])
+  assert.equal(env.record().state, "blocked")
+})
+
+test("a lost rotation response blocks queued logout and login", async t => {
+  const { auth, env } = await restored(t)
+  const post = gate()
+  env.replies.refresh = async () => { await post.pause(); throw new TypeError("Failed to fetch") }
+  const renewal = fails(auth.request(), "network")
+  await post.entered
+  const ending = fails(auth.logout())
+  post.release()
+  await Promise.all([ending, renewal])
+  await fails(auth.login(credentials))
+  assert.equal(env.record().kind, "refresh")
+  assert.equal(env.record().state, "uncertain")
+  assert.deepEqual(env.calls, ["csrf", "refresh"])
+})
+
+for (const kind of ["refresh", "login"]) {
+  test(`queued logout rechecks a concurrent ${kind} without notifications`, async t => {
+    const { auth, env } = await restored(t)
+    const other = await env.tab()
+    const post = gate()
+    env.replies[kind] = post.pause
+    const preceding = kind === "login" ? other.auth.login(credentials) : other.auth.request()
+    await post.entered
+    const queued = env.locks.next()
+    const ending = auth.logout()
+    await queued
+    post.release()
+    await preceding
+    if (kind === "login") {
+      await fails(ending, "cancelled")
+      assert.ok(other.tokens.getAccessToken())
+      assert.equal(env.record().kind, "login")
+      assert.equal(env.record().state, "ready")
+      assert.deepEqual(env.calls, ["csrf", "login", "me"])
+    } else {
+      await ending
+      assert.deepEqual(env.calls, ["csrf", "refresh", "me", "csrf", "logout"])
+    }
+  })
+}
+
+test("logout cannot adopt a new epoch observed while waiting for a predecessor", async t => {
+  const { auth, env, storage } = await restored(t)
+  const other = await env.tab()
+  const gate1 = gate()
+  const gate2 = gate()
+  env.replies.login = gate1.pause
+  env.replies.csrf = () => env.record().kind === "login" ? undefined : gate2.pause()
+  const prior = fails(auth.getCsrfToken(), "cancelled")
+  await gate2.entered
+  const queued = env.locks.next()
+  const login = other.auth.login(credentials)
+  await queued
+  const ending = fails(auth.logout(), "cancelled")
+  gate2.release()
+  await gate1.entered
+  storage({ key })
+  gate1.release()
+  await Promise.all([prior, login, ending])
+  assert.deepEqual(env.calls, ["csrf", "csrf", "login", "me"])
+  assert.equal(env.record().kind, "login")
+  assert.equal(env.record().state, "ready")
+  await fails(auth.logout())
+})
+
+for (const phase of ["lock", "corrupt", "pending", "blocked", "uncertain"]) {
+  test(`logout fails closed on ${phase} failure without retrying or resetting storage`, async t => {
+    const { auth, env, tokens } = await restored(t)
+    if (phase === "lock") env.locks.request = () => { throw new Error("Unavailable") }
+    else if (phase === "corrupt") env.raw = "{"
+    else env.writeFailure = phase
+    if (phase === "uncertain") env.replies.logout = () => { throw new TypeError("Failed to fetch") }
+    const raw = env.raw
+    await fails(auth.logout(), phase === "lock" ? "unknown" : phase === "uncertain" ? "network" : "authentication")
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(auth.controlStatus, "unavailable")
+    await fails(auth.request())
+    await fails(auth.login(credentials))
+    if (phase === "uncertain" || phase === "blocked") {
+      assert.equal(env.record().state, "pending")
+      env.writeFailure = null
+      await fails((await env.tab()).auth.login(credentials))
+      assert.equal(env.record().state, "uncertain")
+      assert.deepEqual(env.calls, ["csrf", "logout"])
+    } else {
+      assert.equal(env.raw, raw)
+      assert.deepEqual(env.calls, [])
+    }
+  })
+}
+
+test("replacement during logout CSRF prevents POST and any final write", async t => {
+  const { auth, env } = await restored(t)
+  const csrfGate = gate()
+  env.replies.csrf = csrfGate.pause
+  const ending = fails(auth.logout())
+  await csrfGate.entered
+  const replacement = JSON.stringify({ ...ready, epoch: crypto.randomUUID(), revision: 9 })
+  env.raw = replacement
+  csrfGate.release()
+  await ending
+  assert.equal(env.raw, replacement)
+  assert.equal(auth.controlStatus, "unavailable")
+  assert.deepEqual(env.calls, ["csrf"])
+})
+
+test("a ready logout record is never valid", async t => {
+  const env = context(t, { ...ready, kind: "logout" })
+  await fails(env.tab())
+  assert.deepEqual(env.writes, [])
+})
+
+test("an observed pending logout cannot be replaced by a rotation in its epoch", async t => {
+  const pending = { ...ready, kind: "logout", state: "pending" }
+  const env = context(t, pending)
+  const tab = await env.tab()
+  env.raw = JSON.stringify({ ...ready, revision: 4, kind: "refresh", operation: crypto.randomUUID() })
+  tab.storage({ key })
+  assert.equal(tab.auth.controlStatus, "unavailable")
+  await fails(tab.auth.request())
+  await fails(tab.auth.login(credentials))
+  assert.deepEqual(env.calls, [])
+  assert.deepEqual(env.writes, [])
+})
+
+test("simultaneous logout from two owners dispatches once and retires queued login", async t => {
+  const { auth, env } = await restored(t)
+  const second = await env.tab()
+  const guest = await env.tab()
+  await second.auth.request()
+  const post = gate()
+  env.replies.logout = post.pause
+  const first = auth.logout()
+  await post.entered
+  const duplicate = fails(second.auth.logout(), "cancelled")
+  const queuedLogin = fails(guest.auth.login(credentials), "cancelled")
+  post.release()
+  await Promise.all([first, duplicate, queuedLogin])
+  assert.deepEqual(env.calls, ["csrf", "refresh", "me", "csrf", "logout"])
+  assert.equal(env.record().state, "blocked")
+  assert.equal(second.tokens.getAccessToken(), null)
 })

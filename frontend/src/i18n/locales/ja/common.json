@@ -55,6 +55,14 @@
     "confirmationFailed": "ログイン状態を確認できませんでした。もう一度ログインしてください。"
   },
   "auth": {
+    "logout": "ログアウト",
+    "loggingOut": "ログアウトしています…",
+    "loggedOut": "ログアウトしました。",
+    "logoutFailed": "このタブのログイン状態は終了しましたが、サーバーでのログアウトに失敗しました。",
+    "logoutNotSent": "このタブのログイン状態は終了しましたが、ログアウト要求を送信できませんでした。",
+    "logoutUnconfirmed": "このタブのログイン状態は終了しました。$t(errors.auth.logoutOperationFailed)",
+    "logoutWait": "操作回数が上限に達しました。サーバーが指定した待ち時間は{{seconds}}秒です。",
+    "sessionEndedElsewhere": "別のタブでセッションが終了しました。",
     "checking": "ログイン状態を確認しています…",
     "restoring": "ログイン状態を復元しています…",
     "renewing": "ログイン状態を更新しています…",

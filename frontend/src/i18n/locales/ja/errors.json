@@ -34,7 +34,8 @@
     "refreshTokenUnavailable": "現在ログイン状態を更新できません。しばらくしてからもう一度お試しください。",
     "refreshTokenOperationFailed": "ログイン状態の更新に失敗しました。",
     "loginFailed": "メールアドレスまたはパスワードが正しくありません。",
-    "loginOperationFailed": "ログイン処理に失敗しました。しばらくしてからもう一度お試しください。"
+    "loginOperationFailed": "ログイン処理に失敗しました。しばらくしてからもう一度お試しください。",
+    "logoutOperationFailed": "サーバーでのログアウト完了を確認できませんでした。"
   },
   "mail": {
     "sendFailed": "メールを送信できませんでした。"
