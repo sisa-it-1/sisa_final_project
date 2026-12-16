@@ -2,7 +2,7 @@
 import { ChevronLeft, ChevronRight, PenLine } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link, useParams, useSearchParams } from "react-router"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { EmptyState } from "@/components/common/EmptyState"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
@@ -38,7 +38,7 @@ export default function PostListPage() {
   } else if (error) {
     content = (
       <ErrorState
-        message={t(getApiErrorKey(error))}
+        message={t(getCommunityErrorKey(error))}
         onRetry={retry}
         retrying={board.isFetching || posts.isFetching}
       />

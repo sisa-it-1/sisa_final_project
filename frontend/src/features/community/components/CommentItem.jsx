@@ -3,12 +3,12 @@ import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/features/auth/hooks/useAuth"
-import { setServerErrors } from "@/lib/formErrors"
+import { setCommunityServerErrors } from "@/features/community/lib/communityErrors"
 import { useDeleteComment, useUpdateComment } from "../hooks/useCommunityQueries"
 import { COMMENT_MAX, commentSchema } from "../schemas/commentSchema"
 
@@ -45,7 +45,7 @@ export function CommentItem({ comment, postId }) {
       })
       setEditing(false)
     } catch (error) {
-      setServerErrors(error, setError, { content: "content" }, t)
+      setCommunityServerErrors(error, setError, { content: "content" }, t)
     }
   }
 
@@ -54,7 +54,7 @@ export function CommentItem({ comment, postId }) {
     try {
       await deleteComment.mutateAsync({ commentId: comment.id, version: comment.version })
     } catch (error) {
-      toast.error(t(getApiErrorKey(error)))
+      toast.error(t(getCommunityErrorKey(error)))
     }
   }
 

@@ -9,7 +9,7 @@ import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { setServerErrors } from "@/lib/formErrors"
+import { setCommunityServerErrors } from "@/features/community/lib/communityErrors"
 
 const TITLE_MAX = 200
 const CONTENT_MAX = 10000
@@ -54,7 +54,7 @@ export function PostForm({ defaultValues, onSave, cancelTo }) {
       await onSave(values)
     } catch (error) {
       saved.current = false
-      setServerErrors(error, setError, { title: "title", content: "content" }, t)
+      setCommunityServerErrors(error, setError, { title: "title", content: "content" }, t)
     }
   }
 

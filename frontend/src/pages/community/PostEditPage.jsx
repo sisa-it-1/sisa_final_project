@@ -1,7 +1,7 @@
 // COM-03 投稿の編集（作成と同じ PostForm を使う）
 import { useTranslation } from "react-i18next"
 import { useNavigate, useParams } from "react-router"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -28,14 +28,14 @@ export default function PostEditPage() {
   if (post.error) {
     return (
       <ErrorState
-        message={t(getApiErrorKey(post.error))}
+        message={t(getCommunityErrorKey(post.error))}
         onRetry={post.refetch}
         retrying={post.isFetching}
       />
     )
   }
   if (String(user?.userId) !== post.data.author.id) {
-    return <ErrorState message={t("errors.security.accessDenied")} />
+        return <ErrorState message={t("community.errors.forbidden")} />
   }
 
   return (

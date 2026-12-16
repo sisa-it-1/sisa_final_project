@@ -1,7 +1,7 @@
 // COM-03 投稿の作成
 import { useTranslation } from "react-i18next"
 import { useNavigate, useParams } from "react-router"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -28,7 +28,7 @@ export default function PostCreatePage() {
   if (board.error) {
     return (
       <ErrorState
-        message={t(getApiErrorKey(board.error))}
+        message={t(getCommunityErrorKey(board.error))}
         onRetry={board.refetch}
         retrying={board.isFetching}
       />

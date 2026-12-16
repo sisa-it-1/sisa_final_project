@@ -3,7 +3,7 @@ import { ChevronLeft, PenLine, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useParams } from "react-router"
 import { toast } from "sonner"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -32,7 +32,7 @@ export default function PostDetailPage() {
   if (post.error) {
     return (
       <ErrorState
-        message={t(getApiErrorKey(post.error))}
+        message={t(getCommunityErrorKey(post.error))}
         onRetry={post.refetch}
         retrying={post.isFetching}
       />
@@ -48,7 +48,7 @@ export default function PostDetailPage() {
       await deletePost.mutateAsync({ version: post.data.version, boardId })
       navigate(`/community/boards/${boardId}`, { replace: true })
     } catch (error) {
-      toast.error(t(getApiErrorKey(error)))
+      toast.error(t(getCommunityErrorKey(error)))
     }
   }
   

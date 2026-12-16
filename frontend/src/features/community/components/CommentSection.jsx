@@ -1,13 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { useTranslation } from "react-i18next"
-import { getApiErrorKey } from "@/api/errorMessages"
+import { getCommunityErrorKey, setCommunityServerErrors } from "@/features/community/lib/communityErrors"
 import { ErrorState } from "@/components/common/ErrorState"
 import { FormField } from "@/components/common/FormField"
 import { LoadingState } from "@/components/common/LoadingState"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { setServerErrors } from "@/lib/formErrors"
 import { useComments, useCreateComment } from "../hooks/useCommunityQueries"
 import { COMMENT_MAX, commentSchema } from "../schemas/commentSchema"
 import { CommentItem } from "./CommentItem"
@@ -26,7 +25,7 @@ export function CommentSection({ postId }) {
       await createComment.mutateAsync(values.content)
       reset()
     } catch (error) {
-      setServerErrors(error, setError, { content: "content" }, t)
+      setCommunityServerErrors(error, setError, { content: "content" }, t)
     }
   }
 
@@ -38,7 +37,7 @@ export function CommentSection({ postId }) {
   } else if (comments.error) {
     list = (
       <ErrorState
-        message={t(getApiErrorKey(comments.error))}
+        message={t(getCommunityErrorKey(comments.error))}
         onRetry={comments.refetch}
         retrying={comments.isFetching}
       />

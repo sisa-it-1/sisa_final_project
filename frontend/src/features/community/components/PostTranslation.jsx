@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { useTranslatePost } from "../hooks/useCommunityQueries"
+import { getCommunityErrorKey } from "../lib/communityErrors"
 
 const targetLanguages = ["ko", "ja", "en"]
 
@@ -35,7 +36,9 @@ export function PostTranslation({ postId }) {
       </div>
 
       {translate.isError && (
-        <p role="alert" className="mt-2 text-sm text-destructive">{t("community.translation.failed")}</p>
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {t("community.translation.failed")} {t(getCommunityErrorKey(translate.error))}
+        </p>
       )}
 
       {translate.data && (
