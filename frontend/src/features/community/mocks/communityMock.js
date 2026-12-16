@@ -59,3 +59,27 @@ export async function fetchMockPosts(boardId, page, size, mode) {
     totalPages: Math.ceil(all.length / size),
   }
 }
+
+// 投稿の作成（仮）。形は PostResponse（#107）に合わせている
+let nextPostId = posts.length + 1
+
+export async function createMockPost(boardId, values, author, mode) {
+  await wait(mode)
+  if (!boards.some(board => board.id === boardId)) {
+    throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  }
+  const now = new Date().toISOString()
+  const post = {
+    id: String(nextPostId++),
+    boardId,
+    title: values.title,
+    content: values.content,
+    author,
+    commentCount: 0,
+    version: 0,
+    createdAt: now,
+    updatedAt: now,
+  }
+  posts.unshift(post)
+  return post
+}

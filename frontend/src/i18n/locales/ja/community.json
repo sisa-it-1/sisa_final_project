@@ -19,6 +19,15 @@
       "previous": "前のページ",
       "next": "次のページ",
       "commentCount": "コメント数"
+    },
+    "postForm": {
+      "createTitle": "投稿の作成",
+      "title": "タイトル",
+      "content": "本文",
+      "save": "保存する",
+      "saving": "保存中…",
+      "cancel": "キャンセル",
+      "leaveConfirm": "保存していない内容があります。このページを離れますか？"
     }
   }
 }
