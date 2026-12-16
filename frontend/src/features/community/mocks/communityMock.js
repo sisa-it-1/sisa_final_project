@@ -23,3 +23,39 @@ export async function fetchMockBoards(mode) {
   await wait(mode)
   return mode === "empty" ? [] : boards
 }
+
+
+// 投稿一覧の仮データ。形は PostSummaryResponse と PageResponse（#107）に合わせている
+const posts = Array.from({ length: 23 }, (_, index) => {
+  const id = 23 - index
+  return {
+    id: String(id),
+    boardId: "1",
+    title: `お知らせ ${id}：来週のシフトについて`,
+    author: id % 2 === 0
+      ? { id: "2", displayName: "田中" }
+      : { id: "3", displayName: "김민수" },
+    commentCount: id % 4,
+    createdAt: new Date(Date.UTC(2026, 11, 1, 0, 0) + id * 60 * 60 * 1000).toISOString(),
+  }
+})
+
+export async function fetchMockBoard(boardId, mode) {
+  await wait(mode)
+  const board = boards.find(item => item.id === boardId)
+  if (!board) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  return board
+}
+
+export async function fetchMockPosts(boardId, page, size, mode) {
+  await wait(mode)
+  const all = mode === "empty" ? [] : posts.filter(post => post.boardId === boardId)
+  const start = page * size
+  return {
+    items: all.slice(start, start + size),
+    page,
+    size,
+    totalElements: all.length,
+    totalPages: Math.ceil(all.length / size),
+  }
+}

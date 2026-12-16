@@ -7,7 +7,18 @@
     },
     "boards": {
       "title": "게시판",
-      "description": "소속된 회사와 지점의 게시판입니다."
+      "description": "소속된 회사와 지점의 게시판입니다.",
+      "back": "게시판 목록으로"
+    },
+    "posts": {
+      "title": "글 목록",
+      "write": "글쓰기",
+      "emptyTitle": "글이 없습니다",
+      "emptyDescription": "첫 글을 작성해 보세요.",
+      "pagination": "페이지 이동",
+      "previous": "이전 페이지",
+      "next": "다음 페이지",
+      "commentCount": "댓글 수"
     }
   }
 }

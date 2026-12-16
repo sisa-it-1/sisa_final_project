@@ -7,7 +7,18 @@
     },
     "boards": {
       "title": "掲示板",
-      "description": "参加している会社と店舗の掲示板です。"
+      "description": "参加している会社と店舗の掲示板です。",
+      "back": "掲示板一覧へ"
+    },
+    "posts": {
+      "title": "投稿一覧",
+      "write": "投稿する",
+      "emptyTitle": "投稿がありません",
+      "emptyDescription": "最初の投稿を書いてみましょう。",
+      "pagination": "ページ移動",
+      "previous": "前のページ",
+      "next": "次のページ",
+      "commentCount": "コメント数"
     }
   }
 }

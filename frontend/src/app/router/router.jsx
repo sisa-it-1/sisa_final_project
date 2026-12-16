@@ -4,6 +4,7 @@ import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
 import AccountPage from "@/pages/AccountPage"
 import BoardListPage from "@/pages/community/BoardListPage"
+import PostListPage from "@/pages/community/PostListPage"
 import HomePage from "@/pages/HomePage"
 import LoginPage from "@/pages/LoginPage"
 import SignupPage from "@/pages/SignupPage"
@@ -41,6 +42,7 @@ export const router = createBrowserRouter([
         children: [
           { path: "app", Component: AccountPage },
           { path: "community", Component: BoardListPage },
+          { path: "community/boards/:boardId", Component: PostListPage },
         ],
       },
     ],
