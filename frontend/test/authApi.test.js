@@ -314,3 +314,94 @@ test("client rejects external endpoints, redirects and authorization overrides",
   await fails(api.post("/auth/refresh", undefined, { fetchOptions: { redirect: "follow" } }), "unknown")
   await fails(api.post("/auth/refresh", undefined, { headers: { Authorization: "test" } }), "unknown")
 })
+
+test("logout checks ownership after CSRF and sends exactly one bodyless POST", async t => {
+  const order = []
+  const requests = exchange(t, ["GET csrf", () => {
+    order.push("csrf")
+    return Response.json(csrf)
+  }], ["POST logout", () => {
+    order.push("logout")
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+  }])
+  assert.equal(await auth.logout(undefined, () => order.push("check")), undefined)
+  assert.deepEqual(order, ["csrf", "check", "logout"])
+  assert.equal(requests[1].body, null)
+  assert.equal(store.getAccessToken(), null)
+})
+
+for (const status of [200, 201, 202, 205]) {
+  test(`logout rejects empty HTTP ${status} without retry`, async t => {
+    exchange(t, csrfStep(), ["POST logout", new Response(null, { status })])
+    await fails(auth.logout(), "invalidResponse")
+  })
+}
+
+test("logout rejects unexpected data observable on a 204 response", async t => {
+  // Native Response forbids a 204 body. Simulate an invalid adapter result.
+  const id = api.interceptors.response.use(response => {
+    if (response.status === 204) response.data = {}
+    return response
+  })
+  t.after(() => api.interceptors.response.eject(id))
+  exchange(t, csrfStep(), ["POST logout", new Response(null, { status: 204 })])
+  await fails(auth.logout(), "invalidResponse")
+})
+
+for (const [status, code, kind, key] of [
+  [403, "SECURITY_ACCESS_DENIED", "forbidden", "security.accessDenied"],
+  [429, "AUTH_RATE_LIMIT_EXCEEDED", "rateLimit", "auth.rateLimitExceeded"],
+  [503, "AUTH_RATE_LIMIT_UNAVAILABLE", "http", "auth.rateLimitUnavailable"],
+  [503, "AUTH_REFRESH_TOKEN_UNAVAILABLE", "http", "auth.refreshTokenUnavailable"],
+  [500, "AUTH_REFRESH_TOKEN_OPERATION_FAILED", "http", "auth.refreshTokenOperationFailed"],
+  [500, "AUTH_LOGOUT_OPERATION_FAILED", "http", "auth.logoutOperationFailed"],
+  [500, "COMMON_INTERNAL_SERVER_ERROR", "http", "common.internalServerError"],
+]) {
+  test(`logout normalizes and localizes ${code} without retry`, async t => {
+    exchange(t, csrfStep(), ["POST logout", Response.json({ code, detail: "private" }, {
+      status, headers: { "Retry-After": "19", "X-Private": "private" },
+    })])
+    await assert.rejects(auth.logout(), error => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.kind, kind)
+      assert.equal(error.status, status)
+      assert.equal(error.code, code)
+      assert.equal(error.retryAfterSeconds, status === 429 ? 19 : null)
+      assert.equal(getApiErrorKey(error), "errors." + key)
+      for (const locale of [ja, ko]) assert.ok(key.split(".").reduce((obj, k) => obj[k], locale))
+      assert.ok(!error.config && !error.response && !error.request && !JSON.stringify(error).includes("private"))
+      return true
+    })
+  })
+}
+
+test("logout does not enter the POST path if CSRF is invalid or unavailable", async t => {
+  exchange(t, ["GET csrf", Response.json({ ...csrf, token: "" })], ["GET csrf", offline])
+  const check = t.mock.fn()
+  await fails(auth.logout(undefined, check), "invalidResponse")
+  await fails(auth.logout(undefined, check), "network")
+  assert.equal(check.mock.callCount(), 0)
+})
+
+test("logout respects cancellation and normalizes a throwing ownership check", async t => {
+  exchange(t, csrfStep(), csrfStep())
+  await fails(auth.logout(AbortSignal.abort()), "cancelled")
+  const controller = new AbortController()
+  await fails(auth.logout(controller.signal, () => controller.abort()), "cancelled")
+  await fails(auth.logout(undefined, () => { throw new Error("private") }), "unknown")
+})
+
+test("lost logout response is never retried", async t => {
+  exchange(t, csrfStep(), ["POST logout", offline])
+  await fails(auth.logout(), "network")
+})
+
+test("logout timeout is never retried", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  exchange(t, csrfStep(), ["POST logout", request => {
+    const pending = waitForAbort(request)
+    t.mock.timers.tick(10000)
+    return pending
+  }])
+  await fails(auth.logout(), "timeout")
+})

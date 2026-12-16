@@ -24,8 +24,17 @@ function follows(previous, next) {
     return next.kind === previous.kind && next.state !== "pending" &&
       (previous.state === "pending" || (previous.state === "ready" && next.state === "blocked"))
   }
-  // Intermediate same-session rotations can be missed. Login always changes epoch.
-  return next.kind === "refresh"
+  // Intermediate rotations can be missed, but a logout epoch cannot rotate.
+  return previous.kind !== "logout" && next.kind === "refresh"
+}
+
+function matchesLogoutTarget(expected, current) {
+  if (!expected || expected.epoch !== current?.epoch || expected.kind === "logout") return false
+  // A login interrupted before local verification is bound to its exact operation.
+  if (expected.kind === "login" && expected.state === "pending") {
+    return expected.operation === current.operation
+  }
+  return expected.operation === current.operation || current.kind === "refresh"
 }
 
 function denied() {
@@ -58,6 +67,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   let busy = false
   let holding = false
   let seen = null
+  let inspection
+  const inspectionController = new AbortController()
 
   function read() {
     if (broken) throw denied()
@@ -85,12 +96,60 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     return seen
   }
 
+  function inspectLogout() {
+    const pending = seen
+    const { signal } = inspectionController
+    if (signal.aborted || broken || pending?.kind !== "logout" || pending.state !== "pending" ||
+      inspection?.pending === pending) return
+
+    // Queue behind the writer without starting an authentication transaction.
+    // A live holder may finish even if its final notification never arrives.
+    const task = { pending }
+    inspection = task
+    task.promise = Promise.resolve().then(() => {
+      if (signal.aborted || broken || seen !== pending) return
+      return locks.request(lockName, { mode: "exclusive", signal }, () => {
+        if (signal.aborted || broken || seen !== pending) return
+        const current = observe()
+        if (signal.aborted || current.epoch !== pending.epoch || current.operation !== pending.operation ||
+          current.revision !== pending.revision || current.state !== "pending") return
+        write({ ...current, state: "uncertain", revision: current.revision + 1 }, signal)
+        notifyInspection()
+      })
+    }).catch(() => {
+      if (signal.aborted || seen !== pending) return
+      broken = true
+      notifyInspection()
+    }).finally(() => {
+      if (inspection !== task) return
+      inspection = null
+      // The lock-time read may be the only notification of another pending logout.
+      if (seen !== pending) inspectLogout()
+    })
+  }
+
+  async function whenInspected() {
+    // A settling inspection can hand off to a new target before its promise resolves.
+    while (inspection) await inspection.promise
+  }
+
+  function notifyInspection() {
+    try {
+      invalidate()
+    } catch {
+      // The owner has retired the session. A subscriber cannot reject the background task.
+    }
+  }
+
   function reconcile() {
     if (closed || broken) return
     try {
       // Never rebase a transaction on another writer's record.
       if (holding) unchanged()
-      else observe()
+      else {
+        observe()
+        inspectLogout()
+      }
     } catch {
       invalidate()
     }
@@ -120,8 +179,9 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   }
 
   // All writes and their read-back checks run inside the exclusive lock.
-  function write(record) {
+  function write(record, signal) {
     unchanged()
+    signal?.throwIfAborted()
     try {
       const value = JSON.stringify(schema.parse(record))
       storage.setItem(key, value)
@@ -149,14 +209,23 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     try {
       check()
       const current = observe()
+      if (kind === "logout" && !matchesLogoutTarget(expected, current)) {
+        // Never repair or terminate a replacement session on behalf of an old owner.
+        throw new ApiError("cancelled")
+      }
       if (current?.state === "pending") {
         // A previous holder left without completing its mutation.
-        write({ ...current, state: "uncertain", revision: current.revision + 1 })
+        try {
+          write({ ...current, state: "uncertain", revision: current.revision + 1 }, inspectionController.signal)
+        } finally {
+          // observe() may already have retired the caller's generation.
+          if (current.kind === "logout") notifyInspection()
+        }
         throw denied()
       }
       check()
       if (current?.epoch !== expected?.epoch ||
-        (expected?.state === "pending" && expected.kind === "login")) {
+        (kind !== "logout" && expected?.state === "pending" && expected.kind === "login")) {
         throw new ApiError("cancelled")
       }
       if (current?.state === "uncertain" || (kind === "refresh" && current?.state !== "ready")) {
@@ -175,6 +244,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         return result
       }
 
+      // Logout retires the captured epoch, including queued work in other tabs.
+      // Only rotation retains an epoch. A cancelled rotation may already be blocked.
       pending = {
         version: 1,
         epoch: kind === "refresh" ? current.epoch : browser.crypto.randomUUID(),
@@ -188,7 +259,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       if (!received || !dispatched || seen !== pending) throw denied()
       write({ ...pending, state: kind === "logout" ? "blocked" : "ready", revision: pending.revision + 1 })
       check()
-      return commit()
+      if (kind !== "logout") return commit()
     } catch (error) {
       const failure = normalizeApiError(error)
       if (pending && !broken && seen?.operation === pending.operation) {
@@ -204,11 +275,11 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function run(kind, signal, work, fail) {
+  async function run(kind, signal, work, fail, expected = seen) {
     if (closed || signal?.aborted) throw new ApiError("cancelled")
+    if (broken) throw denied()
     if (busy) throw new ApiError("busy")
     busy = true
-    const expected = seen
     let acquired = false
     try {
       return await locks.request(lockName, { mode: "exclusive", signal }, async () => {
@@ -235,6 +306,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   function dispose() {
     if (closed) return
     closed = true
+    inspectionController.abort()
     browser.removeEventListener("storage", onStorage)
     if (channel) {
       channel.onmessage = null
@@ -243,7 +315,9 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   }
 
   return {
-    run, reconcile, dispose,
+    run, reconcile, dispose, whenInspected,
+    cancelInspections: () => inspectionController.abort(),
+    capture: () => seen && Object.freeze({ ...seen }),
     get status() { return broken || closed ? "unavailable" : seen?.state ?? "missing" },
   }
 }

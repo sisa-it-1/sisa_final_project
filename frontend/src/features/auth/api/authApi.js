@@ -1,6 +1,6 @@
 import { z } from "zod"
 import api from "../../../api/client.js"
-import { ApiError } from "../../../api/errors.js"
+import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import { createAccessToken, requireAccessToken } from "../lib/accessToken.js"
 import { withCsrfToken } from "../lib/csrfToken.js"
 
@@ -41,7 +41,7 @@ function readResult(response, schema, status, signal) {
 }
 
 async function post(path, body, schema, signal, status, beforePost) {
-  if (path === "/auth/refresh"
+  if (path === "/auth/refresh" || path === "/auth/logout"
     ? body !== undefined
     : Object.values(body).some(value => typeof value !== "string")) {
     throw new ApiError("validation")
@@ -81,6 +81,15 @@ export async function refresh(signal, beforePost) {
   const candidate = createAccessToken(result, startedAt)
   if (signal?.aborted) throw new ApiError("cancelled")
   return { candidate, user: result.user }
+}
+
+export async function logout(signal, beforePost) {
+  try {
+    // The Fetch adapter reads an empty response as the empty string.
+    await post("/auth/logout", undefined, z.literal(""), signal, 204, beforePost)
+  } catch (error) {
+    throw normalizeApiError(error)
+  }
 }
 
 export async function getMe(token, signal) {

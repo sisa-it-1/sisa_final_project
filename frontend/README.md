@@ -5,8 +5,8 @@ Tsunagu-Work は、本社が店舗に業務を指示し、担当者が報告し�
 - FE-01 では開発環境、共通 UI、API クライアント、QueryClient、フォームと入力検証、日本語・韓国語対応、接続確認を整備しました。
 - FE-02 ではデザインシステムと共通レイアウトを整備し、画面幅に応じた表示とキーボード操作に対応しました。
 - FE-03 では会員登録、メールアドレス認証、確認コードの再発行、ローカルログイン、認証状態の管理を実装しました。
-
 - FE-09 Phase A では認証の復元・自動更新・タブ間調整と[保護 API の使い方](#保護された業務-api)を整備しました。
+- FE-09 Phase B では[ログアウト](#ログアウトと画面表示)を実装し、別タブでの認証終了や更新中の競合に対応しました。
 
 ログイン後は `/app` で自分のアカウント情報を確認できます。
 会社・店舗の権限管理、業務指示、報告・承認、掲示板は今後の実装範囲です。
@@ -39,13 +39,13 @@ Windows では Node.js 26.15.0 と npm を用意し、PowerShell で `cd fronten
 | 28081 | バックエンドの直接確認用。コンテナ内は 8080 |
 | 28025 | ローカルの Mailpit。認証メールの確認用 |
 
-### FE-09 Phase A の認証を使う場合
+### FE-09 の認証を使う場合
 
 認証を有効にするのは、上記の手順で起動した Vite 開発サーバーの
 `http://127.0.0.1:5174` だけです。[vite.config.js](vite.config.js) が開発時に
 `import.meta.env.AUTH_ORIGIN` を設定します。環境変数の追加は不要です。
 ビルド・プレビューではログインや会員登録を含めて認証を停止しています。
-本番での有効化は Phase B と実ブラウザーでの統合検証後に判断します。
+本番での有効化は実ブラウザーとバックエンドの統合検証後に判断します。
 
 同じホストの別ポートでは Cookie が共有されても Web Locks とストレージは共有されません。
 同じブラウザーで Nginx（28080）や旧版から認証操作を並行して行わないでください。
@@ -481,7 +481,7 @@ export function NameForm({ label, submitLabel, save }) {
 
 [初期化](src/i18n/index.js)で日本語（ja）を初期言語とフォールバックに設定しています。
 韓国語（ko）にも切り替えられます。HTML の lang も同期します。
-localStorage に保存するのは `tsunagu-work.language` の ja または ko だけです。
+言語設定は localStorage の `tsunagu-work.language` に ja または ko として保存します。
 保存できない環境でも表示中のページでは切り替えられます。
 
 1. [日本語](src/i18n/locales/ja/)と[韓国語](src/i18n/locales/ko/)の同じファイルに同じキーを追加します。
@@ -490,8 +490,8 @@ localStorage に保存するのは `tsunagu-work.language` の ja または ko �
    例は `t("health.title")`、数値の埋め込みは `t("validation.minLength", { min: 2 })` です。
 3. 両言語で変数名（例 `{{min}}`）をそろえ、画面にキーが残らないことを確認します。
 
-FE-03 時点で日韓のキー構成は同一です。各言語で common.json が 89 件、errors.json が 36 件、
-validation.json が 14 件、計 139 件です。2 言語で合計 278 文字列です。
+FE-09 Phase B 時点で日韓のキー構成と埋め込み変数は同一です。各言語で common.json が 106 件、errors.json が 37 件、
+validation.json が 14 件、計 157 件です。
 共通レイアウトでは `layout.home`、`layout.navigation`、`layout.openMenu`、`layout.closeMenu`、
 `layout.menuTitle`、`layout.skipToContent` を使います。言語切り替えはレイアウトに任せ、子ページには重ねて置きません。
 対象は UI です。掲示板の投稿内容は自動翻訳しません。
@@ -535,6 +535,7 @@ validation.json が 14 件、計 139 件です。2 言語で合計 278 文字列
 | POST | `/api/auth/verify-email` | `verifyEmail` | 200、会員情報と認証日時 |
 | POST | `/api/auth/login` | `login` | 200、Access Token 候補と会員情報 |
 | POST | `/api/auth/refresh` | `refresh` | 200、本文なしで要求し、更新候補と会員情報を受信 |
+| POST | `/api/auth/logout` | `logout` | 204、要求・応答ともに本文なし。Bearer は付けない |
 | GET | `/api/auth/me` | `getMe` | 200、現在の会員情報 |
 
 各 POST は内部で [withCsrfToken](src/features/auth/lib/csrfToken.js) を呼び出します。
@@ -560,7 +561,8 @@ Context にトークンや制御 ID は含めません。
    利用者 ID と正規化メールが一致し、入力メールとも一致することを確認します。期限を再確認し、
    `ready` の書き込みと読み戻し後に[メモリ](src/features/auth/lib/accessToken.js)へ確定し、Me の情報を公開します。
 2. **復元** — [Owner](src/features/auth/lib/authOwner.js) が許可オリジン、ブラウザー機能、制御記録を確認します。
-   `ready` または `pending` ならロックを待ち、取得後の再読で許可された場合だけ CSRF → Refresh → Me を実行します。
+   Login・Refresh の `ready` または `pending` ならロックを待ち、再読で許可された場合だけ CSRF → Refresh → Me を実行します。
+   Logout の `pending` では終了処理の確認だけを行います。
    通常の更新では直前の利用者との一致も必要です。HttpOnly Cookie はブラウザーに任せます。
 3. **自動更新** — 確定時の残り時間の半分と30秒の短い方だけ期限より早く、確定から最低5秒後を目安にします。
    非表示中はタイマーによる更新を保留します。`focus`、`pageshow`、`visibilitychange` で再照合し、
@@ -577,6 +579,37 @@ Context にトークンや制御 ID は含めません。
 GuestRoute は復元・更新中に待機し、認証確定で `/app`、利用不可ならエラーを表示します。
 Owner は新規ログインや認証喪失、別 epoch の検出時に QueryClient 全体をクリアします。
 
+### ログアウトと画面表示
+
+デスクトップのサイドバーとモバイルのドロワーの下部に共通の [LogoutButton](src/features/auth/components/LogoutButton.jsx) を置きます。
+`useAuth().signOut()` の実行中はボタンを無効にし、重複呼び出しには同じ Promise を返します。
+`loggingOut` の間は両ルートで待機表示に切り替え、保護画面と入力フォームを隠します。ボタンが消えても処理は Owner が続けます。
+
+1. 対象を固定し、通信を待たずにタブ内の世代（generation）を進めます。更新タイマーを止め、
+   メモリ上の Access Token と利用者情報を破棄し、QueryClient をクリアします。新しい保護要求を止め、
+   古い Login・Refresh・Me や保護要求の応答を受け取っても、以前の状態を復元しません。
+2. 先行処理の終了をロックの外で待ちます。送信済みの認証 POST は途中で打ち切らず、結果不明なら後続の Logout も送りません。
+   同じ Web Lock を取得して対象を再確認し、別のログインに替わっていればそのセッションには触れません。
+3. 新しい epoch で `logout / pending` を保存し、CSRF GET の検証後に [Logout POST](../docs/auth/logout-api.md) を1回だけ送ります。
+   自動再送はしません。サーバーは対象を特定できる場合に Family を失効させ、正常時に削除用 Cookie を返します。
+   Refresh Cookie がなくても 204 になるため、応答だけで特定の Family の失効は証明できません。
+
+`/app` からは待機後に `/login` へ履歴を置き換えて移動します。[ログイン画面](src/pages/LoginPage.jsx)では
+通常のログイン要求より終了通知を優先します。日本語・韓国語ともに次の `auth` 配下のキーを使います。
+
+| 観測した結果 | 表示と次の操作 |
+| --- | --- |
+| 操作したタブで空の 204 を受け、同じ操作の `blocked` を保存・確認 | `loggedOut`。明示ログインが可能 |
+| CSRF 取得失敗などで POST 未送信 | `logoutNotSent`。ローカル終了のみ。記録が `blocked` なら明示ログインが可能 |
+| 403 `SECURITY_ACCESS_DENIED`、429 `AUTH_RATE_LIMIT_EXCEEDED`、503 `AUTH_RATE_LIMIT_UNAVAILABLE` | `logoutFailed`。既知の拒否として `blocked`。429 の有効な待ち時間は `logoutWait` で表示 |
+| 送信後の応答消失、タイムアウト、想定外の応答、上記以外の 5xx | `logoutUnconfirmed`。`uncertain` では GuestRoute がフォームを隠し、管理者への連絡を案内 |
+| 別タブの Logout を新たに検出 | `sessionEndedElsewhere`。`blocked` だけでサーバー成功とは判断せず、`uncertain` なら未確認の案内に切り替える |
+
+ロックや保存に失敗して安全に制御できない場合も、そのタブの認証を停止します。開始記録を書けなければ他のタブへの伝達は保証できません。
+204 の後でも完了を記録できなければ成功を表示しません。
+通知はメモリ上の状態です。明示ログインが成功すると以前の通知や待ち時間は残りません。
+購読者の例外で他の購読者への通知やバックグラウンドの終了確認を中断しません。
+
 ### タブ間の制御記録
 
 [Auth Session Control](src/features/auth/lib/authSessionControl.js) は Web Lock `tsunagu-work.auth` を共有し、
@@ -585,10 +618,10 @@ localStorage の `tsunagu-work.auth.control` に次の6項目だけを保存し�
 | 項目 | 内容 |
 | --- | --- |
 | version | 数値 `1` |
-| epoch | UUID v4。明示ログインで新規作成、同一セッションの更新で維持 |
+| epoch | UUID v4。Login と Logout の開始時に新規作成し、同一セッションの Refresh では維持 |
 | revision | 正の整数。永続状態の遷移ごとに増加 |
 | operation | epoch と異なる UUID v4。操作ごとに発行 |
-| kind | `login` / `refresh` / `logout`。Logout は予約済みで ready 不可。バックエンドに API があり、画面対応は Phase B |
+| kind | `login` / `refresh` / `logout`。Logout は `ready` 不可 |
 | state | `pending` / `ready` / `blocked` / `uncertain` |
 
 - `pending` は処理中です。前の所有者がロックを解放しても残る場合は `uncertain` にします。
@@ -598,7 +631,13 @@ localStorage の `tsunagu-work.auth.control` に次の6項目だけを保存し�
 - `missing` は記録なし、`unavailable` は機能不足・記録破損などのローカル状態です。どちらも保存値ではありません。
   記録なしで Cookie だけからは復元しません。
 
-ローカル世代は無効化と明示ログイン確定で進みます。BroadcastChannel の変更通知と storage イベントは
+タブ内の世代は無効化と明示ログイン確定で進みます。タブ間では epoch でセッションの入れ替わりを、
+operation で個々の操作を区別します。起動時に残っていた `logout / blocked` を新しい別タブの通知として表示しません。
+別タブの `logout / pending` は排他ロック取得後に再読し、同じ epoch・operation・revision のまま
+`pending` なら `uncertain` にします。別の Login は上書きせず、後続の Logout が保留中なら改めて確認し、
+`whenSettled()` はその確認の終了も待ちます。
+
+BroadcastChannel の変更通知と storage イベントは
 再読のきっかけです。通知だけでは認証しません。記録削除、ブラウザー終了、保存領域の分離、
 別オリジン、協調しないクライアントがあると処理の連続性を保証できません。記録を手動で消さないでください。
 
@@ -653,21 +692,22 @@ localStorage の `tsunagu-work.auth.control` に次の6項目だけを保存し�
 
 ### FE-09 の統合確認
 
-[担当者による Chrome 確認、障害別の診断、残る実機検証と Phase B](docs/integration-verification.md)を参照してください。
+[担当者の確認記録、障害別の診断、ログアウトの手動確認項目](docs/integration-verification.md)を参照してください。
 
 ## CI とトラブルシューティング
 
-[GitHub Actions](../.github/workflows/ci.yml) のフロントエンドジョブと同じ順序です。
+[GitHub Actions](../.github/workflows/ci.yml) のフロントエンドジョブに、ローカルでの独立テストを加えた手順です。
 
 ```sh
 npm ci
 npm audit --audit-level=high
+node --unhandled-rejections=strict --test test/*.test.js
 npm run lint
 npm run build
 ```
 
-順に固定版のインストール、脆弱性監査、ESLint、配信用ファイルの生成を行います。
-独立テストは別途 `node --unhandled-rejections=strict --test test/*.test.js` で実行します。画面、言語切り替え、接続確認もブラウザで確認してください。
+順に固定版のインストール、脆弱性監査、未処理の Promise 拒否をエラーにする回帰テスト、ESLint、配信用ファイルの生成を行います。
+独立テストでは失敗・スキップ・キャンセルの件数も確認します。画面、言語切り替え、接続確認はブラウザーでも確認してください。
 
 | 症状 | 確認すること |
 | --- | --- |
