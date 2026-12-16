@@ -1,0 +1,13 @@
+{
+  "community": {
+    "menu": "掲示板",
+    "board": {
+      "tenant": "全社",
+      "branch": "店舗"
+    },
+    "boards": {
+      "title": "掲示板",
+      "description": "参加している会社と店舗の掲示板です。"
+    }
+  }
+}

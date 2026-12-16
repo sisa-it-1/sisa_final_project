@@ -1,8 +1,9 @@
-import { UserRound } from "lucide-react"
+import { MessagesSquare, UserRound } from "lucide-react"
 import { createBrowserRouter } from "react-router"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
 import AccountPage from "@/pages/AccountPage"
+import BoardListPage from "@/pages/community/BoardListPage"
 import HomePage from "@/pages/HomePage"
 import LoginPage from "@/pages/LoginPage"
 import SignupPage from "@/pages/SignupPage"
@@ -13,6 +14,7 @@ import { ProtectedRoute } from "./ProtectedRoute"
 
 const navigation = [
   { to: "/app", labelKey: "account.title", icon: UserRound, end: true },
+  { to: "/community", labelKey: "community.menu", icon: MessagesSquare },
 ]
 
 export const router = createBrowserRouter([
@@ -36,7 +38,10 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <AppLayout navigation={navigation} homeTo="/app" />,
-        children: [{ path: "app", Component: AccountPage }],
+        children: [
+          { path: "app", Component: AccountPage },
+          { path: "community", Component: BoardListPage },
+        ],
       },
     ],
   },

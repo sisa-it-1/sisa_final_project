@@ -1,0 +1,13 @@
+{
+  "community": {
+    "menu": "게시판",
+    "board": {
+      "tenant": "회사 전체",
+      "branch": "지점"
+    },
+    "boards": {
+      "title": "게시판",
+      "description": "소속된 회사와 지점의 게시판입니다."
+    }
+  }
+}
