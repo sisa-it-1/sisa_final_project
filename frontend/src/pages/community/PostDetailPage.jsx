@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { useAuth } from "@/features/auth/hooks/useAuth"
+import { CommentSection } from "@/features/community/components/CommentSection"
 import { useDeletePost, usePost } from "@/features/community/hooks/useCommunityQueries"
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -80,6 +81,7 @@ export default function PostDetailPage() {
           {content}
         </CardContent>
       </Card>
+      <CommentSection postId={postId} />
     </div>
   )
 }

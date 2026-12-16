@@ -36,6 +36,18 @@
       "delete": "削除",
       "deleting": "削除中…",
       "deleteConfirm": "この投稿を削除しますか？削除すると元に戻せません。"
+    },
+    "comments": {
+      "title": "コメント",
+      "empty": "まだコメントはありません。",
+      "label": "コメント",
+      "submit": "コメントする",
+      "submitting": "送信中…",
+      "edit": "編集",
+      "delete": "削除",
+      "save": "保存",
+      "cancel": "キャンセル",
+      "deleteConfirm": "このコメントを削除しますか？"
     }
   }
 }

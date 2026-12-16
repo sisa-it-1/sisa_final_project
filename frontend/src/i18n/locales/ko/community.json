@@ -36,6 +36,18 @@
       "delete": "삭제",
       "deleting": "삭제 중…",
       "deleteConfirm": "이 글을 삭제할까요? 삭제하면 되돌릴 수 없습니다."
+    },
+    "comments": {
+      "title": "댓글",
+      "empty": "아직 댓글이 없습니다.",
+      "label": "댓글",
+      "submit": "댓글 쓰기",
+      "submitting": "보내는 중…",
+      "edit": "수정",
+      "delete": "삭제",
+      "save": "저장",
+      "cancel": "취소",
+      "deleteConfirm": "이 댓글을 삭제할까요?"
     }
   }
 }

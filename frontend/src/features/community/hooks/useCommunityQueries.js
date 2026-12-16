@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "react-router"
 import { useAuth } from "@/features/auth/hooks/useAuth"
-import { createMockPost, deleteMockPost, fetchMockBoard, fetchMockBoards, fetchMockPost, fetchMockPosts, updateMockPost } from "../mocks/communityMock"
+import { createMockComment, createMockPost, deleteMockPost, fetchMockBoard, fetchMockBoards, fetchMockComments, fetchMockPost, fetchMockPosts, updateMockPost, } from "../mocks/communityMock"
 
 // ?mock=empty / ?mock=error を読む（仮データ確認用）
 function useMockMode() {
@@ -79,5 +79,31 @@ export function useDeletePost(postId) {
     mutationFn: ({ version }) => deleteMockPost(postId, version, String(user.userId), mode),
     onSuccess: (_, { boardId }) =>
       queryClient.invalidateQueries({ queryKey: ["community", "posts", boardId] }),
+  })
+}
+
+export function useComments(postId) {
+  const mode = useMockMode()
+  return useQuery({
+    queryKey: ["community", "comments", postId, mode],
+    queryFn: () => fetchMockComments(postId, mode),
+  })
+}
+
+export function useCreateComment(postId) {
+  const mode = useMockMode()
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: content => createMockComment(
+      postId,
+      content,
+      { id: String(user.userId), displayName: user.displayName },
+      mode,
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["community", "comments", postId] })
+      queryClient.invalidateQueries({ queryKey: ["community", "posts"] })
+    },
   })
 }

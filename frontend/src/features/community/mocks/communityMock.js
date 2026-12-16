@@ -121,3 +121,52 @@ export async function deleteMockPost(postId, version, userId, mode) {
   if (post.version !== version) throw new ApiError("http", { status: 409, code: "COM_STATE_CONFLICT" })
   posts.splice(index, 1)
 }
+
+// コメントの仮データ。形は CommentResponse（#107）に合わせている。古い順（バックエンドの C06 と同じ）
+let nextCommentId = 1
+const comments = []
+for (const post of posts) {
+  for (let i = 0; i < post.commentCount; i++) {
+    const time = new Date(new Date(post.createdAt).getTime() + (i + 1) * 10 * 60 * 1000).toISOString()
+    comments.push({
+      id: String(nextCommentId++),
+      postId: post.id,
+      content: `コメント ${i + 1} です。`,
+      author: i % 2 === 0 ? { id: "2", displayName: "田中" } : { id: "3", displayName: "김민수" },
+      version: 0,
+      createdAt: time,
+      updatedAt: time,
+    })
+  }
+}
+
+function findPost(postId) {
+  const post = posts.find(item => item.id === postId)
+  if (!post) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  return post
+}
+
+export async function fetchMockComments(postId, mode) {
+  await wait(mode)
+  findPost(postId)
+  const items = comments.filter(comment => comment.postId === postId)
+  return { items, page: 0, size: 100, totalElements: items.length, totalPages: 1 }
+}
+
+export async function createMockComment(postId, content, author, mode) {
+  await wait(mode)
+  const post = findPost(postId)
+  const now = new Date().toISOString()
+  const comment = {
+    id: String(nextCommentId++),
+    postId,
+    content,
+    author,
+    version: 0,
+    createdAt: now,
+    updatedAt: now,
+  }
+  comments.push(comment)
+  post.commentCount += 1
+  return comment
+}
