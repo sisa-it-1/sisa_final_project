@@ -94,7 +94,6 @@ export async function fetchMockPost(postId, mode) {
   return post
 }
 
-
 // 投稿の修正（仮）。古い version なら 409、他人の投稿なら 403（バックエンドの PostService と同じ）
 export async function updateMockPost(postId, values, userId, mode) {
   await wait(mode)
@@ -110,4 +109,15 @@ export async function updateMockPost(postId, values, userId, mode) {
   post.version += 1
   post.updatedAt = new Date().toISOString()
   return post
+}
+
+// 投稿の削除（仮）。バックエンドと同じく、他人の投稿は 403、古い version は 409
+export async function deleteMockPost(postId, version, userId, mode) {
+  await wait(mode)
+  const index = posts.findIndex(item => item.id === postId)
+  if (index < 0) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  const post = posts[index]
+  if (post.author.id !== userId) throw new ApiError("http", { status: 403, code: "COM_FORBIDDEN" })
+  if (post.version !== version) throw new ApiError("http", { status: 409, code: "COM_STATE_CONFLICT" })
+  posts.splice(index, 1)
 }

@@ -33,7 +33,9 @@
     "postDetail": {
       "back": "글 목록으로",
       "edit": "수정",
-      "delete": "삭제"
+      "delete": "삭제",
+      "deleting": "삭제 중…",
+      "deleteConfirm": "이 글을 삭제할까요? 삭제하면 되돌릴 수 없습니다."
     }
   }
 }
