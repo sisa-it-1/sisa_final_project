@@ -67,6 +67,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   let busy = false
   let holding = false
   let seen = null
+  let inspection
+  const inspectionController = new AbortController()
 
   function read() {
     if (broken) throw denied()
@@ -94,12 +96,60 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     return seen
   }
 
+  function inspectLogout() {
+    const pending = seen
+    const { signal } = inspectionController
+    if (signal.aborted || broken || pending?.kind !== "logout" || pending.state !== "pending" ||
+      inspection?.pending === pending) return
+
+    // Queue behind the writer without starting an authentication transaction.
+    // A live holder may finish even if its final notification never arrives.
+    const task = { pending }
+    inspection = task
+    task.promise = Promise.resolve().then(() => {
+      if (signal.aborted || broken || seen !== pending) return
+      return locks.request(lockName, { mode: "exclusive", signal }, () => {
+        if (signal.aborted || broken || seen !== pending) return
+        const current = observe()
+        if (signal.aborted || current.epoch !== pending.epoch || current.operation !== pending.operation ||
+          current.revision !== pending.revision || current.state !== "pending") return
+        write({ ...current, state: "uncertain", revision: current.revision + 1 }, signal)
+        notifyInspection()
+      })
+    }).catch(() => {
+      if (signal.aborted || seen !== pending) return
+      broken = true
+      notifyInspection()
+    }).finally(() => {
+      if (inspection !== task) return
+      inspection = null
+      // The lock-time read may be the only notification of another pending logout.
+      if (seen !== pending) inspectLogout()
+    })
+  }
+
+  async function whenInspected() {
+    // A settling inspection can hand off to a new target before its promise resolves.
+    while (inspection) await inspection.promise
+  }
+
+  function notifyInspection() {
+    try {
+      invalidate()
+    } catch {
+      // The owner has retired the session. A subscriber cannot reject the background task.
+    }
+  }
+
   function reconcile() {
     if (closed || broken) return
     try {
       // Never rebase a transaction on another writer's record.
       if (holding) unchanged()
-      else observe()
+      else {
+        observe()
+        inspectLogout()
+      }
     } catch {
       invalidate()
     }
@@ -129,8 +179,9 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   }
 
   // All writes and their read-back checks run inside the exclusive lock.
-  function write(record) {
+  function write(record, signal) {
     unchanged()
+    signal?.throwIfAborted()
     try {
       const value = JSON.stringify(schema.parse(record))
       storage.setItem(key, value)
@@ -164,7 +215,12 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       }
       if (current?.state === "pending") {
         // A previous holder left without completing its mutation.
-        write({ ...current, state: "uncertain", revision: current.revision + 1 })
+        try {
+          write({ ...current, state: "uncertain", revision: current.revision + 1 }, inspectionController.signal)
+        } finally {
+          // observe() may already have retired the caller's generation.
+          if (current.kind === "logout") notifyInspection()
+        }
         throw denied()
       }
       check()
@@ -250,6 +306,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   function dispose() {
     if (closed) return
     closed = true
+    inspectionController.abort()
     browser.removeEventListener("storage", onStorage)
     if (channel) {
       channel.onmessage = null
@@ -258,7 +315,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
   }
 
   return {
-    run, reconcile, dispose,
+    run, reconcile, dispose, whenInspected,
+    cancelInspections: () => inspectionController.abort(),
     capture: () => seen && Object.freeze({ ...seen }),
     get status() { return broken || closed ? "unavailable" : seen?.state ?? "missing" },
   }

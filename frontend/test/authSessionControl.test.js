@@ -873,6 +873,27 @@ for (const phase of ["csrf", "refresh", "me", "standalone CSRF"]) {
   })
 }
 
+test("logout cancels a queued rotation before its CSRF and POST", async t => {
+  const { auth, tokens, env } = await restored(t)
+  const holder = await env.tab()
+  const csrfGate = gate()
+  env.replies.csrf = csrfGate.pause
+  const first = holder.auth.getCsrfToken()
+  await csrfGate.entered
+  const queued = env.locks.next()
+  const renewal = fails(auth.request(), "cancelled")
+  await queued
+  const ending = auth.logout()
+  assert.equal(tokens.getAccessToken(), null)
+  await renewal
+  assert.deepEqual(env.calls, ["csrf"])
+  csrfGate.release()
+  await Promise.all([first, ending])
+  assert.deepEqual(env.calls, ["csrf", "csrf", "logout"])
+  assert.deepEqual(env.writes.map(record => record.kind), ["logout", "logout"])
+  assert.equal(env.record().state, "blocked")
+})
+
 test("a lost rotation response blocks queued logout and login", async t => {
   const { auth, env } = await restored(t)
   const post = gate()

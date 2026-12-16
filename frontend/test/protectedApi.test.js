@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { QueryClient } from "@tanstack/react-query"
-import { now, origin, pause, record, rotation, setup, tokens, user } from "./authOwnerFixture.js"
+import {
+  createAuthOwner, credentials, now, origin, pause, record, rotation, setup, tokens, user,
+} from "./authOwnerFixture.js"
 import { queryClient } from "../src/app/providers/queryClient.js"
 import { ApiError } from "../src/api/errors.js"
 
@@ -718,6 +720,61 @@ test("logout stops GET replay after recovery has entered refresh", async t => {
   await Promise.all([read, ending])
   assert.deepEqual(env.calls, ["GET", "csrf", "refresh", "csrf", "logout"])
 })
+
+for (const method of ["GET", "POST"]) {
+  test(`remote logout before ${method} delivery isolates the replacement login`, async t => {
+    const env = await ready(t)
+    const remoteTokens = await import("../src/features/auth/lib/accessToken.js?protectedRemote")
+    const cache = new QueryClient()
+    const other = createAuthOwner(cache, { origin, browser: env.browser, tokens: remoteTokens })
+    t.after(() => other.dispose())
+    await other.initialize()
+    const gate = pause()
+    const key = ["fixture"]
+    env.client.setQueryData(key, "old")
+    let waiting
+    let read
+    if (method === "GET") {
+      env.reply = async () => { await gate.wait(); return failure() }
+      const query = env.client.fetchQuery({ queryKey: key, staleTime: 0, queryFn: () => {
+        read = env.api.get(path, safe)
+        return read
+      } })
+      waiting = assert.rejects(query)
+    } else {
+      // Another tab can acquire the lock only after the mutation transport settles.
+      const locks = env.browser.navigator.locks
+      const request = locks.request.bind(locks)
+      locks.request = async (...args) => {
+        locks.request = request
+        const result = await request(...args)
+        await gate.wait()
+        return result
+      }
+      waiting = assert.rejects(env.api.post(path, {}), { kind: "cancelled", dispatched: true })
+    }
+    await gate.started
+    assert.equal(env.held, false)
+    if (method === "GET") waiting = Promise.all([waiting, assert.rejects(read, { kind: "cancelled" })])
+    await other.actions.signOut()
+    if (method === "GET") {
+      env.browser.dispatchEvent(Object.assign(new Event("storage"), { key: "tsunagu-work.auth.control" }))
+      assert.equal(env.owner.getSnapshot().logoutNotice, "auth.sessionEndedElsewhere")
+      assert.equal(env.client.getQueryData(key), undefined)
+    }
+    await other.actions.signIn(credentials)
+    cache.setQueryData(key, "new")
+    const replacement = remoteTokens.getAccessToken()
+    gate.release()
+    await waiting
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(env.client.getQueryData(key), undefined)
+    assert.ok(replacement && remoteTokens.getAccessToken() === replacement)
+    assert.equal(cache.getQueryData(key), "new")
+    const business = method === "GET" ? ["GET"] : ["csrf", "POST"]
+    assert.deepEqual(env.calls, [...rotation, ...business, "csrf", "logout", "csrf", "login", "me"])
+  })
+}
 
 for (const dispatched of [false, true]) {
   test(`logout preserves mutation dispatch metadata and drains the queue, dispatched=${dispatched}`, async t => {

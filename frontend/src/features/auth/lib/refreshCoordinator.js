@@ -201,6 +201,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     const pending = active ?? csrf
     if (pending) await Promise.allSettled([pending.promise])
     if (ending) await Promise.allSettled([ending])
+    await control?.whenInspected()
   }
 
   const coordinator = {
@@ -311,7 +312,8 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     disposed = true
     try {
       // Let a queued logout persist its barrier, but never start a POST after disposal.
-      if (!ending) control.dispose()
+      if (ending) control.cancelInspections()
+      else control.dispose()
     } finally {
       clearLocal()
     }

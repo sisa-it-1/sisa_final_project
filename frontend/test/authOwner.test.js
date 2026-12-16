@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { getEventListeners } from "node:events"
 import { test } from "node:test"
+import { setImmediate } from "node:timers/promises"
 import { QueryClient } from "@tanstack/react-query"
 import config from "../vite.config.js"
 import { requestLogout } from "../src/features/auth/lib/logoutPresentation.js"
@@ -522,15 +523,20 @@ test("an expired token does not require rotation or confirmation before signOut"
   assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
 })
 
-for (const outcome of ["success", "rejection", "lost"]) {
+for (const outcome of ["success", "rejection", "lost", "malformed", "timeout"]) {
   test(`delayed rotation ${outcome} cannot restore a user or replace the logout outcome`, async t => {
     const env = setup(t)
     const owner = env.open()
     await owner.initialize()
     const gate = pause()
-    env.replies.refresh = async () => {
+    env.replies.refresh = async request => {
       await gate.wait()
       if (outcome === "lost") throw new TypeError("Failed to fetch")
+      if (outcome === "malformed") return Response.json({})
+      if (outcome === "timeout") return new Promise((resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true })
+        t.mock.timers.tick(10000)
+      })
       if (outcome === "rejection") return Response.json({ code: "AUTH_REFRESH_TOKEN_INVALID" }, { status: 401 })
     }
     env.replies.logout = () => Response.json({ code: "AUTH_RATE_LIMIT_EXCEEDED" }, {
@@ -542,7 +548,8 @@ for (const outcome of ["success", "rejection", "lost"]) {
     assert.equal(owner.getSnapshot().status, "loggingOut")
     assert.equal(tokens.getAccessToken(), null)
     gate.release()
-    if (outcome === "lost") {
+    const unknown = ["lost", "malformed", "timeout"].includes(outcome)
+    if (unknown) {
       await assert.rejects(ending, { kind: "authentication" })
       assert.equal(owner.getSnapshot().notice, "auth.uncertain")
       assert.equal(owner.getSnapshot().status, "unavailable")
@@ -561,18 +568,29 @@ for (const outcome of ["success", "rejection", "lost"]) {
     t.mock.timers.tick(500000)
     assert.equal(owner.getSnapshot().user, null)
     assert.equal(tokens.getAccessToken(), null)
-    const tail = outcome === "lost" ? [] : ["csrf", "logout"]
+    const tail = unknown ? [] : ["csrf", "logout"]
     assert.deepEqual(env.calls, [...rotation, "csrf", "refresh", ...tail])
   })
 }
 
-for (const phase of ["queued", "csrf", "logout", "lost"]) {
+for (const phase of ["queued", "csrf", "logout", "received", "lost"]) {
   test(`HMR disposal during logout at ${phase} drains the old owner before replacement`, async t => {
     const env = setup(t)
     const old = env.open()
     await old.initialize()
     const gate = pause()
     if (phase === "queued") env.beforeGrant = gate.wait
+    else if (phase === "received") {
+      const locks = env.browser.navigator.locks
+      const request = locks.request.bind(locks)
+      locks.request = async (...args) => {
+        locks.request = request
+        const result = await request(...args)
+        assert.equal(env.read().state, "blocked")
+        await gate.wait()
+        return result
+      }
+    }
     else if (phase === "lost") env.replies.logout = async () => {
       await gate.wait()
       throw new TypeError("Failed to fetch")
@@ -586,7 +604,7 @@ for (const phase of ["queued", "csrf", "logout", "lost"]) {
     assert.equal(next.getSnapshot().status, "initializing")
     assert.equal(env.locks.length, 2)
     gate.release()
-    if (phase === "logout") await ending
+    if (phase === "logout" || phase === "received") await ending
     else await assert.rejects(ending, { kind: phase === "lost" ? "network" : "cancelled" })
     await init
     const calls = phase === "queued" ? [] : phase === "csrf" ? ["csrf"] : ["csrf", "logout"]
@@ -1073,3 +1091,361 @@ test("a new remote logout supersedes a queued local attempt without a second POS
   assert.equal(tokens.getAccessToken(), null)
   assert.equal(env.client.getQueryData(["private"]), undefined)
 })
+
+function pendingLogout(env) {
+  const pending = {
+    version: 1, kind: "logout", state: "pending", revision: (env.read()?.revision ?? 0) + 1,
+    epoch: crypto.randomUUID(), operation: crypto.randomUUID(),
+  }
+  env.raw = JSON.stringify(pending)
+  return pending
+}
+
+for (const event of ["focus", "pageshow", "visibilitychange", "channel", "preflight"]) {
+  test(`an open owner detects abandoned logout through ${event} without a session retry`, async t => {
+    const guest = event === "channel"
+    const env = setup(t, guest ? null : record)
+    const owner = env.open()
+    await owner.initialize()
+    env.client.setQueryData(["private"], "old")
+    if (event === "pageshow") {
+      env.browser.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))
+    }
+    const pending = pendingLogout(env)
+    if (guest) env.notify()
+    else if (event === "preflight") await assert.rejects(owner.protectedApi.get("/fixtures/items"))
+    else if (event === "visibilitychange") env.browser.document.dispatchEvent(new Event(event))
+    else env.browser.dispatchEvent(Object.assign(new Event(event), { persisted: true }))
+    await owner.whenSettled()
+    assert.equal(owner.getSnapshot().status, "unavailable")
+    assert.deepEqual(env.read(), { ...pending, state: "uncertain", revision: pending.revision + 1 })
+    assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+    assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+    assert.equal(owner.getSnapshot().user, null)
+    assert.equal(tokens.getAccessToken(), null)
+    assert.equal(env.client.getQueryData(["private"]), undefined)
+    await assert.rejects(owner.actions.signIn(credentials), { kind: "authentication" })
+    await assert.rejects(owner.actions.signup(credentials), { kind: "authentication" })
+    env.resume()
+    await owner.whenSettled()
+    assert.equal(env.locks.length, guest ? 1 : 2)
+    assert.deepEqual(env.calls, guest ? [] : rotation)
+  })
+}
+
+test("a queued renewal discovering abandoned logout publishes the final barrier", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const gate = pause()
+  env.beforeGrant = gate.wait
+  t.mock.timers.tick(90000)
+  await gate.started
+  pendingLogout(env)
+  gate.release()
+  await owner.whenSettled()
+  env.resume()
+  assert.equal(env.read().state, "uncertain")
+  assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+  assert.deepEqual(env.calls, rotation)
+})
+
+test("initial logout inspection leaves a replacement pending login untouched", async t => {
+  const env = setup(t, { ...record, kind: "logout", state: "pending" })
+  const owner = env.open()
+  const gate = pause()
+  env.beforeGrant = gate.wait
+  const init = owner.initialize()
+  await gate.started
+  env.change("login")
+  const replacement = env.raw
+  gate.release()
+  await init
+  await owner.whenSettled()
+  assert.equal(env.raw, replacement)
+  assert.equal(owner.getSnapshot().user, null)
+  assert.deepEqual(env.calls, [])
+})
+
+async function delayedLogoutInspection(t) {
+  const env = setup(t)
+  const owner = env.open()
+  const locks = env.browser.navigator.locks
+  const request = locks.request.bind(locks)
+  const write = work => request("tsunagu-work.auth", {
+    mode: "exclusive", signal: new AbortController().signal,
+  }, work)
+  const delay = pause()
+  // Suspend the observer before its request enters the FIFO so no writer overtakes a queued lock.
+  locks.request = async (...args) => {
+    locks.request = request
+    await delay.wait()
+    return request(...args)
+  }
+  function finish(pending, state) {
+    env.raw = JSON.stringify({ ...pending, state, revision: pending.revision + 1 })
+  }
+  function remoteLogin() {
+    const pending = {
+      ...record, epoch: crypto.randomUUID(), operation: crypto.randomUUID(),
+      revision: env.read().revision + 1, state: "pending",
+    }
+    env.raw = JSON.stringify(pending)
+    finish(pending, "ready")
+  }
+  let settled
+  await write(async () => {
+    const first = pendingLogout(env)
+    settled = owner.initialize()
+    await delay.started
+    finish(first, "blocked")
+  })
+  await write(remoteLogin)
+  const writes = t.mock.method(env.browser.localStorage, "setItem")
+  return { env, owner, write, finish, remoteLogin, settled, writes, resume: delay.release }
+}
+
+test("inspection A drains a separate inspection for abandoned logout B without notification", async t => {
+  const { env, owner, write, settled, writes, resume } = await delayedLogoutInspection(t)
+  const second = await write(() => pendingLogout(env))
+  const before = env.locks.length
+  const gate = pause()
+  let grants = 0
+  env.beforeGrant = () => ++grants === 2 ? gate.wait() : undefined
+  let initialized = false
+  const drained = settled.then(() => { initialized = true })
+  resume()
+  await Promise.race([gate.started, drained])
+  // Keep B queued while all settlement microtasks from A run.
+  await setImmediate()
+  const early = initialized
+  const untouched = env.read()
+  gate.release()
+  await drained
+  assert.deepEqual(untouched, second)
+  assert.equal(early, false)
+  assert.equal(grants, 2)
+  assert.equal(owner.getSnapshot().status, "unavailable")
+  assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+  assert.equal(env.locks.length, before + 2)
+  assert.equal(writes.mock.callCount(), 1)
+  assert.deepEqual(env.read(), { ...second, state: "uncertain", revision: second.revision + 1 })
+  await assert.rejects(owner.actions.signIn(credentials), { kind: "authentication" })
+  await assert.rejects(owner.protectedApi.get("/fixtures/items"), { kind: "authentication" })
+  assert.deepEqual(env.calls, [])
+})
+
+test("disposal cancels inspection B discovered under inspection A's lock", async t => {
+  const { env, owner, write, settled, writes, resume } = await delayedLogoutInspection(t)
+  const second = await write(() => pendingLogout(env))
+  const gate = pause()
+  let grants = 0
+  env.beforeGrant = () => ++grants === 2 ? gate.wait() : undefined
+  resume()
+  await gate.started
+  const disposed = owner.dispose()
+  // The fixture checks cancellation at grant, so release the queue before draining.
+  gate.release()
+  await Promise.all([settled, disposed])
+  assert.deepEqual(env.read(), second)
+  assert.equal(writes.mock.callCount(), 0)
+  assert.equal(owner.getSnapshot().status, "anonymous")
+  assert.deepEqual(env.calls, [])
+})
+
+for (const outcome of ["normal completion", "replacement login"]) {
+  test(`repeated observations of live logout B coalesce and preserve ${outcome}`, async t => {
+    const { env, owner, write, finish, remoteLogin, settled, writes, resume } = await delayedLogoutInspection(t)
+    const gate = pause()
+    const locks = env.browser.navigator.locks
+    const request = locks.request
+    let inspections = 0
+    locks.request = async (...args) => {
+      inspections++
+      await gate.wait()
+      return request(...args)
+    }
+    await write(async () => {
+      const second = pendingLogout(env)
+      // While B holds the lock, only advisory reconciliation can discover live B.
+      resume()
+      env.notify()
+      env.resume()
+      await gate.started
+      assert.equal(owner.getSnapshot().status, "loggingOut")
+      assert.deepEqual(env.read(), second)
+      finish(second, "blocked")
+    })
+    if (outcome === "replacement login") await write(remoteLogin)
+    const expected = env.raw
+    gate.release()
+    await settled
+    assert.equal(inspections, 1)
+    assert.equal(writes.mock.callCount(), 0)
+    assert.equal(env.raw, expected)
+    assert.equal(owner.getSnapshot().status, "anonymous")
+    assert.equal(owner.getSnapshot().logoutNotice,
+      outcome === "normal completion" ? "auth.sessionEndedElsewhere" : undefined)
+    assert.deepEqual(env.calls, [])
+  })
+}
+
+test("live logout coalesces reentrant inspections and finishes without a final notification", async t => {
+  const env = setup(t, null)
+  const owner = env.open()
+  await owner.initialize()
+  const gate = pause()
+  const writes = t.mock.method(env.browser.localStorage, "setItem")
+  const writer = env.browser.navigator.locks.request("tsunagu-work.auth", {
+    mode: "exclusive", signal: new AbortController().signal,
+  }, async () => {
+    const pending = pendingLogout(env)
+    await gate.wait()
+    env.raw = JSON.stringify({ ...pending, state: "blocked", revision: pending.revision + 1 })
+  })
+  await gate.started
+  owner.subscribe(owner.checkSession)
+  env.notify()
+  env.resume()
+  await assert.rejects(owner.actions.signIn(credentials), { kind: "busy" })
+  assert.equal(env.held, true)
+  assert.equal(env.locks.length, 2)
+  assert.equal(env.read().state, "pending")
+  assert.equal(owner.getSnapshot().status, "loggingOut")
+  gate.release()
+  await Promise.all([writer, owner.whenSettled()])
+  assert.equal(owner.getSnapshot().status, "anonymous")
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.sessionEndedElsewhere")
+  assert.equal(env.read().state, "blocked")
+  assert.equal(writes.mock.callCount(), 0)
+  assert.deepEqual(env.calls, [])
+})
+
+test("two observers finalize an abandoned logout once under the same lock", async t => {
+  const env = setup(t, null)
+  const first = env.open()
+  const second = env.open({ tokens: await import("../src/features/auth/lib/accessToken.js?observer") })
+  await Promise.all([first.initialize(), second.initialize()])
+  const pending = pendingLogout(env)
+  const writes = t.mock.method(env.browser.localStorage, "setItem")
+  env.browser.dispatchEvent(Object.assign(new Event("storage"), { key: "tsunagu-work.auth.control" }))
+  await Promise.all([first.whenSettled(), second.whenSettled()])
+  assert.equal(env.locks.length, 2)
+  assert.equal(writes.mock.callCount(), 1)
+  assert.deepEqual(env.read(), { ...pending, revision: pending.revision + 1, state: "uncertain" })
+  for (const owner of [first, second]) {
+    assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+    assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+  }
+  assert.deepEqual(env.calls, [])
+})
+
+test("a failing subscriber cannot orphan an inspection failure", async t => {
+  const env = setup(t, null)
+  const owner = env.open()
+  await owner.initialize()
+  pendingLogout(env)
+  owner.subscribe(() => {
+    if (owner.getSnapshot().status === "unavailable") throw new Error("Subscriber failed")
+  })
+  env.beforeGrant = () => { throw new Error("Lock denied") }
+  env.notify()
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().notice, "auth.unavailable")
+  assert.equal(env.read().state, "pending")
+  assert.deepEqual(env.calls, [])
+})
+
+test("a delayed inspection rejection cannot clear a verified replacement login", async t => {
+  const env = setup(t, null)
+  const owner = env.open()
+  await owner.initialize()
+  const gate = pause()
+  const locks = env.browser.navigator.locks
+  const request = locks.request
+  locks.request = async () => {
+    locks.request = request
+    await gate.wait()
+    throw new Error("Lock request rejected")
+  }
+  const pending = pendingLogout(env)
+  env.notify()
+  await gate.started
+  env.raw = JSON.stringify({ ...pending, state: "blocked", revision: pending.revision + 1 })
+  env.notify()
+  await owner.actions.signIn(credentials)
+  const verified = tokens.getAccessToken()
+  const ready = env.raw
+  env.client.setQueryData(["private"], "new")
+  gate.release()
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().status, "authenticated")
+  assert.ok(verified && tokens.getAccessToken() === verified)
+  assert.equal(env.client.getQueryData(["private"]), "new")
+  assert.equal(env.raw, ready)
+  assert.deepEqual(env.calls, login)
+})
+
+for (const phase of ["lock", "read", "write", "read-back", "corrupt", "conflict"]) {
+  test(`logout inspection fails closed on ${phase} without a retry`, async t => {
+    const env = setup(t, null)
+    const owner = env.open()
+    await owner.initialize()
+    const pending = pendingLogout(env)
+    const fail = () => { throw new Error("Unavailable") }
+    env.beforeGrant = () => {
+      if (phase === "lock") fail()
+      if (phase === "read") env.browser.localStorage.getItem = fail
+      if (phase === "write") env.browser.localStorage.setItem = fail
+      if (phase === "read-back") env.browser.localStorage.setItem = () => {}
+      if (phase === "corrupt") env.raw = "{"
+      if (phase === "conflict") env.raw = JSON.stringify({ ...pending, operation: crypto.randomUUID() })
+    }
+    env.notify()
+    await owner.whenSettled()
+    assert.equal(owner.getSnapshot().status, "unavailable")
+    assert.equal(owner.getSnapshot().notice, "auth.unavailable")
+    assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+    await assert.rejects(owner.actions.signIn(credentials), { kind: "authentication" })
+    env.resume()
+    await owner.whenSettled()
+    assert.equal(env.locks.length, 1)
+    if (phase !== "corrupt") assert.equal(env.read().state, "pending")
+    assert.deepEqual(env.calls, [])
+  })
+}
+
+for (const phase of ["queue", "read", "write check"]) {
+  test(`HMR disposal at logout inspection ${phase} prevents obsolete writes`, async t => {
+    const env = setup(t, null)
+    const owner = env.open()
+    await owner.initialize()
+    const pending = pendingLogout(env)
+    const gate = pause()
+    env.beforeGrant = gate.wait
+    env.notify()
+    await gate.started
+    let drained
+    if (phase === "queue") drained = owner.dispose()
+    else {
+      let reads = 0
+      env.browser.localStorage.getItem = () => {
+        if (++reads === (phase === "read" ? 1 : 2)) drained = owner.dispose()
+        return env.raw
+      }
+    }
+    gate.release()
+    await owner.whenSettled()
+    assert.ok(drained)
+    await drained
+    assert.deepEqual(env.read(), pending)
+    assert.deepEqual(env.calls, [])
+    const next = env.open()
+    await next.initialize(drained)
+    assert.equal(next.getSnapshot().notice, "auth.uncertain")
+    assert.equal(env.read().revision, pending.revision + 1)
+    assert.deepEqual(env.calls, [])
+  })
+}

@@ -222,7 +222,12 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     browser.document.addEventListener("visibilitychange", checkSession)
 
     const status = coordinator.controlStatus
-    if (!coordinator.blocked && (status === "ready" || status === "pending")) {
+    if (status === "pending" && coordinator.logoutPhase === "remote") {
+      queryClient.clear()
+      publish(logoutResult())
+      coordinator.reconcile()
+      await coordinator.whenSettled()
+    } else if (!coordinator.blocked && (status === "ready" || status === "pending")) {
       await refresh(true)
     } else {
       queryClient.clear()
