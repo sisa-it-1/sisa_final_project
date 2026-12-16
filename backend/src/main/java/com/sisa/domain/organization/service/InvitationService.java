@@ -3,13 +3,16 @@ package com.sisa.domain.organization.service;
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.dto.response.InvitationResponse;
+import com.sisa.domain.organization.dto.response.InvitationSummary;
 import com.sisa.domain.organization.entity.BranchRole;
 import com.sisa.domain.organization.entity.Invitation;
 import com.sisa.domain.organization.entity.InvitationStatus;
 import com.sisa.domain.organization.entity.MembershipStatus;
 import com.sisa.domain.organization.entity.OrganizationStatus;
+import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.InvitationRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
@@ -24,6 +27,10 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +45,7 @@ public class InvitationService {
   private static final int MAX_EMAIL_LENGTH = 254;
 
   private final MembershipAccess membershipAccess;
+  private final BranchMembershipRepository branchMembershipRepository;
   private final TenantMembershipRepository tenantMembershipRepository;
   private final TenantRepository tenantRepository;
   private final InvitationRepository invitationRepository;
@@ -91,14 +99,64 @@ public class InvitationService {
         "/invite#token=" + token);
   }
 
+  @Transactional(readOnly = true)
+  public Page<InvitationSummary> list(
+      Long userId, Long tenantId, Long branchId, InvitationStatus status, Pageable pageable) {
+    membershipAccess.requireTenant(userId, tenantId);
+    TenantMembership membership = requireActiveMembership(userId, tenantId);
+
+    Pageable listPage = pageable;
+    if (pageable.isPaged() && pageable.getSort().isUnsorted()) {
+      listPage =
+          PageRequest.of(
+              pageable.getPageNumber(),
+              pageable.getPageSize(),
+              Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+    }
+
+    Page<Invitation> invitations;
+    if (membership.getRole() == TenantRole.HQ_ADMIN) {
+      invitations =
+          invitationRepository.findInvitationsForHqAdmin(tenantId, branchId, status, listPage);
+    } else {
+      boolean managesBranch =
+          branchMembershipRepository
+              .findByTenantIdAndTenantMembershipIdAndStatus(
+                  tenantId, membership.getId(), MembershipStatus.ACTIVE)
+              .stream()
+              .anyMatch(assignment -> assignment.getRole() == BranchRole.MANAGER);
+      if (!managesBranch) {
+        throw new BusinessException(OrganizationErrorCode.FORBIDDEN);
+      }
+      if (branchId != null) {
+        membershipAccess.requireBranch(userId, tenantId, branchId, BranchAction.INVITE_STAFF);
+      }
+      invitations =
+          invitationRepository.findInvitationsForManager(
+              tenantId, membership.getId(), branchId, status, listPage);
+    }
+
+    LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+    return invitations.map(
+        invitation ->
+            new InvitationSummary(
+                invitation.getId().toString(),
+                invitation.getEmail(),
+                invitation.getStatus(),
+                invitation.isExpired(now),
+                invitation.getExpiresAt().toInstant(ZoneOffset.UTC)));
+  }
+
+  private TenantMembership requireActiveMembership(Long userId, Long tenantId) {
+    return tenantMembershipRepository
+        .findByTenantIdAndUserId(tenantId, userId)
+        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
+        .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
+  }
+
   private void requireIssuePermission(
       Long userId, Long tenantId, TenantRole tenantRole, Long branchId, BranchRole branchRole) {
-    TenantRole inviterRole =
-        tenantMembershipRepository
-            .findByTenantIdAndUserId(tenantId, userId)
-            .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
-            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED))
-            .getRole();
+    TenantRole inviterRole = requireActiveMembership(userId, tenantId).getRole();
 
     if (tenantRole == TenantRole.HQ_ADMIN) {
       if (inviterRole != TenantRole.HQ_ADMIN) {

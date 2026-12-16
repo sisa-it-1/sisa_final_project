@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 import com.sisa.domain.organization.dto.response.InvitationResponse;
+import com.sisa.domain.organization.dto.response.InvitationSummary;
 import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.entity.BranchMembership;
 import com.sisa.domain.organization.entity.BranchRole;
@@ -50,6 +51,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -368,6 +370,143 @@ class InvitationServiceIntegrationTest {
         .filteredOn(invitation -> !invitation.isExpired(now))
         .extracting(Invitation::getId)
         .containsExactly(saved.getId());
+
+    var summaries =
+        invitationService.list(
+            admin.getId(),
+            tenant.getId(),
+            branch.getId(),
+            InvitationStatus.PENDING,
+            PageRequest.of(0, 1));
+    assertThat(summaries.getTotalElements()).isEqualTo(2L);
+    assertThat(summaries.getContent())
+        .containsExactly(
+            new InvitationSummary(
+                response.id(), email, InvitationStatus.PENDING, false, response.expiresAt()));
+
+    var expiredPage =
+        invitationService.list(
+            admin.getId(),
+            tenant.getId(),
+            branch.getId(),
+            InvitationStatus.PENDING,
+            PageRequest.of(1, 1));
+    assertThat(expiredPage.getContent())
+        .containsExactly(
+            new InvitationSummary(
+                firstInvitation.id(),
+                email,
+                InvitationStatus.PENDING,
+                true,
+                expiredAt.toInstant(ZoneOffset.UTC)));
+  }
+
+  @Test
+  void doesNotExposeRawTokenOrHashInInvitationListJson() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    String email = "invitee@example.com";
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(), tenant.getId(), email, TenantRole.HQ_ADMIN, null, null);
+    String rawToken = issued.inviteUrl().substring("/invite#token=".length());
+    String tokenHash = reloadInvitation(issued).getTokenHash();
+
+    var page =
+        invitationService.list(admin.getId(), tenant.getId(), null, null, PageRequest.of(0, 1));
+    assertThat(page.getContent()).extracting(InvitationSummary::id).containsExactly(issued.id());
+
+    JsonMapper mapper = JsonMapper.builder().build();
+    String json = mapper.writeValueAsString(page.getContent());
+    assertThat(mapper.readTree(json).get(0).get("email").asString()).isEqualTo(email);
+    assertThat(json).doesNotContain(rawToken, tokenHash, "\"inviteUrl\"", "\"tokenHash\"");
+  }
+
+  @Test
+  void listsOnlyManagedBranchInvitationsForManager() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Branch managed = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Branch other = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    User manager = createUser("manager@example.com");
+    TenantMembership membership = createMembership(tenant, manager, TenantRole.MEMBER);
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), managed.getId(), membership.getId(), BranchRole.MANAGER, JOINED_AT));
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), other.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    invitationService.issue(
+        admin.getId(),
+        tenant.getId(),
+        "other@example.com",
+        TenantRole.MEMBER,
+        other.getId(),
+        BranchRole.STAFF);
+    InvitationResponse expected =
+        invitationService.issue(
+            admin.getId(),
+            tenant.getId(),
+            "staff@example.com",
+            TenantRole.MEMBER,
+            managed.getId(),
+            BranchRole.STAFF);
+
+    var result =
+        invitationService.list(manager.getId(), tenant.getId(), null, null, PageRequest.of(0, 1));
+    assertThat(result.getTotalElements()).isEqualTo(1L);
+    assertThat(result.getContent())
+        .extracting(InvitationSummary::id)
+        .containsExactly(expected.id());
+
+    assertThatThrownBy(
+            () ->
+                invitationService.list(
+                    manager.getId(), tenant.getId(), other.getId(), null, PageRequest.of(0, 1)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN));
+  }
+
+  @Test
+  void rejectsListingInvitationsAsStaff() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    User staff = createUser("staff@example.com");
+    TenantMembership membership = createMembership(tenant, staff, TenantRole.MEMBER);
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), branch.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    assertThatThrownBy(
+            () ->
+                invitationService.list(
+                    staff.getId(), tenant.getId(), null, null, PageRequest.of(0, 1)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN));
+  }
+
+  @Test
+  void rejectsListingInvitationsWithInactiveTenantMembership() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN).deactivate(JOINED_AT);
+
+    assertThatThrownBy(
+            () ->
+                invitationService.list(
+                    admin.getId(), tenant.getId(), null, null, PageRequest.of(0, 1)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
   }
 
   @Test
