@@ -170,3 +170,31 @@ export async function createMockComment(postId, content, author, mode) {
   post.commentCount += 1
   return comment
 }
+
+function findComment(commentId, userId, version) {
+  const comment = comments.find(item => item.id === commentId)
+  if (!comment) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  if (comment.author.id !== userId) throw new ApiError("http", { status: 403, code: "COM_FORBIDDEN" })
+  if (comment.version !== version) throw new ApiError("http", { status: 409, code: "COM_STATE_CONFLICT" })
+  return comment
+}
+
+// コメントの修正（仮）。確認用：本文に「[409]」を入れると 409 を返す
+export async function updateMockComment(commentId, content, version, userId, mode) {
+  await wait(mode)
+  const comment = findComment(commentId, userId, version)
+  if (content.includes("[409]")) throw new ApiError("http", { status: 409, code: "COM_STATE_CONFLICT" })
+  comment.content = content
+  comment.version += 1
+  comment.updatedAt = new Date().toISOString()
+  return comment
+}
+
+// コメントの削除（仮）
+export async function deleteMockComment(commentId, version, userId, mode) {
+  await wait(mode)
+  const comment = findComment(commentId, userId, version)
+  comments.splice(comments.indexOf(comment), 1)
+  const post = posts.find(item => item.id === comment.postId)
+  if (post) post.commentCount -= 1
+}
