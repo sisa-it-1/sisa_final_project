@@ -4,15 +4,20 @@ import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.dto.response.BranchResponse;
 import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.entity.MembershipStatus;
+import com.sisa.domain.organization.entity.OrganizationStatus;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.global.error.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +29,7 @@ public class BranchService {
 
   private final BranchRepository branchRepository;
   private final TenantMembershipRepository tenantMembershipRepository;
+  private final BranchMembershipRepository branchMembershipRepository;
   private final MembershipAccess membershipAccess;
 
   @Transactional
@@ -47,18 +53,37 @@ public class BranchService {
     }
   }
 
+  @Transactional(readOnly = true)
+  public Page<BranchResponse> list(Long userId, Long tenantId, int page, int size) {
+    TenantMembership membership = requireActiveTenantMembership(userId, tenantId);
+
+    if (membership.getRole() == TenantRole.HQ_ADMIN) {
+      PageRequest pageable = PageRequest.of(page, size, Sort.by("id").ascending());
+      return branchRepository
+          .findByTenantIdAndStatus(tenantId, OrganizationStatus.ACTIVE, pageable)
+          .map(this::toResponse);
+    }
+
+    PageRequest pageable = PageRequest.of(page, size);
+    return branchMembershipRepository
+        .findActiveBranchesPage(tenantId, membership.getId(), pageable)
+        .map(this::toResponse);
+  }
+
   private void requireHqAdmin(Long userId, Long tenantId) {
-    membershipAccess.requireTenant(userId, tenantId);
-
-    TenantMembership membership =
-        tenantMembershipRepository
-            .findByTenantIdAndUserId(tenantId, userId)
-            .filter(found -> found.getStatus() == MembershipStatus.ACTIVE)
-            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
-
+    TenantMembership membership = requireActiveTenantMembership(userId, tenantId);
     if (membership.getRole() != TenantRole.HQ_ADMIN) {
       throw new BusinessException(OrganizationErrorCode.FORBIDDEN);
     }
+  }
+
+  private TenantMembership requireActiveTenantMembership(Long userId, Long tenantId) {
+    membershipAccess.requireTenant(userId, tenantId);
+
+    return tenantMembershipRepository
+        .findByTenantIdAndUserId(tenantId, userId)
+        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
+        .orElseThrow(() -> new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
   }
 
   private boolean isBranchNameConflict(DataIntegrityViolationException exception) {

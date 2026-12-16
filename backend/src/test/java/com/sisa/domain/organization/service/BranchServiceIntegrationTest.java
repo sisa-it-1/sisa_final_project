@@ -5,11 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.organization.dto.response.BranchResponse;
 import com.sisa.domain.organization.entity.Branch;
+import com.sisa.domain.organization.entity.BranchMembership;
+import com.sisa.domain.organization.entity.BranchRole;
 import com.sisa.domain.organization.entity.OrganizationStatus;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
@@ -23,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +44,7 @@ public class BranchServiceIntegrationTest {
   @Autowired private TenantMembershipRepository tenantMembershipRepository;
   @Autowired private UserRepository userRepository;
   @Autowired private EntityManager entityManager;
+  @Autowired private BranchMembershipRepository branchMembershipRepository;
 
   @Test
   void createsBranchAsHqAdmin() {
@@ -169,6 +174,129 @@ public class BranchServiceIntegrationTest {
 
     assertThat(branchRepository.findByTenantIdAndId(tenantB.getId(), Long.valueOf(responseB.id())))
         .isPresent();
+  }
+
+  @Test
+  void listsAllActiveBranchesForHqAdminAndOnlyAssignedBranchesForMember() {
+    Tenant tenant = createTenant("A会社");
+    User admin = createUser("admin@example.com");
+    User member = createUser("member@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    TenantMembership membership = createMembership(tenant, member, TenantRole.MEMBER);
+
+    Branch first = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Branch assigned = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), assigned.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    flushAndClear();
+
+    Page<BranchResponse> adminPage = branchService.list(admin.getId(), tenant.getId(), 0, 2);
+    Page<BranchResponse> memberPage = branchService.list(member.getId(), tenant.getId(), 0, 2);
+
+    assertThat(adminPage.getContent())
+        .extracting(BranchResponse::id)
+        .containsExactly(first.getId().toString(), assigned.getId().toString());
+    assertThat(adminPage.getTotalElements()).isEqualTo(2L);
+
+    assertThat(memberPage.getContent())
+        .extracting(BranchResponse::id)
+        .containsExactly(assigned.getId().toString());
+    assertThat(memberPage.getTotalElements()).isEqualTo(1L);
+  }
+
+  @Test
+  void excludesInactiveAndOtherTenantBranchesFromPageAndTotal() {
+    Tenant tenantA = createTenant("A会社");
+    Tenant tenantB = createTenant("B会社");
+    User admin = createUser("admin@example.com");
+    User member = createUser("member@example.com");
+    createMembership(tenantA, admin, TenantRole.HQ_ADMIN);
+    TenantMembership membershipA = createMembership(tenantA, member, TenantRole.MEMBER);
+    TenantMembership membershipB = createMembership(tenantB, member, TenantRole.MEMBER);
+
+    Branch inactive = branchRepository.save(Branch.create(tenantA.getId(), "旧店舗", null));
+    Branch otherTenant = branchRepository.save(Branch.create(tenantB.getId(), "横浜店", null));
+    Branch expected = branchRepository.save(Branch.create(tenantA.getId(), "新宿店", null));
+
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenantA.getId(), inactive.getId(), membershipA.getId(), BranchRole.STAFF, JOINED_AT));
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenantB.getId(),
+            otherTenant.getId(),
+            membershipB.getId(),
+            BranchRole.STAFF,
+            JOINED_AT));
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenantA.getId(), expected.getId(), membershipA.getId(), BranchRole.STAFF, JOINED_AT));
+
+    entityManager.flush();
+    entityManager
+        .createNativeQuery("UPDATE branches SET status = 'INACTIVE' WHERE id = :id")
+        .setParameter("id", inactive.getId())
+        .executeUpdate();
+    entityManager.clear();
+
+    Page<BranchResponse> adminPage = branchService.list(admin.getId(), tenantA.getId(), 0, 1);
+    Page<BranchResponse> memberPage = branchService.list(member.getId(), tenantA.getId(), 0, 1);
+
+    assertThat(adminPage.getContent())
+        .extracting(BranchResponse::id)
+        .containsExactly(expected.getId().toString());
+    assertThat(adminPage.getTotalElements()).isEqualTo(1L);
+
+    assertThat(memberPage.getContent())
+        .extracting(BranchResponse::id)
+        .containsExactly(expected.getId().toString());
+    assertThat(memberPage.getTotalElements()).isEqualTo(1L);
+  }
+
+  @Test
+  void returnsEmptyPageForMemberWithoutBranchAssignments() {
+    Tenant tenant = createTenant("A会社");
+    User member = createUser("member@example.com");
+    createMembership(tenant, member, TenantRole.MEMBER);
+    branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+
+    flushAndClear();
+
+    Page<BranchResponse> result = branchService.list(member.getId(), tenant.getId(), 0, 10);
+
+    assertThat(result.getContent()).isEmpty();
+    assertThat(result.getTotalElements()).isZero();
+  }
+
+  @Test
+  void rejectsBranchListWhenTenantMembershipIsInactive() {
+    Tenant tenant = createTenant("A会社");
+    User member = createUser("member@example.com");
+    TenantMembership membership = createMembership(tenant, member, TenantRole.MEMBER);
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), branch.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    entityManager.flush();
+
+    assertThat(branchService.list(member.getId(), tenant.getId(), 0, 10).getContent())
+        .extracting(BranchResponse::id)
+        .containsExactly(branch.getId().toString());
+
+    membership.deactivate(JOINED_AT.plusDays(1));
+    flushAndClear();
+
+    assertThatThrownBy(() -> branchService.list(member.getId(), tenant.getId(), 0, 10))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
   }
 
   private Tenant createTenant(String name) {
