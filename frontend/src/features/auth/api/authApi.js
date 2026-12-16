@@ -32,6 +32,10 @@ const tokenResult = z.object({
   expiresIn: z.number().int().positive(),
   user: activeUser,
 })
+const googleChallengeResult = z.object({
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
+  expiresIn: z.number().int().min(1).max(300),
+})
 
 function readResult(response, schema, status, signal) {
   if (signal?.aborted) throw new ApiError("cancelled")
@@ -41,7 +45,7 @@ function readResult(response, schema, status, signal) {
 }
 
 async function post(path, body, schema, signal, status, beforePost) {
-  if (path === "/auth/refresh" || path === "/auth/logout"
+  if (path === "/auth/refresh" || path === "/auth/logout" || path === "/auth/google/challenge"
     ? body !== undefined
     : Object.values(body).some(value => typeof value !== "string")) {
     throw new ApiError("validation")
@@ -73,6 +77,42 @@ export async function login({ email, password }, signal, beforePost) {
   const startedAt = Date.now()
   const result = await post("/auth/login", { email, password }, tokenResult, signal, 200, beforePost)
   return { candidate: createAccessToken(result, startedAt), user: result.user }
+}
+
+export async function googleChallenge(signal, beforePost) {
+  try {
+    // Include CSRF acquisition and transport time in the challenge lifetime.
+    const startedAt = Date.now()
+    const { nonce, expiresIn } = await post(
+      "/auth/google/challenge", undefined, googleChallengeResult, signal, 200, beforePost,
+    )
+    const expiresAt = startedAt + expiresIn * 1000
+    if (!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+      throw new ApiError("invalidResponse")
+    }
+    if (signal?.aborted) throw new ApiError("cancelled")
+    return { nonce, expiresIn, expiresAt }
+  } catch (error) {
+    throw normalizeApiError(error)
+  }
+}
+
+export async function googleLogin(input, signal, beforePost) {
+  try {
+    const credential = input?.credential
+    // Match GoogleIdTokenVerifier's wire format only. Never interpret claims here.
+    if (typeof credential !== "string" || credential.length > 8192 ||
+      !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)) throw new ApiError("validation")
+
+    const startedAt = Date.now()
+    const result = await post("/auth/google/login", { credential }, tokenResult, signal, 200, beforePost)
+    if (result.accessToken === credential) throw new ApiError("invalidResponse")
+    const candidate = createAccessToken(result, startedAt)
+    if (signal?.aborted) throw new ApiError("cancelled")
+    return { candidate, user: result.user }
+  } catch (error) {
+    throw normalizeApiError(error)
+  }
 }
 
 export async function refresh(signal, beforePost) {
