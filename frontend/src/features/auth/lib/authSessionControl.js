@@ -70,7 +70,7 @@ function knownRejection(failure, kind, method) {
     (status === 503 && code === "AUTH_RATE_LIMIT_UNAVAILABLE")
 }
 
-export function createAuthSessionControl({ browser, origin }, invalidate) {
+export function createAuthSessionControl({ browser, origin }, invalidate, onRevision) {
   const locks = browser.navigator?.locks
   const storage = browser.localStorage
   if (!origin || origin === "null" || browser.location?.origin !== origin ||
@@ -109,7 +109,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       seen = next
       if (next.epoch !== previous?.epoch || next.state === "blocked" || next.state === "uncertain") {
         invalidate()
-      }
+      } else onRevision?.()
     }
     return seen
   }
@@ -216,7 +216,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function perform(kind, signal, work, fail, expected, method) {
+  async function perform(kind, signal, work, fail, expected, login) {
     const check = () => {
       if (closed || signal?.aborted) throw new ApiError("cancelled")
       if (broken) throw denied()
@@ -254,6 +254,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         check()
         unchanged()
         check()
+        login?.google?.beforePost()
         dispatched = true
       }
       if (kind === "csrf") {
@@ -265,6 +266,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
 
       // Logout retires the captured epoch, including queued work in other tabs.
       // Only rotation retains an epoch. A cancelled rotation may already be blocked.
+      login?.google?.beforePending(current)
       pending = {
         version: 1,
         epoch: kind === "refresh" ? current.epoch : browser.crypto.randomUUID(),
@@ -283,7 +285,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     } catch (error) {
       const failure = normalizeApiError(error)
       if (pending && !broken && seen?.operation === pending.operation) {
-        const unknown = dispatched && !received && !knownRejection(failure, kind, method)
+        const unknown = dispatched && !received && !knownRejection(failure, kind, login?.method)
         try {
           write({ ...pending, state: unknown ? "uncertain" : "blocked", revision: seen.revision + 1 })
         } catch {
@@ -295,7 +297,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function run(kind, signal, work, fail, expected = seen, method) {
+  async function run(kind, signal, work, fail, expected = seen, login) {
     if (closed || signal?.aborted) throw new ApiError("cancelled")
     if (broken) throw denied()
     if (busy) throw new ApiError("busy")
@@ -306,7 +308,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         acquired = true
         holding = true
         try {
-          return await perform(kind, signal, work, fail, expected, method)
+          return await perform(kind, signal, work, fail, expected, login)
         } finally {
           holding = false
         }

@@ -75,8 +75,30 @@ SDK は明示的な要求時だけ読み込みます。通信待ちを 10 秒に
 挿入前の失敗や自分で追加したスクリプトの通信エラー後は再要求できます。
 タイムアウト後は遅れて利用可能になった API のみ再利用し、利用できなければページの再読み込みが必要です。
 
-Commit 2 で Challenge と Login の内部 API クライアントを追加し、Commit 3 で
-`signInWithGoogle({ credential }, signal)` を既存の [Auth Owner](src/features/auth/lib/authOwner.js) に統合しました。
+[Auth Owner](src/features/auth/lib/authOwner.js) の `useAuth().google` は、初期化前や認証基盤を
+利用できない場合は `null` です。[試行の状態](src/features/auth/lib/googleAuthLifecycle.js) は
+`subscribe` と `getSnapshot` で購読します。セッションの状態とは別に管理します。
+
+1. ゲストが明示的に準備を選んだときだけ `prepare(signal)` で既存の SDK ローダーを呼びます。
+   準備は最長 30 秒です。送信済みの通信は終了まで待ちます。
+2. 同一オリジンのタブで Web Lock `tsunagu-work.google.attempt` を待ち行列に入らず取得します。
+   競合時は `busy` で終了します。その内側でだけ既存の `tsunagu-work.auth` を取得し、
+   CSRF 取得と Challenge 発行を行います。ログインの epoch は作りません。
+3. 認証用ロックを解放し、サーバーの nonce で GIS を初期化します。`ready` になったら
+   空の専用要素 `<div data-google-button>` に `renderButton(element, locale)` で公式ボタンを表示します。
+   言語は `ja`（既定）または `ko` です。選択中は試行用ロックだけを保持し、通常の認証操作を妨げません。
+4. 有効な試行のコールバックだけを一度受け付けます。認証用ロックを再取得し、ログイン開始前に
+   世代・epoch・revision・期限を照合します。CSRF 取得後も送信直前に自分の処理と期限を再確認します。
+   画面から credential を直接送信する操作はありません。
+
+期限は CSRF 取得時間を含む `expiresAt`（有効期間 1〜300 秒）で判定し、画面復帰時にも確認します。
+画面を離れるときは準備に渡した AbortSignal を中止します。明示的な `cancel()`、期限切れ、
+別のログインや会員登録・メール認証、HMR でもボタンとコールバックを無効にします。
+送信後は結果を確認してから試行用ロックを解放します。送信済みログインは期限経過だけでは取り消しません。
+
+GIS の初期化は失敗を含めて文書ごとに一度です。初期化前の回復可能な失敗は終了後に再操作できます。
+`reloadRequired` の場合は次の試行にページの再読み込みが必要です。自動再発行・再送・再読み込みは行いません。
+
 ローカルログインと同じ Web Lock の中で、LoginResponse のアプリ用トークン候補を使って Me を確認します。
 Google ID Token の内容は解釈せず、保存や業務 API への転用もしません。認証後の更新とログアウトは共通です。
 
@@ -84,8 +106,9 @@ Google ID Token の内容は解釈せず、保存や業務 API への転用も�
 確認できた場合は `blocked` となり、改めてログインできます。Google では新しい Challenge と credential が必要です。
 応答消失や発行結果が不明な障害では `uncertain` が再読み込み後も残り、自動更新と両方式のログインを停止します。
 
-Challenge の発行・期限・タブ間の所有権を管理する処理、GIS の初期化、Google ログイン画面は未実装です。
-画面からは利用できず、実ブラウザー・実アカウントでの認証は未検証です。
+ロックは同じオリジンでこの手順に従うタブだけを調整します。別オリジン、旧版、通信タイムアウト後の
+遅延した Set-Cookie などによる Cookie の置き換えは防ぎ切れません。最終的な nonce 照合はサーバーが行います。
+ログイン・会員登録画面への組み込みは未実装です。実ブラウザー・実アカウントでの認証は未検証です。
 
 ### API プロキシ
 

@@ -2,6 +2,7 @@ import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import * as authApi from "../api/authApi.js"
 import * as store from "./accessToken.js"
 import { createAuthSessionControl } from "./authSessionControl.js"
+import { createGoogleAuthLifecycle } from "./googleAuthLifecycle.js"
 import { isEmail, strip } from "./inputValidation.js"
 
 function profile(value) {
@@ -24,11 +25,13 @@ export function createRefreshCoordinator(owner, api = authApi) {
 }
 
 // One owner per tab. The canonical origin must come from trusted deployment configuration.
-export function createCoordinatedAuth(owner, { origin, browser = globalThis, tokens = store }) {
-  return createCoordinator(owner, authApi, tokens, { origin, browser })
+export function createCoordinatedAuth(owner, { origin, browser = globalThis, tokens = store, env }) {
+  return createCoordinator(owner, authApi, tokens, { origin, browser, env })
 }
 
-function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, options) {
+function createCoordinator(owner, api, tokens, options) {
+  const { getUser, onChange, sendMutation } = owner
+  let google
   let generation = 0
   let blocked = false
   let active = null
@@ -58,6 +61,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     // In coordinated mode the signal cancels queuing and Me, never an in-flight POST.
     if (control || obsolete?.confirming) obsolete?.controller.abort()
     pendingCsrf?.controller.abort()
+    google?.invalidate()
     onChange(null)
   }
 
@@ -67,6 +71,8 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     if (newLogin) {
       generation++
       blocked = false
+      // Publication can synchronously unmount the guest route.
+      active?.login?.google?.committed()
     }
     const session = Object.freeze({ user, expiresAt: candidate.expiresAt })
     if (control) sessionTarget = control.capture()
@@ -91,11 +97,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
 
   function dispatchLogin({ method, input }, transaction) {
     if (method === "local") return api.login(input, undefined, transaction.beforePost)
-    if (method === "google") {
-      // Future challenge ownership checks belong here under the lock and
-      // again immediately before transaction.beforePost, after CSRF.
-      return api.googleLogin(input, undefined, transaction.beforePost)
-    }
+    if (method === "google") return api.googleLogin(input, transaction.beforePost)
     throw new ApiError("validation")
   }
 
@@ -147,7 +149,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
         return await control.run(flight.login ? "login" : "refresh", flight.signal,
           transaction => verify(flight, transaction),
           () => { if (expected === generation) invalidate(expected) },
-          flight.target, flight.login?.method)
+          flight.target, flight.login && { method: flight.login.method, google: flight.login.google })
       }
       const finish = await verify(flight)
       return finish()
@@ -172,15 +174,18 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     return flight
   }
 
-  async function login(credentials, signal, method = "local") {
-    if (method !== "local" && method !== "google") throw new ApiError("validation")
+  async function login(credentials, signal, attempt) {
+    const method = attempt ? "google" : "local"
     const input = method === "local"
       ? { email: credentials?.email, password: credentials?.password }
-      : { credential: credentials?.credential }
+      : credentials
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (ending || active || csrf) throw new ApiError("busy")
+    attempt?.check()
     const expected = generation
-    const session = await start(expected, { method, input }, signal).promise
+    const flight = start(expected, { method, input, google: attempt }, signal)
+    if (!attempt) google.actions.cancel()
+    const session = await flight.promise
     check(expected + 1)
     return session
   }
@@ -218,6 +223,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     if (pending) await Promise.allSettled([pending.promise])
     if (ending) await Promise.allSettled([ending])
     await control?.whenInspected()
+    await google?.whenSettled()
   }
 
   const coordinator = {
@@ -245,7 +251,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   }
 
   try {
-    control = createAuthSessionControl(options, invalidateLocal)
+    control = createAuthSessionControl(options, invalidateLocal, () => google?.check())
     // A recreated owner has no proof of the old in-memory token's epoch.
     if (getUser() || tokens.getAccessToken()) invalidateLocal()
   } catch {
@@ -326,6 +332,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   function dispose() {
     if (disposed) return
     disposed = true
+    google.dispose()
     try {
       // Let a queued logout persist its barrier, but never start a POST after disposal.
       if (ending) control.cancelInspections()
@@ -335,8 +342,31 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     }
   }
 
+  // Only the lifecycle closure can start the Google branch of the shared flight.
+  google = createGoogleAuthLifecycle(options, {
+    control,
+    generation: () => generation,
+    requireGuest(signal) {
+      check(generation)
+      owner.requireGuest?.(signal)
+      if (getUser() || active || ending || csrf) throw new ApiError("busy")
+    },
+    challenge(signal, prepare) {
+      return withCsrf(signal, transaction =>
+        api.googleChallenge(prepare(control.capture(), transaction.beforePost)))
+    },
+    submit(ticket, signal, attempt) {
+      const begin = waiting => login(ticket, waiting, attempt)
+      return owner.executeLogin ? owner.executeLogin(begin, signal) : begin(signal)
+    },
+  })
+
   return Object.assign(coordinator, {
-    login, logout, dispose, reconcile: control.reconcile,
+    google, logout, dispose, reconcile: control.reconcile,
+    async login(credentials, signal, method = "local") {
+      if (method !== "local") throw new ApiError("validation")
+      return login(credentials, signal)
+    },
     mutate: operation => withCsrf(operation.signal, tx => sendMutation(operation, tx)),
     getCsrfToken: signal => withCsrf(signal, () => api.getCsrfToken()),
     signup: (data, signal) => withCsrf(signal, tx => api.signup(data, undefined, tx.beforePost)),

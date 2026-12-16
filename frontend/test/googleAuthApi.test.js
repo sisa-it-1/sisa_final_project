@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { registerHooks } from "node:module"
 import { after, test } from "node:test"
 
 const origin = "https://app.example.test"
@@ -10,7 +11,20 @@ globalThis.Request = class extends NativeRequest {
 }
 after(() => { globalThis.Request = NativeRequest })
 
-const { googleChallenge, googleLogin } = await import("../src/features/auth/api/authApi.js")
+// Exercise the original wire contract in isolation. Expose the private helpers
+// only to this Node test module, without changing the application's exports.
+const transportUrl = new URL("../src/features/auth/api/authApi.js?wire", import.meta.url)
+const hooks = registerHooks({
+  load(url, context, next) {
+    const module = next(url, context)
+    if (url !== transportUrl.href) return module
+    return { ...module, source: module.source + "\nexport { postGoogleChallenge, postGoogleLogin }" }
+  },
+})
+const {
+  postGoogleChallenge: googleChallenge, postGoogleLogin: googleLogin,
+} = await import(transportUrl.href)
+hooks.deregister()
 const store = await import("../src/features/auth/lib/accessToken.js")
 const csrf = { headerName: "X-XSRF-TOKEN", parameterName: "_csrf", token: "test_csrf" }
 const credential = "fixture.signed.value"

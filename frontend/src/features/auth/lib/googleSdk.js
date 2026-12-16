@@ -2,6 +2,11 @@ import { getGoogleAuthConfig } from "./googleAuthConfig.js"
 
 const source = "https://accounts.google.com/gsi/client"
 const timeoutMs = 10000
+const key = Symbol.for("tsunagu-work.googleSdk")
+
+export function googleSdkNeedsReload(browser) {
+  return browser.document?.[key] === null && !readApi(browser)
+}
 
 function readApi(browser) {
   try {
@@ -21,7 +26,6 @@ export function loadGoogleSdk({ browser = globalThis, env } = {}) {
   // Keep one operation per document across module reloads. A null marker
   // prohibits another insertion, even if a timed-out script is detached.
   const document = browser.document
-  const key = Symbol.for("tsunagu-work.googleSdk")
   if (document[key]) return document[key]
   const available = readApi(browser)
   if (available) return Promise.resolve(available)
@@ -32,7 +36,7 @@ export function loadGoogleSdk({ browser = globalThis, env } = {}) {
   let owned = false
   let timer
 
-  function finish(api, retryable = false) {
+  function finish(api, retryable = false, timedOut = false) {
     if (document[key] !== promise) return
     if (timer !== undefined) clearTimeout(timer)
     script?.removeEventListener("load", loaded)
@@ -43,7 +47,7 @@ export function loadGoogleSdk({ browser = globalThis, env } = {}) {
       delete document[key]
     }
     if (api) resolve(api)
-    else reject(new Error("Google SDK loading failed"))
+    else reject(Object.assign(new Error("Google SDK loading failed"), { timedOut }))
   }
 
   function loaded() {
@@ -67,7 +71,7 @@ export function loadGoogleSdk({ browser = globalThis, env } = {}) {
     script.addEventListener("load", loaded)
     script.addEventListener("error", failed)
     // Bound the wait on slow networks. Timeout cannot rule out late execution.
-    timer = setTimeout(() => finish(null), timeoutMs)
+    timer = setTimeout(() => finish(null, false, true), timeoutMs)
     if (owned) document.head.appendChild(script)
   } catch {
     if (document[key] !== promise) reject(new Error("Google SDK coordination unavailable"))

@@ -3,33 +3,32 @@ import { test } from "node:test"
 import { QueryClient } from "@tanstack/react-query"
 import config from "../vite.config.js"
 import {
-  createAuthOwner, credentials, login, now, origin, pause, record, rotation, setup, tokens, user,
+  createAuthOwner, credentials, login, now, origin, pause, record, rotation, tokens, user,
 } from "./authOwnerFixture.js"
+import { enabled, fixture, input, install, openGuest, preparation, result } from "./googleFixture.js"
 
 const { createCoordinatedAuth } = await import("../src/features/auth/lib/refreshCoordinator.js")
 const { default: api } = await import("../src/api/client.js")
-const enabled = {
-  AUTH_ORIGIN: origin,
-  VITE_GOOGLE_AUTH_ENABLED: "true",
-  VITE_GOOGLE_CLIENT_ID: "synthetic.apps.googleusercontent.com",
-}
-const input = { credential: "synthetic.google.credential" }
-const result = { accessToken: "application.access.value", tokenType: "Bearer", expiresIn: 120, user }
 const path = "google/login"
 const post = ["csrf", path]
 const confirmed = [...post, "me"]
 const blocked = { ...record, state: "blocked" }
 
-function fixture(t, initial = null) {
-  const env = setup(t, initial)
-  env.replies[path] = () => Response.json(result)
-  return env
+// Verify and separate preparation traffic so every original login-only
+// request order and lock-count assertion still covers exactly that flight.
+async function prepare(env, google, browser = env.browser, signal) {
+  const start = env.calls.length
+  const locks = env.locks.length
+  await google.prepare(signal)
+  assert.deepEqual(env.calls.splice(start), preparation)
+  assert.deepEqual(env.locks.splice(locks), ["tsunagu-work.auth"])
+  assert.ok(google.renderButton(browser.document.createElement("div")))
+  return browser.google.accounts.id.configs.at(-1).callback
 }
 
-async function guest(env) {
-  const owner = env.open({ env: enabled })
-  await owner.initialize()
-  assert.equal(owner.getSnapshot().status, "anonymous")
+async function guest(env, signal) {
+  const owner = await openGuest(env)
+  env.callback = await prepare(env, owner.actions.google, env.browser, signal)
   return owner
 }
 
@@ -71,7 +70,7 @@ test("Google login confirms only the application candidate under the shared lock
     await me.wait()
   }
   const submitted = { ...input, email: "unrelated@example.test", method: "local" }
-  const pending = owner.actions.signInWithGoogle(submitted)
+  const pending = env.callback(submitted)
   submitted.credential = "changed.after.start"
   assert.equal(owner.getSnapshot().status, "authenticating")
   await me.started
@@ -100,12 +99,15 @@ test("Google login confirms only the application candidate under the shared lock
 
 test("the coordinated method is explicit, rejects unknown values and advances one generation", async t => {
   const env = fixture(t)
-  const auth = createCoordinatedAuth({ onChange() {}, getUser: () => null }, { origin, browser: env.browser })
+  const auth = createCoordinatedAuth({ onChange() {}, getUser: () => null }, { origin, browser: env.browser, env: enabled })
   t.after(auth.dispose)
   const before = auth.generation
   await rejects(auth.login(credentials, undefined, "other"), "validation")
   assert.equal(env.raw, null)
-  await auth.login(input, undefined, "google")
+  await rejects(auth.login(input, undefined, "google"), "validation")
+  await rejects(auth.login(input, undefined, { method: "google", beforePost() {} }), "validation")
+  const callback = await prepare(env, auth.google.actions)
+  await callback(input)
   assert.equal(auth.generation, before + 1)
   await rejects(auth.request(undefined, before), "cancelled")
   assert.deepEqual(env.calls, confirmed)
@@ -124,7 +126,9 @@ for (const [name, overrides] of [
     await owner.initialize()
     const listener = t.mock.fn()
     owner.subscribe(listener)
-    await rejects(owner.actions.signInWithGoogle({ ...input, env: enabled }), "authentication")
+    await rejects(owner.actions.google.prepare(), "authentication")
+    assert.equal(owner.actions.google.getSnapshot().enabled, false)
+    assert.deepEqual(env.gis.configs, [])
     assert.equal(listener.mock.callCount(), 0)
     assert.equal(env.raw, null)
     assert.deepEqual(env.calls, [])
@@ -147,7 +151,7 @@ for (const [name, options] of [
     const owner = env.open({ env: enabled, origin: trusted })
     await owner.initialize()
     assert.equal(owner.getSnapshot().status, "unavailable")
-    await rejects(owner.actions.signInWithGoogle(input), "authentication")
+    assert.equal(owner.actions.google, null)
     assert.equal(env.raw, null)
     assert.deepEqual(env.calls, [])
   })
@@ -158,22 +162,23 @@ test("initializing, pre-aborted and disposed owners cannot start Google login", 
   const owner = env.open({ env: enabled })
   const start = pause()
   const init = owner.initialize(start.wait())
-  await rejects(owner.actions.signInWithGoogle(input), "authentication")
+  assert.equal(owner.actions.google, null)
   start.release()
   await init
-  await rejects(owner.actions.signInWithGoogle(input, AbortSignal.abort()), "cancelled")
+  await rejects(owner.actions.google.prepare(AbortSignal.abort()), "cancelled")
   await owner.dispose()
-  await rejects(owner.actions.signInWithGoogle(input), "cancelled")
+  await rejects(owner.actions.google.prepare(), "cancelled")
   assert.equal(env.raw, null)
   assert.deepEqual(env.calls, [])
   assert.deepEqual(env.locks, [])
 })
 
 test("invalid Google input never starts CSRF or falls back to local credentials", async t => {
-  const env = fixture(t)
-  const owner = await guest(env)
-  await rejects(owner.actions.signInWithGoogle(credentials), "validation")
+  const env = fixture(t, blocked)
+  await guest(env)
+  await rejects(env.callback(credentials), "validation")
   assert.deepEqual(env.calls, [])
+  assert.deepEqual(env.read(), blocked)
   assert.equal(env.read().state, "blocked")
 })
 
@@ -181,7 +186,7 @@ test("CSRF response loss before Google dispatch leaves explicit local login avai
   const env = fixture(t)
   const owner = await guest(env)
   env.replies.csrf = () => { throw new TypeError("Failed to fetch") }
-  await rejects(owner.actions.signInWithGoogle(input), "network")
+  await rejects(env.callback(input), "network")
   assert.equal(env.read().state, "blocked")
   assert.deepEqual(env.calls, ["csrf"])
   delete env.replies.csrf
@@ -205,7 +210,7 @@ for (const [name, changes] of [
       if (changes.expiresIn) t.mock.timers.tick(1000)
       return Response.json({ ...result, ...changes })
     }
-    await rejects(owner.actions.signInWithGoogle(input), "invalidResponse")
+    await rejects(env.callback(input), "invalidResponse")
     assert.equal(env.read().state, "uncertain")
     assert.equal(owner.getSnapshot().status, "unavailable")
     assert.equal(tokens.getAccessToken(), null)
@@ -227,7 +232,7 @@ for (const [name, reply, kind] of [
     const env = fixture(t)
     const owner = await guest(env)
     env.replies.me = () => reply(t)
-    const pending = owner.actions.signInWithGoogle(input)
+    const pending = env.callback(input)
     if (name === "HTTP failure") {
       await assert.rejects(pending, { kind, code: "AUTH_ACCESS_TOKEN_INVALID", status: 401 })
     } else await rejects(pending, kind)
@@ -269,7 +274,7 @@ for (const [status, code] of [
         { field: "credential", message: input.credential }, { field: input.credential, message: "private" },
       ],
     }, { status, headers: { "Retry-After": "19", "Content-Type": "application/problem+json" } })
-    await assert.rejects(owner.actions.signInWithGoogle(input), error => {
+    await assert.rejects(env.callback(input), error => {
       assert.equal(error.name, "ApiError")
       assert.equal(error.status, status)
       assert.equal(error.code, code)
@@ -284,7 +289,13 @@ for (const [status, code] of [
     await owner.whenSettled()
     assert.deepEqual(env.calls, post)
     env.replies[path] = () => Response.json(result)
-    await owner.actions.signInWithGoogle({ credential: "fresh.synthetic.credential" })
+    await rejects(owner.actions.google.prepare(), "reloadRequired")
+    await owner.dispose()
+    const browser = Object.assign(new EventTarget(), { ...env.browser, document: new EventTarget() })
+    install(browser)
+    const next = await openGuest(env, browser)
+    const callback = await prepare(env, next.actions.google, browser)
+    await callback({ credential: "fresh.synthetic.credential" })
     assert.equal(env.read().state, "ready")
     assert.deepEqual(env.calls, [...post, ...confirmed])
   })
@@ -310,7 +321,7 @@ for (const [status, code, local = false] of [
     const env = fixture(t)
     const owner = await guest(env)
     env.replies[local ? "login" : path] = () => Response.json({ code }, { status })
-    await assert.rejects(local ? owner.actions.signIn(credentials) : owner.actions.signInWithGoogle(input), { status })
+    await assert.rejects(local ? owner.actions.signIn(credentials) : env.callback(input), { status })
     assert.equal(env.read().state, "uncertain")
     assert.equal(owner.getSnapshot().notice, "auth.uncertain")
     assert.deepEqual(env.calls, local ? ["csrf", "login"] : post)
@@ -328,9 +339,9 @@ for (const [name, reply] of [
 ]) {
   test(name + " cannot prove a completed Google rejection", async t => {
     const env = fixture(t)
-    const owner = await guest(env)
+    await guest(env)
     env.replies[path] = request => reply(request, t)
-    await assert.rejects(owner.actions.signInWithGoogle(input), name === "timeout" ? { kind: "timeout" } : { status: 401 })
+    await assert.rejects(env.callback(input), name === "timeout" ? { kind: "timeout" } : { status: 401 })
     assert.equal(env.read().state, "uncertain")
     assert.deepEqual(env.calls, post)
   })
@@ -344,7 +355,7 @@ test("lost Google response blocks guest, protected and automatic access through 
     await gate.wait()
     throw new TypeError("Failed to fetch")
   }
-  const submitting = rejects(owner.actions.signInWithGoogle(input), "network")
+  const submitting = rejects(env.callback(input), "network")
   await gate.started
   const next = env.open({ env: enabled })
   const init = next.initialize(owner.dispose())
@@ -361,7 +372,7 @@ test("lost Google response blocks guest, protected and automatic access through 
     await current.whenSettled()
     assert.equal(current.getSnapshot().notice, "auth.uncertain")
     assert.equal(current.getSnapshot().status, "unavailable")
-    await rejects(current.actions.signInWithGoogle(input), "authentication")
+    await rejects(current.actions.google.prepare(), "authentication")
     await rejects(current.actions.signIn(credentials), "authentication")
     await rejects(current.actions.signup(credentials), "authentication")
     await rejects(current.actions.signOut(), "authentication")
@@ -376,12 +387,12 @@ test("a live owner cannot recover or log out after a lost Google response", asyn
   const env = fixture(t)
   const owner = await guest(env)
   env.replies[path] = () => { throw new TypeError("Failed to fetch") }
-  await rejects(owner.actions.signInWithGoogle(input), "network")
+  await rejects(env.callback(input), "network")
   const barrier = env.raw
   assert.equal(env.read().state, "uncertain")
   env.resume()
   await rejects(owner.actions.signIn(credentials), "authentication")
-  await rejects(owner.actions.signInWithGoogle(input), "authentication")
+  await rejects(owner.actions.google.prepare(), "authentication")
   await rejects(owner.actions.signOut(), "authentication")
   await rejects(owner.protectedApi.get("/fixtures/private"), "authentication")
   assert.equal(env.raw, barrier)
@@ -425,6 +436,7 @@ function interruptAt(t, env, phase, interrupt) {
       await gate.started
       interrupt()
       assert.equal(env.held, phase !== "queued")
+      assert.equal(env.googleHeld, true)
       if (signal) assert.equal(signal.aborted, phase === "me")
       assert.equal(env.locks.length, 1)
       gate.release()
@@ -445,11 +457,11 @@ for (const [phase, calls, accepted] of [
   for (const operation of ["abort", "dispose", "logout"]) {
     test(operation + " during Google login at " + phase + " respects POST settlement and ownership", async t => {
       const env = fixture(t, blocked)
-      const owner = await guest(env)
+      const caller = new AbortController()
+      const owner = await guest(env, caller.signal)
       env.client.setQueryData(["private"], "old")
       const statuses = []
       owner.subscribe(() => statuses.push(owner.getSnapshot().status))
-      const caller = new AbortController()
       let ending
       let replacement
       let interrupted = false
@@ -470,12 +482,13 @@ for (const [phase, calls, accepted] of [
           ending = accepted ? logout : rejects(logout, "cancelled")
         }
       })
-      const pending = rejects(owner.actions.signInWithGoogle(input, caller.signal), "cancelled")
+      const pending = rejects(env.callback(input), "cancelled")
       if (pauseFlight) await pauseFlight()
       await pending
       await ending
       await owner.whenSettled()
       assert.ok(interrupted)
+      assert.equal(env.googleHeld, false)
       assert.ok(!statuses.includes("authenticated"))
       assert.equal(tokens.getAccessToken(), null)
       assert.equal((replacement ?? owner).getSnapshot().status, "anonymous")
@@ -506,7 +519,7 @@ for (const [name, reply, kind, state] of [
       await gate.wait()
       return reply()
     }
-    const submitting = rejects(owner.actions.signInWithGoogle(input), kind)
+    const submitting = rejects(env.callback(input), kind)
     await gate.started
     const ending = rejects(owner.actions.signOut(), "cancelled")
     assert.ok(env.held)
@@ -524,7 +537,7 @@ test("logout queued for an accepted Google login cannot retire a replacement epo
   const owner = await guest(env)
   const gate = pause()
   env.replies.me = gate.wait
-  const submitting = rejects(owner.actions.signInWithGoogle(input), "cancelled")
+  const submitting = rejects(env.callback(input), "cancelled")
   await gate.started
   const granted = pause()
   env.beforeGrant = granted.wait
@@ -545,14 +558,14 @@ for (const first of ["local", "google"]) {
   test(first + " reserves the flight before synchronous subscriber reentry", async t => {
     const env = fixture(t)
     const owner = await guest(env)
-    const { signIn, signInWithGoogle } = owner.actions
+    const { signIn, google } = owner.actions
     let nested
     owner.subscribe(() => {
-      if (owner.getSnapshot().status === "authenticating") nested = rejects(signInWithGoogle(input), "busy")
+      if (owner.getSnapshot().status === "authenticating") nested = rejects(google.prepare(), "busy")
     })
-    const pending = first === "local" ? signIn(credentials) : signInWithGoogle(input)
+    const pending = first === "local" ? signIn(credentials) : env.callback(input)
     assert.ok(nested)
-    await Promise.all([pending, nested, rejects(signIn(credentials), "busy"), rejects(signInWithGoogle(input), "busy")])
+    await Promise.all([pending, nested, rejects(signIn(credentials), "busy"), rejects(google.prepare(), "busy")])
     assert.deepEqual(env.calls, first === "local" ? login : confirmed)
     assert.equal(env.locks.length, 1)
   })
@@ -569,7 +582,7 @@ test("a guest CSRF operation excludes Google login without publishing an extra f
   const pending = owner.actions.signup({ ...credentials, displayName: "Test" })
   await gate.started
   const before = owner.getSnapshot()
-  await rejects(owner.actions.signInWithGoogle(input), "busy")
+  await rejects(owner.actions.google.prepare(), "busy")
   assert.equal(owner.getSnapshot(), before)
   gate.release()
   await pending
@@ -592,7 +605,7 @@ for (const phase of ["authenticating", "authenticated"]) {
       if (status === "anonymous") throw new Error("cleanup failure")
     })
     owner.subscribe(() => statuses.push(owner.getSnapshot().status))
-    await assert.rejects(owner.actions.signInWithGoogle(input), {
+    await assert.rejects(env.callback(input), {
       name: "ApiError", kind: "cancelled", message: "API request failed (cancelled)",
     })
     assert.ok(nested)
@@ -610,7 +623,7 @@ for (const phase of ["authenticating", "authenticated"]) {
 test("verified Google session uses application Bearers, scheduled rotation and one shared logout", async t => {
   const env = fixture(t)
   const owner = await guest(env)
-  await owner.actions.signInWithGoogle(input)
+  await env.callback(input)
   const initial = env.read()
   env.client.setQueryData(["private"], "current")
   const headers = []
@@ -619,7 +632,7 @@ test("verified Google session uses application Bearers, scheduled rotation and o
     return Response.json({ ok: true })
   }
   await owner.protectedApi.get("/fixtures/private")
-  await rejects(owner.actions.signInWithGoogle(input), "busy")
+  await rejects(owner.actions.google.prepare(), "busy")
   const gate = pause()
   env.replies.refresh = async request => {
     assert.equal(request.body, null)
@@ -633,7 +646,7 @@ test("verified Google session uses application Bearers, scheduled rotation and o
   t.mock.timers.tick(1)
   await gate.started
   assert.equal(owner.getSnapshot().status, "refreshing")
-  await rejects(owner.actions.signInWithGoogle(input), "busy")
+  await rejects(owner.actions.google.prepare(), "busy")
   env.resume()
   gate.release()
   await owner.whenSettled()
@@ -648,7 +661,7 @@ test("verified Google session uses application Bearers, scheduled rotation and o
   assert.equal(owner.getSnapshot().status, "loggingOut")
   assert.equal(tokens.getAccessToken(), null)
   assert.equal(env.client.getQueryData(["private"]), undefined)
-  await rejects(owner.actions.signInWithGoogle(input), "busy")
+  await rejects(owner.actions.google.prepare(), "busy")
   await ending
   assert.equal(owner.getSnapshot().logoutNotice, "auth.loggedOut")
   assert.equal(env.read().kind, "logout")
@@ -659,7 +672,7 @@ test("verified Google session uses application Bearers, scheduled rotation and o
 test("expiry hides a Google session and matching Refresh and Me cannot substitute another user", async t => {
   const env = fixture(t)
   const owner = await guest(env)
-  await owner.actions.signInWithGoogle(input)
+  await env.callback(input)
   env.client.setQueryData(["private"], "current")
   const other = { ...user, userId: 2 }
   env.replies.refresh = () => Response.json({ ...result, user: other })
@@ -686,29 +699,32 @@ async function secondTab(t, env) {
     location: { origin }, crypto, isSecureContext: true,
     navigator: env.browser.navigator, localStorage: env.browser.localStorage,
   })
+  install(browser)
   const otherTokens = await import("../src/features/auth/lib/accessToken.js?googleTab")
   const owner = createAuthOwner(new QueryClient(), { origin, browser, tokens: otherTokens, env: enabled })
   t.after(() => owner.dispose())
   await owner.initialize()
-  return { owner, otherTokens }
+  return { owner, otherTokens, browser }
 }
 
 for (const [first, event] of [["local", "storage"], ["google", "pageshow"], ["google", "focus"]]) {
   test(event + " retires the old " + first + " session on cross-tab login without adopting the new one", async t => {
     const env = fixture(t)
-    const owner = await guest(env)
-    const { owner: other, otherTokens } = await secondTab(t, env)
     const local = first === "local"
+    const owner = local ? await openGuest(env) : await guest(env)
+    const { owner: other, otherTokens, browser } = await secondTab(t, env)
     if (local) await owner.actions.signIn(credentials)
-    else await owner.actions.signInWithGoogle(input)
+    else await env.callback(input)
     const initial = env.read()
     env.client.setQueryData(["private"], "old")
     const change = new Event(event)
     if (event === "storage") change.key = "tsunagu-work.auth.control"
     // The other guest observes the new epoch before explicitly replacing it.
     other.checkSession()
-    if (local) await other.actions.signInWithGoogle(input)
-    else await other.actions.signIn(credentials)
+    if (local) {
+      const callback = await prepare(env, other.actions.google, browser)
+      await callback(input)
+    } else await other.actions.signIn(credentials)
     const replacement = env.read()
     assert.notEqual(replacement.epoch, initial.epoch)
     assert.equal(replacement.revision, initial.revision + 2)
@@ -726,13 +742,13 @@ for (const [first, event] of [["local", "storage"], ["google", "pageshow"], ["go
 
 test("queued Google login misses the broadcast but cannot replace a local login under the lock", async t => {
   const env = fixture(t)
-  const owner = await guest(env)
+  await guest(env)
   const { owner: other, otherTokens } = await secondTab(t, env)
   const gate = pause()
-  env.replies.login = gate.wait
+  env.beforeWork = gate.wait
   const first = other.actions.signIn(credentials)
   await gate.started
-  const second = rejects(owner.actions.signInWithGoogle(input), "cancelled")
+  const second = rejects(env.callback(input), "cancelled")
   await Promise.resolve()
   assert.equal(env.locks.length, 2)
   assert.ok(env.held)
@@ -755,7 +771,7 @@ for (const phase of ["csrf", path, "me"]) {
       await gate.wait()
       return reply?.()
     }
-    const pending = owner.actions.signInWithGoogle(input)
+    const pending = env.callback(input)
     await gate.started
     env.raw = JSON.stringify(record)
     if (phase !== "me") {
@@ -793,11 +809,11 @@ for (const phase of ["lock", "read", "pending write", "ready write", "ready read
     }
     const states = []
     owner.subscribe(() => states.push(owner.getSnapshot().status))
-    await assert.rejects(owner.actions.signInWithGoogle(input), { name: "ApiError" })
+    await assert.rejects(env.callback(input), { name: "ApiError" })
     assert.equal(owner.getSnapshot().status, "unavailable")
     assert.ok(!states.includes("authenticated"))
     assert.equal(tokens.getAccessToken(), null)
-    await rejects(owner.actions.signInWithGoogle(input), "authentication")
+    await rejects(owner.actions.google.prepare(), "authentication")
     assert.deepEqual(env.calls, phase.startsWith("ready") ? confirmed : [])
   })
 }
@@ -811,7 +827,7 @@ test("abandoned Google pending login becomes uncertain without automatic recover
     write(key, value)
   }
   env.replies[path] = () => { throw new TypeError("Failed to fetch") }
-  await rejects(owner.actions.signInWithGoogle(input), "network")
+  await rejects(env.callback(input), "network")
   const pending = env.read()
   assert.equal(pending.state, "pending")
   await owner.dispose()
@@ -819,7 +835,7 @@ test("abandoned Google pending login becomes uncertain without automatic recover
   const next = env.open({ env: enabled })
   await next.initialize()
   assert.deepEqual(env.read(), { ...pending, state: "uncertain", revision: pending.revision + 1 })
-  await rejects(next.actions.signInWithGoogle(input), "authentication")
+  await rejects(next.actions.google.prepare(), "authentication")
   await rejects(next.actions.signIn(credentials), "authentication")
   assert.deepEqual(env.calls, post)
 })

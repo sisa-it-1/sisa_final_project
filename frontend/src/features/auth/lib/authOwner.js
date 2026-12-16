@@ -2,7 +2,6 @@ import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import { getApiErrorKey } from "../../../api/errorMessages.js"
 import { createProtectedClient } from "../../../api/protectedClient.js"
 import * as store from "./accessToken.js"
-import { getGoogleAuthConfig } from "./googleAuthConfig.js"
 import { createCoordinatedAuth } from "./refreshCoordinator.js"
 
 const anonymous = { status: "anonymous", user: null, expired: false }
@@ -155,6 +154,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function checkSession() {
     if (disposed || !coordinator || signingOut) return
     coordinator.reconcile()
+    coordinator.google.check()
     if (!session) return
 
     const now = Date.now()
@@ -210,6 +210,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
 
   function pageHide(event) {
     if (!event.persisted) dispose()
+    else coordinator.google.actions.cancel()
   }
 
   async function start() {
@@ -221,8 +222,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     }
     try {
       if (typeof AbortSignal.any !== "function") throw new ApiError("authentication")
-      coordinator = createCoordinatedAuth({ getUser: () => session?.user ?? null, onChange, sendMutation },
-        { origin, browser, tokens })
+      coordinator = createCoordinatedAuth({
+        getUser: () => session?.user ?? null, onChange, sendMutation, requireGuest, executeLogin,
+      }, { origin, browser, tokens, env })
     } catch {
       queryClient.clear()
       publish(unavailable("auth.unavailable"))
@@ -260,16 +262,11 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     }
   }
 
-  async function executeLogin(method, credentials, signal) {
+  async function executeLogin(begin, signal) {
     requireGuest(signal)
-    if (method === "google" && !getGoogleAuthConfig({ browser, env })) throw new ApiError("authentication")
     const pending = { ...anonymous, status: "authenticating" }
     const controller = new AbortController()
-    const login = coordinator.login(
-      credentials,
-      signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-      method,
-    )
+    const login = begin(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal)
     try {
       publish(pending, { propagate: true })
       await login
@@ -316,7 +313,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function guestOperation(name) {
     return async (data, signal) => {
       requireGuest(signal)
-      return coordinator[name](data, signal)
+      const pending = coordinator[name](data, signal)
+      coordinator.google.actions.cancel()
+      return pending
     }
   }
 
@@ -354,8 +353,8 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       return () => listeners.delete(listener)
     },
     actions: {
-      signIn: (credentials, signal) => executeLogin("local", credentials, signal),
-      signInWithGoogle: (input, signal) => executeLogin("google", input, signal),
+      get google() { return coordinator?.google.actions ?? null },
+      signIn: (credentials, signal) => executeLogin(waiting => coordinator.login(credentials, waiting), signal),
       signOut,
       signup: guestOperation("signup"),
       verifyEmail: guestOperation("verifyEmail"),

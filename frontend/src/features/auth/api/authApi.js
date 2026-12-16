@@ -3,6 +3,7 @@ import api from "../../../api/client.js"
 import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import { createAccessToken, requireAccessToken } from "../lib/accessToken.js"
 import { withCsrfToken } from "../lib/csrfToken.js"
+import { takeGoogleRequest, validGoogleCredential } from "../lib/googleAuthLifecycle.js"
 
 const text = z.string().min(1)
 const identity = {
@@ -79,7 +80,12 @@ export async function login({ email, password }, signal, beforePost) {
   return { candidate: createAccessToken(result, startedAt), user: result.user }
 }
 
-export async function googleChallenge(signal, beforePost) {
+export async function googleChallenge(ticket) {
+  const { beforePost } = takeGoogleRequest(ticket, "challenge")
+  return postGoogleChallenge(undefined, beforePost)
+}
+
+async function postGoogleChallenge(signal, beforePost) {
   try {
     // Include CSRF acquisition and transport time in the challenge lifetime.
     const startedAt = Date.now()
@@ -97,12 +103,16 @@ export async function googleChallenge(signal, beforePost) {
   }
 }
 
-export async function googleLogin(input, signal, beforePost) {
+// Only the coordinated flight has the one-use object issued by GIS handling.
+export async function googleLogin(ticket, beforePost) {
+  const { credential } = takeGoogleRequest(ticket, "login")
+  return postGoogleLogin({ credential }, undefined, beforePost)
+}
+
+async function postGoogleLogin(input, signal, beforePost) {
   try {
     const credential = input?.credential
-    // Match GoogleIdTokenVerifier's wire format only. Never interpret claims here.
-    if (typeof credential !== "string" || credential.length > 8192 ||
-      !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)) throw new ApiError("validation")
+    if (!validGoogleCredential(credential)) throw new ApiError("validation")
 
     const startedAt = Date.now()
     const result = await post("/auth/google/login", { credential }, tokenResult, signal, 200, beforePost)
