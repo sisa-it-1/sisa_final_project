@@ -147,6 +147,29 @@ public class InvitationService {
                 invitation.getExpiresAt().toInstant(ZoneOffset.UTC)));
   }
 
+  @Transactional
+  public void revoke(Long userId, Long tenantId, Long invitationId) {
+    membershipAccess.requireTenant(userId, tenantId);
+    Invitation invitation =
+        invitationRepository
+            .findByTenantIdAndIdForUpdate(tenantId, invitationId)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.NOT_FOUND));
+
+    if (invitation.getBranchId() == null) {
+      if (requireActiveMembership(userId, tenantId).getRole() != TenantRole.HQ_ADMIN) {
+        throw new BusinessException(OrganizationErrorCode.FORBIDDEN);
+      }
+    } else {
+      membershipAccess.requireBranch(
+          userId, tenantId, invitation.getBranchId(), BranchAction.INVITE_STAFF);
+    }
+
+    if (invitation.getStatus() != InvitationStatus.PENDING) {
+      throw new BusinessException(OrganizationErrorCode.STATE_CONFLICT);
+    }
+    invitation.revoke();
+  }
+
   private TenantMembership requireActiveMembership(Long userId, Long tenantId) {
     return tenantMembershipRepository
         .findByTenantIdAndUserId(tenantId, userId)

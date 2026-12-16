@@ -33,6 +33,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -399,6 +400,128 @@ class InvitationServiceIntegrationTest {
                 InvitationStatus.PENDING,
                 true,
                 expiredAt.toInstant(ZoneOffset.UTC)));
+  }
+
+  @Test
+  void revokesPendingHqAdminInvitationAndRejectsSecondRevocation() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(), tenant.getId(), "invitee@example.com", TenantRole.HQ_ADMIN, null, null);
+    Long invitationId = Long.valueOf(issued.id());
+
+    invitationService.revoke(admin.getId(), tenant.getId(), invitationId);
+
+    assertThat(reloadInvitation(issued).getStatus()).isEqualTo(InvitationStatus.REVOKED);
+    assertThatThrownBy(() -> invitationService.revoke(admin.getId(), tenant.getId(), invitationId))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.STATE_CONFLICT));
+  }
+
+  @Test
+  void rejectsRevokingAnAcceptedInvitation() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    User invitee = createUser("invitee@example.com");
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(), tenant.getId(), invitee.getEmail(), TenantRole.HQ_ADMIN, null, null);
+    createMembership(tenant, invitee, TenantRole.HQ_ADMIN);
+    Invitation accepted = reloadInvitation(issued);
+    accepted.accept(invitee.getId(), accepted.getCreatedAt());
+    entityManager.flush();
+    entityManager.clear();
+
+    assertThatThrownBy(
+            () -> invitationService.revoke(admin.getId(), tenant.getId(), accepted.getId()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.STATE_CONFLICT));
+
+    Invitation stored = reloadInvitation(issued);
+    assertThat(stored.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+    assertThat(stored.getAcceptedBy()).isEqualTo(invitee.getId());
+    assertThat(stored.getAcceptedAt()).isEqualTo(accepted.getCreatedAt());
+  }
+
+  @Test
+  void managerCanRevokeManagedBranchInvitationButNotStaffBranchInvitation() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Branch managed = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Branch other = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    User manager = createUser("manager@example.com");
+    TenantMembership membership = createMembership(tenant, manager, TenantRole.MEMBER);
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), managed.getId(), membership.getId(), BranchRole.MANAGER, JOINED_AT));
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), other.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+    InvitationResponse managedInvitation =
+        invitationService.issue(
+            admin.getId(),
+            tenant.getId(),
+            "managed@example.com",
+            TenantRole.MEMBER,
+            managed.getId(),
+            BranchRole.STAFF);
+    InvitationResponse otherInvitation =
+        invitationService.issue(
+            admin.getId(),
+            tenant.getId(),
+            "other@example.com",
+            TenantRole.MEMBER,
+            other.getId(),
+            BranchRole.STAFF);
+    InvitationResponse hqInvitation =
+        invitationService.issue(
+            admin.getId(), tenant.getId(), "hq@example.com", TenantRole.HQ_ADMIN, null, null);
+
+    invitationService.revoke(manager.getId(), tenant.getId(), Long.valueOf(managedInvitation.id()));
+
+    assertThat(reloadInvitation(managedInvitation).getStatus()).isEqualTo(InvitationStatus.REVOKED);
+    for (InvitationResponse forbidden : List.of(otherInvitation, hqInvitation)) {
+      assertThatThrownBy(
+              () ->
+                  invitationService.revoke(
+                      manager.getId(), tenant.getId(), Long.valueOf(forbidden.id())))
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              exception ->
+                  assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN));
+      assertThat(reloadInvitation(forbidden).getStatus()).isEqualTo(InvitationStatus.PENDING);
+    }
+  }
+
+  @Test
+  void rejectsRevokingInvitationFromAnotherTenant() {
+    Tenant tenantA = tenantRepository.save(Tenant.create("A会社"));
+    Tenant tenantB = tenantRepository.save(Tenant.create("B会社"));
+    User admin = createUser("admin@example.com");
+    createMembership(tenantA, admin, TenantRole.HQ_ADMIN);
+    createMembership(tenantB, admin, TenantRole.HQ_ADMIN);
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(), tenantB.getId(), "invitee@example.com", TenantRole.HQ_ADMIN, null, null);
+
+    assertThatThrownBy(
+            () ->
+                invitationService.revoke(admin.getId(), tenantA.getId(), Long.valueOf(issued.id())))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.NOT_FOUND));
+    assertThat(reloadInvitation(issued).getStatus()).isEqualTo(InvitationStatus.PENDING);
   }
 
   @Test
