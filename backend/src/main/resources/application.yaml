@@ -97,6 +97,16 @@ app:
           max-requests: 5
           window: 5m
 
+      google-challenge:
+        ip:
+          max-requests: 30
+          window: 1m
+
+      google-login:
+        ip:
+          max-requests: 30
+          window: 1m
+
       refresh:
         ip:
           max-requests: 60
@@ -106,6 +116,7 @@ app:
         ip:
           max-requests: 60
           window: 1m
+
 
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}

@@ -76,6 +76,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
       "app.auth.rate-limit.resend-verification-code.email.max-requests=6",
       "app.auth.rate-limit.login.ip.max-requests=30",
       "app.auth.rate-limit.login.email.max-requests=5",
+      "app.auth.rate-limit.google-challenge.ip.max-requests=6",
+      "app.auth.rate-limit.google-login.ip.max-requests=7",
       "app.auth.rate-limit.refresh.ip.max-requests=8",
       "app.auth.rate-limit.logout.ip.max-requests=8"
     })
@@ -125,6 +127,10 @@ class AuthRateLimitIntegrationTest {
   @MockitoSpyBean private AuthService authService;
 
   @MockitoSpyBean private LoginService loginService;
+
+  @MockitoSpyBean private GoogleChallengeService googleChallengeService;
+
+  @MockitoSpyBean private GoogleLoginService googleLoginService;
 
   @MockitoSpyBean private AuthRateLimitRepository rateLimitRepository;
 
@@ -226,7 +232,7 @@ class AuthRateLimitIntegrationTest {
   @ParameterizedTest
   @EnumSource(
       value = AuthRateLimitEndpoint.class,
-      names = {"REFRESH", "LOGOUT"},
+      names = {"REFRESH", "LOGOUT", "GOOGLE_CHALLENGE", "GOOGLE_LOGIN"},
       mode = EnumSource.Mode.EXCLUDE)
   @DisplayName("不正なJSONや入力値ではメールアドレス単位の制限を消費しない")
   void skipsEmailRateLimitForInvalidRequests(AuthRateLimitEndpoint endpoint) throws Exception {
@@ -802,6 +808,49 @@ class AuthRateLimitIntegrationTest {
     assertCounter(signupKey, 1, properties.signup().email().window());
   }
 
+  @Test
+  @DisplayName("Google認証のIP制限設定を正しくバインドする")
+  void bindsGoogleRateLimitPolicies() {
+    assertThat(properties.googleChallenge().ip().maxRequests()).isEqualTo(6);
+    assertThat(properties.googleChallenge().ip().window()).isEqualTo(Duration.ofMinutes(1));
+    assertThat(properties.googleLogin().ip().maxRequests()).isEqualTo(7);
+    assertThat(properties.googleLogin().ip().window()).isEqualTo(Duration.ofMinutes(1));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AuthRateLimitEndpoint.class,
+      names = {"GOOGLE_CHALLENGE", "GOOGLE_LOGIN"})
+  @DisplayName("Google認証のIP制限を他のログインAPIから分離する")
+  void isolatesGoogleRateLimitCounters(AuthRateLimitEndpoint endpoint) throws Exception {
+    AuthRateLimitEndpoint other =
+        endpoint == AuthRateLimitEndpoint.GOOGLE_CHALLENGE
+            ? AuthRateLimitEndpoint.GOOGLE_LOGIN
+            : AuthRateLimitEndpoint.GOOGLE_CHALLENGE;
+    LimitPolicy policy = ipPolicy(endpoint);
+    String requestBody = body(endpoint, email, RAW_PASSWORD, "123456");
+
+    for (int i = 0; i < policy.maxRequests(); i++) {
+      mockMvc.perform(request(endpoint, IP_A, requestBody)).andExpect(status().isForbidden());
+    }
+    assertRateLimited(
+        mockMvc.perform(request(endpoint, IP_A, requestBody)), endpoint, policy.window());
+
+    for (AuthRateLimitEndpoint independent : List.of(other, AuthRateLimitEndpoint.LOGIN)) {
+      mockMvc
+          .perform(request(independent, IP_A, body(independent, email, RAW_PASSWORD, "123456")))
+          .andExpect(status().isForbidden());
+      assertCounter(
+          rateLimitKey(independent, RateLimitScope.IP, IP_A), 1, ipPolicy(independent).window());
+    }
+    mockMvc.perform(request(endpoint, IP_B, requestBody)).andExpect(status().isForbidden());
+    assertCounter(rateLimitKey(endpoint, RateLimitScope.IP, IP_B), 1, policy.window());
+    assertCounter(
+        rateLimitKey(endpoint, RateLimitScope.IP, IP_A), policy.maxRequests(), policy.window());
+    assertThat(redisTemplate.keys(RATE_LIMIT_PREFIX + "email:*")).isEmpty();
+    assertNoBusinessProcessing();
+  }
+
   private PendingUser registerUser() throws Exception {
 
     perform(
@@ -892,7 +941,9 @@ class AuthRateLimitIntegrationTest {
           """
               .formatted(requestEmail, password);
 
-      case REFRESH, LOGOUT -> "";
+      case GOOGLE_LOGIN -> "{\"credential\":\"mock.google.id-token\"}";
+
+      case GOOGLE_CHALLENGE, REFRESH, LOGOUT -> "";
     };
   }
 
@@ -939,12 +990,24 @@ class AuthRateLimitIntegrationTest {
 
   private void assertNoBusinessProcessing() {
 
-    verifyNoInteractions(authService, loginService, verificationMailService, javaMailSender);
+    verifyNoInteractions(
+        authService,
+        loginService,
+        verificationMailService,
+        javaMailSender,
+        googleChallengeService,
+        googleLoginService);
   }
 
   private void clearBusinessInvocations() {
 
-    clearInvocations(authService, loginService, verificationMailService, javaMailSender);
+    clearInvocations(
+        authService,
+        loginService,
+        verificationMailService,
+        javaMailSender,
+        googleChallengeService,
+        googleLoginService);
   }
 
   private VerificationState verificationState(long userId) {
@@ -966,6 +1029,9 @@ class AuthRateLimitIntegrationTest {
 
       case LOGIN -> properties.login();
 
+      case GOOGLE_CHALLENGE, GOOGLE_LOGIN ->
+          throw new IllegalArgumentException("Google uses an IP-only endpoint policy.");
+
       case REFRESH ->
           throw new IllegalArgumentException("Refresh uses an IP-only endpoint policy.");
 
@@ -983,6 +1049,10 @@ class AuthRateLimitIntegrationTest {
       case RESEND_VERIFICATION_CODE -> properties.resendVerificationCode().ip();
 
       case LOGIN -> properties.login().ip();
+
+      case GOOGLE_CHALLENGE -> properties.googleChallenge().ip();
+
+      case GOOGLE_LOGIN -> properties.googleLogin().ip();
 
       case REFRESH -> properties.refresh().ip();
 
@@ -1039,7 +1109,11 @@ class AuthRateLimitIntegrationTest {
 
   private static String endpointUrl(AuthRateLimitEndpoint endpoint) {
 
-    return "/api/auth/" + endpoint.getKey();
+    return switch (endpoint) {
+      case GOOGLE_CHALLENGE -> "/api/auth/google/challenge";
+      case GOOGLE_LOGIN -> "/api/auth/google/login";
+      default -> "/api/auth/" + endpoint.getKey();
+    };
   }
 
   private static String verificationKey(long userId) {
