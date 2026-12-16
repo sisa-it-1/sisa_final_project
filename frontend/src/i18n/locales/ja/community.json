@@ -48,6 +48,19 @@
       "save": "保存",
       "cancel": "キャンセル",
       "deleteConfirm": "このコメントを削除しますか？"
+    },
+    "translation": {
+      "language": "翻訳する言語",
+      "translate": "翻訳",
+      "translating": "翻訳中…",
+      "machine": "機械翻訳",
+      "showOriginal": "原文を表示",
+      "failed": "翻訳できませんでした。原文はそのまま表示しています。",
+      "languages": {
+        "ko": "韓国語",
+        "ja": "日本語",
+        "en": "英語"
+      }
     }
   }
 }

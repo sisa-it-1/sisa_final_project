@@ -198,3 +198,26 @@ export async function deleteMockComment(commentId, version, userId, mode) {
   const post = posts.find(item => item.id === comment.postId)
   if (post) post.commentCount -= 1
 }
+
+// 投稿の翻訳（仮）。実際は Azure Translator を呼ぶ（C09）。形は api-design の翻訳応答に合わせている
+// 確認用：タイトルに「[503]」があると、翻訳サービス障害と同じ 503 を返す
+const languageMark = { ko: "[한국어]", ja: "[日本語]", en: "[English]" }
+
+export async function translateMockPost(postId, targetLanguage, mode) {
+  await wait(mode)
+  const post = findPost(postId)
+  if (!languageMark[targetLanguage]) {
+    throw new ApiError("http", { status: 400, code: "TRN_LANGUAGE_UNSUPPORTED" })
+  }
+  if (post.title.includes("[503]")) {
+    throw new ApiError("http", { status: 503, code: "TRN_PROVIDER_UNAVAILABLE" })
+  }
+  const mark = languageMark[targetLanguage]
+  return {
+    postId,
+    sourceVersion: post.version,
+    targetLanguage,
+    translatedTitle: `${mark} ${post.title}`,
+    translatedContent: `${mark} ${post.content}`,
+  }
+}

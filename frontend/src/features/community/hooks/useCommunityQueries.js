@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "react-router"
 import { useAuth } from "@/features/auth/hooks/useAuth"
-import { createMockComment, createMockPost, deleteMockComment, deleteMockPost, fetchMockBoard, fetchMockBoards, fetchMockComments, fetchMockPost, fetchMockPosts, updateMockComment, updateMockPost } from "../mocks/communityMock"
+import { createMockComment, createMockPost, deleteMockComment, deleteMockPost, fetchMockBoard, fetchMockBoards, fetchMockComments, fetchMockPost, fetchMockPosts, translateMockPost, updateMockComment, updateMockPost } from "../mocks/communityMock"
 
 // ?mock=empty / ?mock=error を読む（仮データ確認用）
 function useMockMode() {
@@ -130,5 +130,12 @@ export function useDeleteComment(postId) {
       queryClient.invalidateQueries({ queryKey: ["community", "comments", postId] })
       queryClient.invalidateQueries({ queryKey: ["community", "posts"] })
     },
+  })
+}
+
+export function useTranslatePost(postId) {
+  const mode = useMockMode()
+  return useMutation({
+    mutationFn: targetLanguage => translateMockPost(postId, targetLanguage, mode),
   })
 }
