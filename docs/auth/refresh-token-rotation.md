@@ -11,7 +11,7 @@
 
 LocalログインのRefresh Token管理をv1からv2へ切り替え、Token Family単位の原子的Rotation、Reuse Detection、失効を提供する。Token原文はRedis・MySQLに保存しない。既存ログインAPIのレスポンス・Cookie属性・CSRF・Rate Limiting・JWT認証・MySQLスキーマを変更しない。
 
-Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。全端末失効、Access Token Blacklist、Google OAuth2 / OIDC、Redis Cluster対応、Frontend連携、AWSデプロイは引き続き対象外である。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
+Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。全端末失効、Access Token Blacklist、Redis Cluster対応、Frontend連携、AWSデプロイは本Issueの対象外である。Googleログインは#100で既存Rotation基盤と統合済み。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
 
 ## 2. TokenとFamilyのポリシー
 
@@ -213,7 +213,7 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 - Refresh Tokenの自動再送信・重複更新を避けるFrontend設計、公開APIの実環境検証が必要。
 - Strict Rotationでは正常な競合・応答消失でもFamilyが失効し得る。Grace Periodは導入しない。
 - Family期限まで履歴が残るため、更新頻度に応じたRedisメモリ容量、Eviction・永続化・障害復旧・本番運用を別途検討する。Redis Clusterは対象外。
-- Access Token即時失効、全端末失効、Google連携、テナント・店舗認可、安全な所有権回復は後続課題。
+- Access Token即時失効、全端末失効、Google手動連携、テナント・店舗認可、安全な所有権回復は後続課題。
 - 本番HTTPS、Cookie、Origin、ログおよび分散攻撃対策を別途確認する。
 
 ## 10. 関連資料
@@ -249,3 +249,11 @@ Strict Rotation、Reuse DetectionおよびFail Closedを維持する。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：GoogleセッションのRotation
+
+Googleログイン後のRefresh Tokenについて、同一Family・絶対有効期限の維持、旧TokenのUSED化、再利用によるFamily失効をGoogleLoginIntegrationTestで検証済み。Local・Googleの認証方式によりRotationポリシーを変えない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

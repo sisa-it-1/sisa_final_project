@@ -20,6 +20,8 @@ public record AuthRateLimitProperties(
     @NotNull @Valid EndpointPolicy verifyEmail,
     @NotNull @Valid EndpointPolicy resendVerificationCode,
     @NotNull @Valid EndpointPolicy login,
+    @NotNull @Valid IpOnlyEndpointPolicy googleChallenge,
+    @NotNull @Valid IpOnlyEndpointPolicy googleLogin,
     @NotNull @Valid IpOnlyEndpointPolicy refresh,
     @NotNull @Valid IpOnlyEndpointPolicy logout) {
 
@@ -82,6 +84,10 @@ public record AuthRateLimitProperties(
         + resendVerificationCode
         + ", login="
         + login
+        + ", googleChallenge="
+        + googleChallenge
+        + ", googleLogin="
+        + googleLogin
         + ", refresh="
         + refresh
         + ", logout="

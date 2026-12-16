@@ -253,8 +253,16 @@ class ClientIpResolverTest {
 
     AuthRateLimitProperties properties =
         new AuthRateLimitProperties(
-            SECRET, trustedProxies, POLICY, POLICY, POLICY, POLICY, REFRESH_POLICY, LOGOUT_POLICY);
-
+            SECRET,
+            trustedProxies,
+            POLICY,
+            POLICY,
+            POLICY,
+            POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
     return new ClientIpResolver(properties);
   }
 

@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Googleアカウント手動連携およびテナント・店舗単位の認可は本Issueの対象外。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -277,3 +277,11 @@ Max-Age=0の削除用Cookieを返す。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：共通セッション発行
+
+Localログインは従来のメール・パスワード認証を維持する。認証済み会員のAccess Token発行、Refresh Token発行、Cookie生成および失敗時のRefresh Token補償処理を `LoginSessionIssuer` に分離し、Googleログインと共通利用する。DBトランザクション外でセッションを発行する。Localログインの公開API契約は変更しない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

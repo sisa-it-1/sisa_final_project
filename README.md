@@ -1406,6 +1406,8 @@ global/security/
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
 | POST   | `/api/auth/login` | 不要 | 必要 |
 | POST | `/api/auth/refresh` | Access Token不要（Refresh Cookie必須） | 必要 |
+| POST | `/api/auth/google/challenge` | 不要 | 必要 |
+| POST | `/api/auth/google/login` | 不要（Challenge Cookie必須） | 必要 |
 | POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 |
 | GET | `/api/auth/me` | 必要 | 不要 |
 | その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
@@ -1522,8 +1524,8 @@ Issue #62でLocalログインとIP・メール単位の試行制限を実装済�
 
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
-- Google OAuth2 / OIDC認証
-- Googleアカウント連携
+- GoogleログインのFrontend連携・実Googleアカウント検証
+- Googleアカウント手動連携
 - テナントおよび店舗単位の権限管理
 
 ## 会員・認証の永続化基盤
@@ -1624,7 +1626,7 @@ Redisによる認証コード管理および認証メール送信処理を
 メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
 認証コード再発行はIssue #52、Rate LimitingはIssue #54、
 JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
-LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Issue #67でRefresh Tokenのv2管理・Rotation・Reuse Detection・Family失効を実装済みです。Issue #85で公開更新APIを実装済みです。Google OAuth2 / OIDC認証は後続Issueで実装します。
+LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Issue #67でRefresh Tokenのv2管理・Rotation・Reuse Detection・Family失効を実装済みです。Issue #85で公開更新APIを実装済みです。Issue #92でログアウトAPI、Issue #100でGoogle ID Tokenによる登録・ログインを実装済みです。手動アカウント連携は後続課題です。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2478,6 +2480,8 @@ Issue #54では認証関連APIへの過剰なリクエストを
 | POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST /api/auth/logout | 60回 / 1分 | 対象外 |
 
 ### 処理順序
@@ -2588,7 +2592,7 @@ Issue #60でv1内部管理基盤を実装し、Issue #67で既存ログインを
 - Redis Luaで原子的Rotation・Reuse Detection・Family単位の失効を行う。USED TokenによるRotationで対象Familyを失効し、他のFamilyには影響しない。
 - 厳格なRotation（猶予なし）を採用し、通信障害や結果不明時はFail Closed、自動再試行しない。
 - v1 Keyは使用せず元のTTLで自然消滅させる。旧Refresh Token利用者は再ログインが必要。Access Tokenの即時失効は行わない。
-- 公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済み。Google OAuth2 / OIDC、Frontend自動更新・ログアウト連携は後続課題。
+- 公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済み。Google ID Tokenによる登録・ログインはIssue #100で実装済み。GoogleログインのFrontend連携・実環境検証は後続課題。
 
 設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリ・Flyway Migrationは不要です。
 
@@ -2608,7 +2612,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Googleアカウント手動連携およびテナント・店舗単位の認可は本Issueの対象外。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -2693,6 +2697,24 @@ Auth / Securityの範囲は `com.sisa.domain.auth.*` と
 `com.sisa.global.security.*` です。
 既存のテスト結果を置き換えるものではありません。
 
-Frontend連携・Google認証・本番環境検証は後続課題です。
+Google認証BackendはIssue #100で実装済みです。GoogleログインのFrontend連携、実Googleアカウントによる検証および本番環境検証は後続課題です。
 
 <!-- issue92-docs:v1 -->
+
+## Google認証（Issue #100）
+
+Google Identity Servicesから取得したID TokenをBackendで検証し、既存の会員・JWT・Refresh Token基盤を再利用する。
+
+- `POST /api/auth/google/challenge`：NonceとHttpOnly Challenge Cookieを発行。
+- `POST /api/auth/google/login`：署名・Claim・Nonceを検証し、登録またはログインを実行。
+- メールアドレスによる自動アカウント統合は禁止する。
+- Google専用のRS256 DecoderとアプリケーションのHS256 Access Tokenを分離する。
+- IP制限は各APIで30回/1分、既存のLocalログイン等とは独立する。
+- デフォルトは無効。ルート `.env` で `AUTH_GOOGLE_ENABLED=true` と `AUTH_GOOGLE_CLIENT_ID` を設定する。ComposeはGoogle設定をBackendへ渡す。
+- Googleログイン画面、手動連携、実Googleアカウント・本番環境の検証は未完了。
+
+2026-12-16、Commit 5 (`7d99608`) のローカル検証：全2,155件（2,154成功、失敗0、既存Azure実接続テスト1件Skip）、Auth + Security 2,052件成功、Google名の認証テスト255件成功。Google認証クラスのLine 99.15%、Branch 99.09%。
+
+詳細：[Google認証設計・実装ガイド](docs/auth/google-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)。
+
+<!-- issue100-docs:v1 -->

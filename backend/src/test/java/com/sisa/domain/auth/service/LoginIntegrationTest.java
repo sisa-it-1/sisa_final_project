@@ -56,6 +56,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -963,9 +964,27 @@ class LoginIntegrationTest {
 
     Long familyTtl = redisTemplate.getExpire(familyKey, TimeUnit.MILLISECONDS);
 
-    assertThat(ttl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
+    assertThat(ttl).isPositive();
 
-    assertThat(familyTtl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
+    assertThat(familyTtl).isPositive();
+
+    // JVMとRedisの時刻差による相対TTLの誤差を避け、
+    // 保存された絶対有効期限を厳密に検証する。
+    DefaultRedisScript<Long> expirationScript = new DefaultRedisScript<>();
+
+    expirationScript.setScriptText("return redis.call('PEXPIRETIME', KEYS[1])");
+
+    expirationScript.setResultType(Long.class);
+
+    Long tokenExpiration = redisTemplate.execute(expirationScript, List.of(key));
+
+    Long familyExpiration = redisTemplate.execute(expirationScript, List.of(familyKey));
+
+    long expectedExpiration = refresh.expiresAt().toEpochMilli();
+
+    assertThat(tokenExpiration).isEqualTo(expectedExpiration);
+
+    assertThat(familyExpiration).isEqualTo(expectedExpiration);
 
     // Cookieの有効期間は発行されたTokenの有効期間を超えない。
     assertThat(tokens.cookieMaxAge())

@@ -169,7 +169,7 @@ Dockerを起動してTestcontainersを利用する。JUnit XML: `backend/build/t
 
 ## 9. 制約事項・後続課題
 
-Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運用設計、FrontendのLogout連携、Google連携、テナント・店舗認可、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
+Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運用設計、FrontendのLogout連携（#85時点）、Google手動連携、テナント・店舗認可、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
 
 ## 10. 関連資料
 
@@ -202,3 +202,11 @@ Logout後も既発行Access Tokenは既存の時刻・会員状態検証に従�
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Googleログイン後の更新API
+
+Google認証後も `POST /api/auth/refresh` を使用する。既存Refresh Cookieから新しいアプリケーションAccess TokenとRefresh Tokenを取得する。Google ID Tokenの再送は不要。Strict Rotationおよび再利用時のFamily失効を統合テストで検証済み。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
