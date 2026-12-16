@@ -5,13 +5,15 @@ Tsunagu-Work は、本社が店舗に業務を指示し、担当者が報告し�
 - FE-01 では開発環境、共通 UI、API クライアント、QueryClient、フォームと入力検証、日本語・韓国語対応、接続確認を整備しました。
 - FE-02 ではデザインシステムと共通レイアウトを整備し、画面幅に応じた表示とキーボード操作に対応しました。
 - FE-03 では会員登録、メールアドレス認証、確認コードの再発行、ローカルログイン、認証状態の管理を実装しました。
+- FE-09 Phase A では認証の復元・自動更新・タブ間調整と[保護 API の使い方](#保護された業務-api)を整備しました。
+- FE-09 Phase B では[ログアウト](#ログアウトと画面表示)を実装し、別タブでの認証終了や更新中の競合に対応しました。
 
 ログイン後は `/app` で自分のアカウント情報を確認できます。
 会社・店舗の権限管理、業務指示、報告・承認、掲示板は今後の実装範囲です。
 
 ## 最初の起動
 
-既存の Docker 環境でバックエンドと Nginx が起動していることを確認します。
+[統合環境の起動・実行 JAR の照合・障害記録・未実施の確認](docs/integration-verification.md)を参照し、既存の Docker 環境でバックエンドと Nginx が起動していることを確認します。
 初めて共有環境を用意する場合は担当者と相談し、[リポジトリの手順](../README.md)を参照してください。
 
 macOS / Linux ではリポジトリのルートから実行します。[.nvmrc](../.nvmrc) のバージョンが未導入なら先に `nvm install` を実行します。
@@ -31,11 +33,28 @@ Windows では Node.js 26.15.0 と npm を用意し、PowerShell で `cd fronten
 
 | ホスト側ポート | 用途 |
 | --- | --- |
-| 5174 | 自分の作業ツリーの Vite。使用中なら別の空きポートに変更可 |
+| 5174 | 自分の作業ツリーの Vite。認証の開発にはこのポートを使用 |
 | 28080 | 共有 Nginx。Docker の画面と API の入口 |
 | 25173 | Docker のフロントエンド単体の確認用。コンテナ内は 5173 |
 | 28081 | バックエンドの直接確認用。コンテナ内は 8080 |
 | 28025 | ローカルの Mailpit。認証メールの確認用 |
+
+### FE-09 の認証を使う場合
+
+認証を有効にするのは、上記の手順で起動した Vite 開発サーバーの
+`http://127.0.0.1:5174` だけです。[vite.config.js](vite.config.js) が開発時に
+`import.meta.env.AUTH_ORIGIN` を設定します。環境変数の追加は不要です。
+ビルド・プレビューではログインや会員登録を含めて認証を停止しています。
+本番での有効化は実ブラウザーとバックエンドの統合検証後に判断します。
+
+同じホストの別ポートでは Cookie が共有されても Web Locks とストレージは共有されません。
+同じブラウザーで Nginx（28080）や旧版から認証操作を並行して行わないでください。
+Web Locks と永続ストレージを利用できるブラウザーが必要です。
+
+以前の Cookie だけでは復元できないため、移行時は一度ログインしてください。
+以降は画面を開くとセッションの復元を試み、有効期限に合わせて自動更新します。
+実環境への接続確認は、認証操作が許可されたテスト環境・アカウントに限ってください。
+処理結果が不明な場合はログインも停止します。制御記録を削除せず管理者に連絡してください。
 
 ### API プロキシ
 
@@ -72,13 +91,13 @@ PowerShell で既定値に戻すには停止後に `Remove-Item Env:DEV_API_PROX
 
 [Compose](../compose.yaml) のプロジェクト名は `sisa_final_project` です。
 ポートやネットワーク、ボリュームが競合するため、別の Worktree で全サービスを二重起動しないでください。
-他の作業ツリーの変更はそのまま残し、既存の Docker 環境を共有します。
+フロント統合中は `sisa_final_project_frontend` のルートだけで Compose を操作します。
 マウント元は起動した側のファイルです。自分の変更は独立 Vite で確認します。
 
 [Dockerfile](Dockerfile) は開発用です。`node:26.15.0-bookworm-slim`（Debian）を使い、
 `/app` で `node` ユーザーが `npm ci` を実行し、Vite を 5173 で起動します。
 Nginx は画面を `frontend:5173`、API を `backend:8080` に転送します。
-コンテナ内の 127.0.0.1 はそのコンテナ自身です。Docker で API も使う場合は 28080 を開きます。
+コンテナ内の 127.0.0.1 はそのコンテナ自身です。28080 は接続確認用です。認証は独立 Vite の 5174 で行います。
 依存関係が古い場合は担当者にイメージの再ビルドを相談し、共有サービスを無断で再起動しないでください。
 
 ## 技術構成とコードの場所
@@ -142,8 +161,8 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 失敗時は [ApiError](src/api/errors.js) を受け取ります。実際の HTTP `status` を優先し、
 `kind` で種類を判定します。ProblemDetail の `code`、検証対象の `fieldErrors`、
 429 の Retry-After が正の整数なら `retryAfterSeconds` を利用できます。
-`kind === "cancelled"` は通知を省きます。401 で一律に更新・遷移せず、403 を CSRF と断定せず、
-429 も自動再送しません。再試行の可否は各機能が決めます。
+読み取りや変更送信前の `cancelled` は通知を省けます。変更送信後は結果を確認します。401 で一律に更新・遷移せず、403 を CSRF と断定せず、
+429 も自動再送しません。変更の再試行は結果確認後に利用者が判断します。
 [キー変換](src/api/errorMessages.js)の例は `getApiErrorKey({ code: "AUTH_LOGIN_FAILED" })` → `errors.auth.loginFailed` です。
 サーバーの detail や例外全体を画面に出さないでください。
 
@@ -151,6 +170,84 @@ Fetch アダプターで同一オリジンに限定し、リダイレクトを�
 `staleTime` は30秒、`gcTime` は5分、Query と Mutation の `retry` は false、
 `refetchOnWindowFocus` は false、`refetchOnReconnect` は true です。
 接続確認はボタンを押したときだけ実行し、結果を `useState` に保持します。
+
+### 保護された業務 API
+
+公開のヘルスチェックには `api`、認証フォームには `useAuth()` の操作、
+保護された業務 API には [protectedApi](src/api/protectedApi.js) を使います。
+認証情報や CSRF は共通処理に任せます。以下は契約確認後に使う例です。現時点で業務 API はありません。
+
+```js
+import { protectedApi } from "@/api/protectedApi"
+
+protectedApi.get(path, { params, signal, replay })
+protectedApi.post(path, body, { signal })
+protectedApi.put(path, body, { signal })
+protectedApi.patch(path, body, { signal })
+protectedApi.delete(path, { signal })
+```
+
+上記は呼び出し形式の一覧です。一括実行しないでください。TanStack Query では次のように使います。
+`readPath` は再送安全性を確認した読み取り先、`writePath` は変更先です。必要に応じて支店の識別子もキーに含めます。
+
+```js
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { protectedApi } from "@/api/protectedApi"
+import { getApiErrorKey } from "@/api/errorMessages"
+
+export function useResource({ domain, userId, tenantId, resource, filters,
+  readPath, writePath, showError, checkOutcome }) {
+  const client = useQueryClient()
+  const queryKey = [domain, userId, tenantId, resource, filters]
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => protectedApi.get(readPath, { params: filters, signal, replay: true }),
+    retry: false,
+  })
+  const mutation = useMutation({
+    mutationFn: ({ body, signal }) => protectedApi.post(writePath, body, { signal }),
+    retry: false,
+    onSuccess: () => client.invalidateQueries({ queryKey }),
+    onError(error) {
+      if (error.dispatched && (error.status == null || error.status >= 500)) {
+        checkOutcome()
+        return
+      }
+      if (error.kind !== "cancelled") showError(getApiErrorKey(error))
+    },
+  })
+  return { query, mutation }
+}
+```
+
+`mutation.mutate({ body, signal })` は利用者の操作で呼びます。例は成功応答で変更が確定する契約を想定しています。
+`showError` は翻訳キーを表示する関数、`checkOutcome` は結果確認を案内する画面側の関数です。
+送信後のキャンセルも含め、成否不明なら確認済みの照会手段か運用手順で確認し、安易に再送しません。
+アカウント変更後に旧利用者の処理内容を表示しないでください。
+
+- `get(path, { params, signal, replay })` のオプションは省略可能です。`params` は英字で始まる
+  英数字・`_`・`-` のキーに文字列・有限数・真偽値を指定する平坦なオブジェクトです。
+  制御文字、認証関連のキー、Bearer や JWT に似た値は拒否します。
+- `post(path, body, { signal })`、`put`、`patch` は JSON オブジェクトまたは配列（最大32階層）、
+  `delete(path, { signal })` は本文なしです。`signal` は任意の AbortSignal です。
+  Authorization・CSRF などのヘッダー、Axios 設定、multipart、バイナリ、ストリームは非対応です。
+  成功時は `application/json` または `application/problem+json` を解析した値、204 は `null` を返します。
+- パスは `/` で始め、各区間は半角英数字・`_`・`-` に限定します。大文字小文字を問わず先頭の `api`、`auth`、
+  `public`、`health`、`actuator`、末尾の `/`、クエリの直接記述、エンコード済みパスは禁止です。
+- 確認済みセッションが必要です。期限切れなら送信前に共通の更新を待ちます。
+  副作用がなく再送可能と確認した GET だけ `replay: true` にします（既定は無効）。
+  401 `AUTH_ACCESS_TOKEN_INVALID` の場合だけ、同じセッションで別の有効なトークンを使うか
+  更新を共有し、最大1回再送します。更新失敗は更新側の ApiError、再度の401はそのまま返します。
+  比較するのは送信時と現在のトークン文字列です。有効期限やオブジェクトが異なるだけでは交換済みと判断しません。
+  `SECURITY_UNAUTHORIZED`、未知の401、403、429、500、503、通信失敗、タイムアウト、キャンセル、
+  再送未許可の GET、変更操作、公開・認証 API はこの復旧の対象外です。変更前の期限更新は行います。
+- 変更時の ApiError は `dispatched: false` なら業務リクエスト送信前です。
+  `true` は送信段階に入ったことだけを示します。サーバーでの実行は保証されず、通信断・中断・時間切れは処理結果が不明です。状態確認後、利用者の操作で再試行します。
+  CSRF 発行中の中断は応答またはタイムアウトまでロックを保持します。遅延した Set-Cookie の順序は保証できません。
+- Query と Mutation の `retry: false` を維持し、Query の signal を渡します。
+  キーには実際の利用者・テナント・必要な支店の範囲を含め、認証情報は含めません。
+  同一セッションの更新ではキャッシュを維持し、利用者変更・失効時は破棄して古い応答を拒否します。
+  キャッシュ削除や中断でサーバー処理は取り消せません。テナントの認可は必ずサーバーで行います。
 
 ## デザインシステム
 
@@ -209,7 +306,7 @@ ProtectedRoute
 - [GuestRoute](src/app/router/GuestRoute.jsx) は認証済みの利用者を `/app` に移動します。
   ログインの成功時もこの経路を使います。
 - [ProtectedRoute](src/app/router/ProtectedRoute.jsx) は認証処理中に待機表示を出し、
-  未認証・期限切れの場合は `/login` に移動します。どちらのガードも履歴を置き換えます。
+  復元・更新中は未確認の内容を隠し、未認証が確定した場合は `/login` に移動します。どちらのガードも履歴を置き換えます。
 - [AccountPage](src/pages/AccountPage.jsx) は本人確認済みの表示名、メールアドレス、ユーザー ID、
   会員ステータスを表示します。画面の制御だけでは API を保護できません。
   バックエンドで操作ごとに認証・認可を行い、ログインだけで会社・店舗の権限を判断しないでください。
@@ -384,7 +481,7 @@ export function NameForm({ label, submitLabel, save }) {
 
 [初期化](src/i18n/index.js)で日本語（ja）を初期言語とフォールバックに設定しています。
 韓国語（ko）にも切り替えられます。HTML の lang も同期します。
-localStorage に保存するのは `tsunagu-work.language` の ja または ko だけです。
+言語設定は localStorage の `tsunagu-work.language` に ja または ko として保存します。
 保存できない環境でも表示中のページでは切り替えられます。
 
 1. [日本語](src/i18n/locales/ja/)と[韓国語](src/i18n/locales/ko/)の同じファイルに同じキーを追加します。
@@ -393,8 +490,8 @@ localStorage に保存するのは `tsunagu-work.language` の ja または ko �
    例は `t("health.title")`、数値の埋め込みは `t("validation.minLength", { min: 2 })` です。
 3. 両言語で変数名（例 `{{min}}`）をそろえ、画面にキーが残らないことを確認します。
 
-FE-03 時点で日韓のキー構成は同一です。各言語で common.json が 89 件、errors.json が 36 件、
-validation.json が 14 件、計 139 件です。2 言語で合計 278 文字列です。
+FE-09 Phase B 時点で日韓のキー構成と埋め込み変数は同一です。各言語で common.json が 106 件、errors.json が 37 件、
+validation.json が 14 件、計 157 件です。
 共通レイアウトでは `layout.home`、`layout.navigation`、`layout.openMenu`、`layout.closeMenu`、
 `layout.menuTitle`、`layout.skipToContent` を使います。言語切り替えはレイアウトに任せ、子ページには重ねて置きません。
 対象は UI です。掲示板の投稿内容は自動翻訳しません。
@@ -437,6 +534,8 @@ validation.json が 14 件、計 139 件です。2 言語で合計 278 文字列
 | POST | `/api/auth/resend-verification-code` | `resendVerificationCode` | 200、再発行後のメール送信状態 |
 | POST | `/api/auth/verify-email` | `verifyEmail` | 200、会員情報と認証日時 |
 | POST | `/api/auth/login` | `login` | 200、Access Token 候補と会員情報 |
+| POST | `/api/auth/refresh` | `refresh` | 200、本文なしで要求し、更新候補と会員情報を受信 |
+| POST | `/api/auth/logout` | `logout` | 204、要求・応答ともに本文なし。Bearer は付けない |
 | GET | `/api/auth/me` | `getMe` | 200、現在の会員情報 |
 
 各 POST は内部で [withCsrfToken](src/features/auth/lib/csrfToken.js) を呼び出します。
@@ -448,36 +547,99 @@ JSON のトークンをヘッダーに設定します。Cookie の保持・送�
 ログイン時の `AUTH_LOGIN_FAILED` は会員の有無、認証状況、パスワードのどれが原因かを区別せずに表示します。
 429 ではエラーコードに応じて案内し、リクエスト制限の待ち時間は有効な `Retry-After` がある場合だけ表示します。
 
-### ログインを確定する順序
+### 認証の所有者と処理順序
 
-[AppProviders](src/app/providers/AppProviders.jsx) と [App](src/App.jsx) で
-`QueryClientProvider → AuthProvider → RouterProvider` の順に配置しています。
+[アプリの認証所有者](src/app/providers/authOwner.js) は React の外で一度初期化します。
+[AuthProvider](src/features/auth/context/AuthProvider.jsx) は QueryClientProvider の内側、RouterProvider の外側で
+状態を購読します。StrictMode の再購読で復元を重ねません。フォームは [useAuth](src/features/auth/hooks/useAuth.js)
+経由で `signup`、`verifyEmail`、`resendVerificationCode`、`signIn` を呼びます。
+Context にトークンや制御 ID は含めません。
 
-1. [LoginForm](src/features/auth/components/LoginForm.jsx) は非同期の入力検証前に二重送信を防ぎます。
-   検証後、[AuthProvider](src/features/auth/context/AuthProvider.jsx) の `signIn` が処理中の要求を確認し、
-   状態を `anonymous` から `authenticating` に変えます。
-2. [login](src/features/auth/api/authApi.js) が CSRF の GET、ログインの POST の順に実行します。
-   [createAccessToken](src/features/auth/lib/accessToken.js) は通信開始時刻と応答の `expiresIn`（秒）から
-   `expiresAt` を計算します。候補はこの試行の中だけに保持します。
-3. [getMe(candidate, signal)](src/features/auth/api/authApi.js) が候補を Bearer として送ります。
-   現在のクライアントが Bearer を許可するのはクエリなしの `GET /auth/me` だけです。
-   JWT の検証はバックエンドが行います。両応答が `ACTIVE` で、ユーザー ID が一致し、
-   両方の正規化済みメールアドレスが入力値と一致することを確認します。表示名は Me の最新値を使います。
-4. [clearSessionCache](src/features/auth/context/AuthProvider.jsx) が `cancelQueries()` で実行中の Query の
-   取り消しを開始し、`clear()` でキャッシュを除去します。取り消しを待ってから、同じ試行が継続中かを再確認します。
-   [setAccessToken](src/features/auth/lib/accessToken.js) で有効期限を再確認して
-   メモリに保存し、認証状態を `authenticated` に更新します。GuestRoute が `/app` に移動します。
-5. 確認失敗時は候補を保存しません。画面移動やアンマウント時は処理を中止し、遅れて届いた応答を破棄します。
-   POST の中止や Me の失敗後も、サーバーで Refresh Token が発行済みの場合があります。
+1. **ログイン** — [Coordinator](src/features/auth/lib/refreshCoordinator.js) が排他ロック内で新しい epoch の
+   `pending` を記録し、CSRF → Login → Me の順に実行します。通信開始時刻と正の `expiresIn` から期限を算出し、
+   Bearer 形式と期限を検査します。候補を使うのは認証内部のクエリなし GET Me です。両応答が ACTIVE、
+   利用者 ID と正規化メールが一致し、入力メールとも一致することを確認します。期限を再確認し、
+   `ready` の書き込みと読み戻し後に[メモリ](src/features/auth/lib/accessToken.js)へ確定し、Me の情報を公開します。
+2. **復元** — [Owner](src/features/auth/lib/authOwner.js) が許可オリジン、ブラウザー機能、制御記録を確認します。
+   Login・Refresh の `ready` または `pending` ならロックを待ち、再読で許可された場合だけ CSRF → Refresh → Me を実行します。
+   Logout の `pending` では終了処理の確認だけを行います。
+   通常の更新では直前の利用者との一致も必要です。HttpOnly Cookie はブラウザーに任せます。
+3. **自動更新** — 確定時の残り時間の半分と30秒の短い方だけ期限より早く、確定から最低5秒後を目安にします。
+   非表示中はタイマーによる更新を保留します。`focus`、`pageshow`、`visibilitychange` で再照合し、
+   期限切れなら表示を保留します。通常の `pagehide` で破棄し、BFCache 保存時は維持します。
+   HMR は前所有者の認証処理終了を待ちます。更新失敗時は状態に従い認証を解除・停止し、Refresh 自体を再送しません。
+4. **保護要求** — [内部クライアント](src/api/protectedClient.js) は確立済みの所有者とローカル世代を固定します。
+   匿名要求から復元は始めません。更新はタイマー・事前確認・401 復旧で共有し、送信直前に有効な Bearer を付けます。
+   成功・失敗の受け渡し前にも照合し、世代変更や破棄後なら `cancelled` とします。
+5. **変更** — タブ内で順番を待ち、必要な更新をロック取得前に済ませます。取得後に制御記録・期限を読み直し、
+   CSRF を取得して再確認し、Bearer と CSRF を付けて送信します。終了を確認してロックを解放します。
+   変更中に更新期限が来たら、その操作の終了を一度待ちます。ロック内で更新を待たず、変更用の認証記録も作りません。
 
-画面からは [useAuth](src/features/auth/hooks/useAuth.js) で `status`、`user`、`expired`、`signIn` を取得します。
-[AuthContext](src/features/auth/context/AuthContext.js) にトークンの値は渡しません。
-描画時にも現在のトークンと期限、会員状態を確認します。タイマーに加えて `focus`、`pageshow`、
-`visibilitychange` でも確認し、失効時はトークンと会員情報を消去してキャッシュを整理します。
+`useAuth` は描画時にも期限を確認します。ProtectedRoute は有効な利用者が残る更新中のみ保護内容を維持します。
+GuestRoute は復元・更新中に待機し、認証確定で `/app`、利用不可ならエラーを表示します。
+Owner は新規ログインや認証喪失、別 epoch の検出時に QueryClient 全体をクリアします。
 
-現時点では認証切り替え時に QueryClient 全体をクリアします。今後、利用者別の Query には
-利用者やテナントの識別子をキーに含め、`queryFn` の `signal` を HTTP クライアントまで渡してください。
-Mutation キャッシュを削除してもサーバー上の処理は取り消せません。
+### ログアウトと画面表示
+
+デスクトップのサイドバーとモバイルのドロワーの下部に共通の [LogoutButton](src/features/auth/components/LogoutButton.jsx) を置きます。
+`useAuth().signOut()` の実行中はボタンを無効にし、重複呼び出しには同じ Promise を返します。
+`loggingOut` の間は両ルートで待機表示に切り替え、保護画面と入力フォームを隠します。ボタンが消えても処理は Owner が続けます。
+
+1. 対象を固定し、通信を待たずにタブ内の世代（generation）を進めます。更新タイマーを止め、
+   メモリ上の Access Token と利用者情報を破棄し、QueryClient をクリアします。新しい保護要求を止め、
+   古い Login・Refresh・Me や保護要求の応答を受け取っても、以前の状態を復元しません。
+2. 先行処理の終了をロックの外で待ちます。送信済みの認証 POST は途中で打ち切らず、結果不明なら後続の Logout も送りません。
+   同じ Web Lock を取得して対象を再確認し、別のログインに替わっていればそのセッションには触れません。
+3. 新しい epoch で `logout / pending` を保存し、CSRF GET の検証後に [Logout POST](../docs/auth/logout-api.md) を1回だけ送ります。
+   自動再送はしません。サーバーは対象を特定できる場合に Family を失効させ、正常時に削除用 Cookie を返します。
+   Refresh Cookie がなくても 204 になるため、応答だけで特定の Family の失効は証明できません。
+
+`/app` からは待機後に `/login` へ履歴を置き換えて移動します。[ログイン画面](src/pages/LoginPage.jsx)では
+通常のログイン要求より終了通知を優先します。日本語・韓国語ともに次の `auth` 配下のキーを使います。
+
+| 観測した結果 | 表示と次の操作 |
+| --- | --- |
+| 操作したタブで空の 204 を受け、同じ操作の `blocked` を保存・確認 | `loggedOut`。明示ログインが可能 |
+| CSRF 取得失敗などで POST 未送信 | `logoutNotSent`。ローカル終了のみ。記録が `blocked` なら明示ログインが可能 |
+| 403 `SECURITY_ACCESS_DENIED`、429 `AUTH_RATE_LIMIT_EXCEEDED`、503 `AUTH_RATE_LIMIT_UNAVAILABLE` | `logoutFailed`。既知の拒否として `blocked`。429 の有効な待ち時間は `logoutWait` で表示 |
+| 送信後の応答消失、タイムアウト、想定外の応答、上記以外の 5xx | `logoutUnconfirmed`。`uncertain` では GuestRoute がフォームを隠し、管理者への連絡を案内 |
+| 別タブの Logout を新たに検出 | `sessionEndedElsewhere`。`blocked` だけでサーバー成功とは判断せず、`uncertain` なら未確認の案内に切り替える |
+
+ロックや保存に失敗して安全に制御できない場合も、そのタブの認証を停止します。開始記録を書けなければ他のタブへの伝達は保証できません。
+204 の後でも完了を記録できなければ成功を表示しません。
+通知はメモリ上の状態です。明示ログインが成功すると以前の通知や待ち時間は残りません。
+購読者の例外で他の購読者への通知やバックグラウンドの終了確認を中断しません。
+
+### タブ間の制御記録
+
+[Auth Session Control](src/features/auth/lib/authSessionControl.js) は Web Lock `tsunagu-work.auth` を共有し、
+localStorage の `tsunagu-work.auth.control` に次の6項目だけを保存します。
+
+| 項目 | 内容 |
+| --- | --- |
+| version | 数値 `1` |
+| epoch | UUID v4。Login と Logout の開始時に新規作成し、同一セッションの Refresh では維持 |
+| revision | 正の整数。永続状態の遷移ごとに増加 |
+| operation | epoch と異なる UUID v4。操作ごとに発行 |
+| kind | `login` / `refresh` / `logout`。Logout は `ready` 不可 |
+| state | `pending` / `ready` / `blocked` / `uncertain` |
+
+- `pending` は処理中です。前の所有者がロックを解放しても残る場合は `uncertain` にします。
+- `ready` は更新を試せる状態です。認証済みの証明は Me で行います。
+- `blocked` は自動復元を停止します。明示ログインは可能です。
+- `uncertain` は送信後の結果不明などを示し、通常ログインでも回避できません。
+- `missing` は記録なし、`unavailable` は機能不足・記録破損などのローカル状態です。どちらも保存値ではありません。
+  記録なしで Cookie だけからは復元しません。
+
+タブ内の世代は無効化と明示ログイン確定で進みます。タブ間では epoch でセッションの入れ替わりを、
+operation で個々の操作を区別します。起動時に残っていた `logout / blocked` を新しい別タブの通知として表示しません。
+別タブの `logout / pending` は排他ロック取得後に再読し、同じ epoch・operation・revision のまま
+`pending` なら `uncertain` にします。別の Login は上書きせず、後続の Logout が保留中なら改めて確認し、
+`whenSettled()` はその確認の終了も待ちます。
+
+BroadcastChannel の変更通知と storage イベントは
+再読のきっかけです。通知だけでは認証しません。記録削除、ブラウザー終了、保存領域の分離、
+別オリジン、協調しないクライアントがあると処理の連続性を保証できません。記録を手動で消さないでください。
 
 ## ローカルでの認証統合確認
 
@@ -515,7 +677,7 @@ Mutation キャッシュを削除してもサーバー上の処理は取り消�
    `refresh_token` は値を記録せず、HttpOnly、SameSite=Lax、Path=/api/auth、ホスト限定、
    残存期間に応じた Max-Age を確認します。ローカル HTTP で Secure が無効でも、本番では HTTPS と Secure が必要です。
 6. `/app` の 4 項目と Me の応答を照合します。言語変更、画面幅の変更、戻る・進むで認証が再実行されないこと、
-   再読み込み後にはログイン案内が表示され、手動で再ログインできることを確認します。
+   有効なセッションで再読み込み後に Refresh と Me を経て復元されることを確認します。
 7. エラーの確認は承認範囲内の最少回数にとどめます。高負荷、障害、タイムアウトは別のスタブ環境で再現します。
    ブラウザーの時刻を進めた検証とサーバーでの JWT 失効は区別してください。
    自分で起動したブラウザーと Vite を終了し、共有サービスやテストデータ、メールは無断で停止・削除しません。
@@ -528,46 +690,40 @@ Mutation キャッシュを削除してもサーバー上の処理は取り消�
 どちらも 401（`AUTH_LOGIN_FAILED`）でした。未送信・送信結果不明の表示や通信障害はスタブで確認しました。
 実行イメージの Git リビジョンと Redis 内の Token Family の保存状態は確認していません。
 
-### 認証の制約
+### FE-09 の統合確認
 
-- Access Token はメモリだけに保持します。ページの再読み込み、新しいタブ、期限切れの際は再ログインが必要です。
-  Refresh Token はブラウザー管理の HttpOnly Cookie に任せます。JavaScript で Cookie の値を読み取りません。
-- [PR #84 の内部実装](../docs/auth/refresh-token-rotation.md)はサーバーでの Rotation と再利用検知を扱います。
-  フロントエンドでは公開更新 API・ログアウト API との連携、認証状態の自動復元、複数タブ間の更新同期、
-  サーバー側のセッションを失効させる UI は未実装です。FE-09 で公開 API の実装状況を再確認します。
-- Google OAuth2 / OIDC、業務 API 向けの汎用的な Bearer 付与と 401 処理は今後の課題です。
-- 認証情報を永続ストレージ、URL、履歴、ルーターの状態、Query キー、Mutation キャッシュに保存しません。
-  外部オリジンへの送信、機密情報のログ出力、`VITE_` 変数への秘密鍵設定は禁止です。
+[担当者の確認記録、障害別の診断、ログアウトの手動確認項目](docs/integration-verification.md)を参照してください。
 
 ## CI とトラブルシューティング
 
-[GitHub Actions](../.github/workflows/ci.yml) のフロントエンドジョブと同じ順序です。
+[GitHub Actions](../.github/workflows/ci.yml) のフロントエンドジョブに、ローカルでの独立テストを加えた手順です。
 
 ```sh
 npm ci
 npm audit --audit-level=high
+node --unhandled-rejections=strict --test test/*.test.js
 npm run lint
 npm run build
 ```
 
-順に固定版のインストール、脆弱性監査、ESLint、配信用ファイルの生成を行います。
-自動ユニットテストは未導入です。画面、言語切り替え、接続確認もブラウザで確認してください。
+順に固定版のインストール、脆弱性監査、未処理の Promise 拒否をエラーにする回帰テスト、ESLint、配信用ファイルの生成を行います。
+独立テストでは失敗・スキップ・キャンセルの件数も確認します。画面、言語切り替え、接続確認はブラウザーでも確認してください。
 
 | 症状 | 確認すること |
 | --- | --- |
 | Node.js の違い・インストール失敗 | `node -v` と .nvmrc、ネットワーク、npm のエラーを確認。ロックファイルを削除せず、`git diff -- package.json package-lock.json` で差分を確認 |
-| ポート使用中 | 他のサーバーを止めず、例えば 5175 で起動して同じ番号を開く |
+| ポート使用中 | 認証には 5174 が必要。使用者と調整し、無断停止や別ポートでの認証を避ける |
 | 接続失敗 | `http://127.0.0.1:28080/api/health` で UP を確認。変更した Nginx ポート、起動時のプロキシ設定、二重の /api を確認 |
 | CORS エラー | 別ポートの API を直接呼ばず、同一オリジンの /api/ を開発プロキシに渡す。保護設定を緩めない |
 | 翻訳キーが表示される | 両言語の JSON とキーの階層を確認。両方にない場合はキー自体が表示される |
 | ESLint エラー | 指摘されたファイルと行を修正し、ルールを無効化せず再実行 |
 | Docker だけ依存関係が古い | 起動元の Worktree とビルド時のロックファイルを担当者と確認 |
 
-### FE-03 の制約と次の検討事項
+### 現在の制約と次の検討事項
 
 - macOS では fsevents のインストールスクリプトに関する警告が出る場合があります。内容を確認せず一括承認しないでください。
-- 初期 JavaScript は最小化後、gzip 圧縮前で約 751 kB あり、Vite の 500 kB 警告が出ます。FE-11 で分割や遅延読み込みを検討します。
+- 初期 JavaScript は最小化後、gzip 圧縮前で約 770 kB あり、Vite の 500 kB 警告が出ます。FE-11 で分割や遅延読み込みを検討します。
 - 権限別メニューを実装するときは、ドロワーを開いたまま権限が変わる場合の表示とフォーカスも検証します。
-- 実機のタッチ操作、Safari・Firefox・VoiceOver での確認が残っています。自動テスト用のフレームワークは未導入で、FE-12 で整備します。
+- 実機のタッチ操作、Safari・Firefox・VoiceOver での確認が残っています。実ブラウザーの検証と Node.js の独立テストは区別します。
 - HealthCheckCard はアンマウント時に自動キャンセルしません。認証フォームのエラーは翻訳キーで保持し、表示言語に合わせて翻訳します。
 - 現在の Docker イメージは開発用です。本番用イメージの作成と SPA のフォールバック設定・直接アクセス検証が残っています。

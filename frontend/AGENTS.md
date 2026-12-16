@@ -104,9 +104,14 @@ behavior. Keep application providers and routing under `src/app/`.
 
 ## API Integration
 
-- Reuse the default Axios client in `src/api/client.js`. Its base URL is
-  `/api` and its timeout is 10000 ms. Use `api.get("/auth/me")` for
-  `GET /api/auth/me`. Never repeat the `/api` prefix in client calls.
+- Use the default Axios client for public requests such as health checks.
+  Use [protectedApi](src/api/protectedApi.js) for protected business requests.
+  Pass relative paths without /api and forward AbortSignal. Never pass headers,
+  acquire CSRF manually, attach tokens or build independent refresh logic.
+  Opt into GET replay only after confirming the endpoint is safe to repeat.
+- Handle normalized ApiError. Never retry mutations automatically. If dispatched
+  is true, even cancellation may leave an unknown outcome. Verify results
+  before retrying. Scope query keys by user, tenant and branch as applicable.
 - Before implementing a request, compare `docs/auth/` with the relevant
   controller, request and response DTOs, security configuration, `ErrorCode`
   definitions, and integration tests. Report discrepancies before relying
@@ -125,32 +130,17 @@ tests. Distinguish the source revision from the running image.
 
 ### Implemented authentication flow
 
-1. Reuse [AuthProvider](src/features/auth/context/AuthProvider.jsx) and
-   [useAuth](src/features/auth/hooks/useAuth.js). Keep the provider inside
-   QueryClientProvider and outside RouterProvider. Use the shared credentials
-   schema. Lock submissions before asynchronous validation and reject overlaps.
-2. Reuse [authApi](src/features/auth/api/authApi.js). Each authentication POST,
-   including public requests, uses [withCsrfToken](src/features/auth/lib/csrfToken.js).
-   It gets `/api/auth/csrf` and sends the JSON `token` under the returned
-   `headerName` (`X-XSRF-TOKEN`). Let the browser handle the cookie. Never copy
-   its value. Never retry authentication POSTs automatically, even on 403.
-3. Keep the candidate from `POST /api/auth/login` local to the attempt.
-   Validate it with `getMe(candidate, signal)`. The shared client currently
-   permits Bearer only for `GET /api/auth/me`. Require ACTIVE responses,
-   matching user IDs and normalized emails matching the submitted email.
-   Use the verified profile from Me, including its latest display name.
-4. Cancel obsolete requests on navigation and unmount. Check request identity,
-   cancellation and expiry after asynchronous work, including cache cleanup.
-   Only then call `setAccessToken` and commit authenticated state. GuestRoute
-   redirects to `/app`. ProtectedRoute must hide unconfirmed or expired sessions.
-5. Keep expiry checks on render, focus, page restoration and visibility changes
-   as well as the timer. A reload or expiry requires another login.
-
-On identity changes, cancel pending queries and clear stale data before showing
-the next account. The provider currently clears the entire QueryClient cache.
-Scope future user-specific query keys by user and tenant as appropriate.
-Forward each query function's AbortSignal to the HTTP client. Clearing a
-mutation cache does not cancel work already running on the server.
+1. Keep the [Auth Owner](src/app/providers/authOwner.js) outside React.
+   AuthProvider subscribes inside QueryClientProvider and outside RouterProvider.
+   Forms call useAuth actions only. Retain shared validation and submission
+   guards. Never call authApi, Me or token setters directly from feature code.
+2. Preserve coordinated CSRF, Login or Refresh, candidate validation and
+   Me identity confirmation before committing tokens. Preserve the existing
+   Web Lock, generation, epoch, pending and uncertain safeguards. Never
+   clear control metadata to bypass a failure or retry an authentication POST.
+3. Keep expired and unconfirmed users out of protected content. Preserve
+   same-session caches and clear incompatible data on loss or replacement.
+   Keep Japanese and Korean messages aligned. See the [guide](README.md).
 
 ### Credentials and permissions
 
@@ -162,9 +152,8 @@ mutation cache does not cancel work already running on the server.
   Never send credentials to unrelated external origins.
 - The backend sets the refresh token in an HttpOnly cookie. Never try to
   read the raw token in JavaScript or persist a copy in browser storage.
-- Verify refresh and logout endpoints against current controllers and tests
-  on `main`. Never invent either API. Internal rotation support alone does
-  not establish a public HTTP contract.
+- Backend Refresh and Logout endpoints exist. Frontend Refresh is integrated.
+  Frontend Logout is Phase B. Keep production and Preview authentication disabled.
 - Route guards improve user experience. The backend must enforce authorization
   on every protected operation. Authentication alone grants no company,
   store, or business-level permissions.
@@ -208,14 +197,14 @@ and decoration.
 - Leave the backend worktree untouched. Obtain approval before creating any
   additional worktree. Do not modify backend or Nginx configuration without
   explicit approval for a scope change.
-- Do not start a second full Docker Compose environment. Both worktrees share
-  the Compose project name `sisa_final_project`. Avoid port, network, volume,
-  and container conflicts.
-- Prefer an independent Vite development server on an available port with a
-  same-origin proxy. Vite forwards `/api/` to the existing Nginx at
-  `http://127.0.0.1:28080` by default. Set `DEV_API_PROXY_TARGET` only for a
-  different trusted Nginx address. Preserve the Nginx mapping from
-  `/api/health` to `/actuator/health`.
+- During frontend integration run Compose only from sisa_final_project_frontend.
+  Both worktrees share the sisa_final_project project and named volumes.
+  Never change shared services, images, databases or Redis without approval.
+- Verify the running image and JAR before integration tests using the
+  [verification guide](docs/integration-verification.md). Use independent
+  Vite at http://127.0.0.1:5174 only for authentication. Never substitute
+  localhost, another port or the Docker frontend. Preserve the local Nginx
+  proxy at http://127.0.0.1:28080 and its health mapping.
 
 ## Git Workflow
 
@@ -248,14 +237,14 @@ For implementation tasks, preserve the frontend CI checks and run them from
 ```sh
 npm ci
 npm audit --audit-level=high
+node --unhandled-rejections=strict --test test/*.test.js
 npm run lint
 npm run build
 ```
 
 When applicable, verify browser behavior, backend API integration, responsive
 layouts, loading, error and empty states, form validation, accessibility,
-and Docker and Nginx compatibility. Automated frontend test libraries are
-optional during the MVP foundation phase. Maintain quality and security
+and Docker and Nginx compatibility. Report Node tests, stubs and real browser checks separately. Maintain quality and security
 standards throughout.
 
 Documentation-only tasks need no unrelated dependency installation or runtime
