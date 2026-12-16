@@ -751,6 +751,23 @@ test("a throwing subscriber cannot orphan logout settlement or expose internal e
   assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
 })
 
+test("a throwing subscriber cannot hide local logout from later subscribers", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const states = []
+  owner.subscribe(() => { throw new Error("Subscriber failed") })
+  owner.subscribe(() => states.push(owner.getSnapshot().status))
+  const ending = assert.rejects(owner.actions.signOut(), { name: "ApiError", kind: "unknown" })
+  const immediate = [...states]
+  await ending
+  await owner.whenSettled()
+  assert.deepEqual(immediate, ["loggingOut"])
+  assert.deepEqual(states, ["loggingOut", "anonymous"])
+  assert.equal(tokens.getAccessToken(), null)
+  assert.deepEqual(env.calls, [...rotation, "csrf", "logout"])
+})
+
 test("a failed authenticating publication retires login before dispatch and allows a fresh login", async t => {
   const env = setup(t, null)
   const owner = env.open()
@@ -1340,6 +1357,45 @@ test("two observers finalize an abandoned logout once under the same lock", asyn
     assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
   }
   assert.deepEqual(env.calls, [])
+})
+
+for (const source of ["initialization", "notification"]) {
+  test(`a throwing subscriber cannot interrupt remote logout inspection during ${source}`, async t => {
+    const env = setup(t, null)
+    const owner = env.open()
+    if (source === "notification") await owner.initialize()
+    const pending = pendingLogout(env)
+    const states = []
+    owner.subscribe(() => {
+      if (owner.getSnapshot().status === "loggingOut") throw new Error("Subscriber failed")
+    })
+    owner.subscribe(() => states.push(owner.getSnapshot().status))
+    if (source === "initialization") await owner.initialize()
+    else env.notify()
+    await owner.whenSettled()
+    assert.deepEqual(states, ["loggingOut", "unavailable"])
+    assert.equal(owner.getSnapshot().logoutNotice, "auth.logoutUnconfirmed")
+    assert.deepEqual(env.read(), { ...pending, state: "uncertain", revision: pending.revision + 1 })
+    assert.equal(env.locks.length, 1)
+    assert.deepEqual(env.calls, [])
+  })
+}
+
+test("a throwing subscriber cannot reject background renewal settlement after response loss", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies.refresh = () => { throw new TypeError("Failed to fetch") }
+  owner.subscribe(() => {
+    if (owner.getSnapshot().status === "unavailable") throw new Error("Subscriber failed")
+  })
+  t.mock.timers.tick(90000)
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(tokens.getAccessToken(), null)
+  assert.equal(env.read().state, "uncertain")
+  await assert.rejects(owner.actions.signIn(credentials), { kind: "authentication" })
+  assert.deepEqual(env.calls, [...rotation, "csrf", "refresh"])
 })
 
 test("a failing subscriber cannot orphan an inspection failure", async t => {

@@ -37,10 +37,21 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   let timer
   let disposed = false
 
-  function publish(next) {
+  function publish(next, { propagate = false } = {}) {
     if (disposed) return
     snapshot = next
-    for (const listener of listeners) listener()
+    let failure
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        // Keep notifying other subscribers, especially when retiring a session.
+        if (propagate) failure ??= normalizeApiError(error)
+      }
+    }
+    // Only explicit actions and session commits have a caller to handle failure.
+    // Background notifications must not interrupt inspection or renewal.
+    if (failure) throw failure
   }
 
   function loss(notice, failure) {
@@ -100,14 +111,14 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     if (!previous || !next) queryClient.clear()
     if (disposed || next !== session) return
     if (!next) {
-      if (signingOut) publish(snapshot)
+      if (signingOut) publish(snapshot, { propagate: true })
       else if (coordinator.logoutPhase === "remote") publish(logoutResult())
       else publish(loss(previous ? "auth.changed" : null))
       return
     }
     renewAt = renewalTime(next.expiresAt, Date.now())
     schedule(Math.min(renewAt, next.expiresAt))
-    publish({ ...next, status: "authenticated", expired: false })
+    publish({ ...next, status: "authenticated", expired: false }, { propagate: true })
   }
 
   async function refresh(initial) {
@@ -255,20 +266,14 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     )
     try {
-      publish(pending)
+      publish(pending, { propagate: true })
       await login
     } catch (error) {
       // Publication can throw before the queued login starts. Retire only this flight.
       controller.abort()
       await Promise.allSettled([login])
       const failure = normalizeApiError(error)
-      if (!disposed && snapshot === pending) {
-        try {
-          publish(loss(null))
-        } catch {
-          // A cleanup subscriber must not replace the original failure.
-        }
-      }
+      if (!disposed && snapshot === pending) publish(loss(null))
       throw failure
     }
   }
@@ -286,7 +291,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       try {
         if (!disposed) {
           coordinator.reconcile()
-          publish(logoutResult(failure))
+          publish(logoutResult(failure), { propagate: true })
         }
       } catch (error) {
         throw failure ?? normalizeApiError(error)
