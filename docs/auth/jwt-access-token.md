@@ -277,3 +277,11 @@ FrontendはLogout操作後にメモリ上のAccess Tokenを破棄する。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Google認証での利用
+
+Google ID TokenはGoogle専用RS256 Decoderで検証する。アプリケーションのHS256 Access Tokenとは別のTokenであり、Google ID Tokenを保護APIの認証に使用しない。Local・Googleの両方式は認証後に共通LoginSessionIssuerで既存JWTを発行する。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

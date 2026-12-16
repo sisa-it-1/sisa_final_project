@@ -520,7 +520,7 @@ CI結果はPull Requestで別途確認する。
 ## 15. 制約事項・後続課題
 
 - Access Tokenの即時失効および全端末失効
-- Google OAuth2 / OIDCログイン・手動アカウント連携
+- Googleアカウント手動連携・外部IdPのログアウト（Googleログインは#100で実装済み）
 - FrontendのRefresh・Logout実装と実ブラウザー検証
 - 複数タブ・通信障害・応答順序への追加対策
 - テナント・店舗および業務リソースの認可
@@ -540,3 +540,11 @@ CI結果はPull Requestで別途確認する。
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Googleログイン後のLogout
+
+既存 `POST /api/auth/logout` はGoogleログインで発行したFamilyにも適用する。同じ会員の異なるLocalセッションは独立する。Google自体からのサインアウトやGoogleアカウント連携解除は行わない。発行済みAccess Tokenの即時失効は行わない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

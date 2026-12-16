@@ -96,6 +96,8 @@ Long userId = principal.userId();
 | POST | /api/auth/resend-verification-code |
 | POST | /api/auth/login |
 | POST | /api/auth/refresh（#85） |
+| POST | /api/auth/google/challenge（#100） |
+| POST | /api/auth/google/login（#100） |
 | POST | /api/auth/logout（#92） |
 
 公開APIはJWT Filterの対象外。CSRF・既存Rate Limitingは維持する。`GET /api/auth/me` は保護APIであり、既存認証APIのRate Limiting対象ではない。FilterはSecurityFilterChainのみに登録し、Servlet Containerへの自動登録を無効化する。
@@ -208,7 +210,7 @@ curl -i http://localhost:28081/actuator/health
 
 - Issue #67でRefresh Token Rotation、Reuse Detection、Family単位の失効を内部実装済み。公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。Family失効は既発行Access Tokenを即時失効させない。
 - Access Token自体の即時失効・Blacklistは未実装。会員停止・削除による現在状態での拒否とは区別する。
-- Google OAuth2 / OIDC、アカウント連携、テナント・店舗単位の認可、安全な所有権回復等は後続課題。
+- Google ID Tokenによる登録・ログインは#100で実装済み。手動アカウント連携、テナント・店舗単位の認可、安全な所有権回復等は後続課題。
 - 本番HTTPS、Cookie、Origin、ログ、分散攻撃対策を別途確認する。開発・テスト環境での利用を前提とする。
 
 ## 11. 関連資料
@@ -250,3 +252,11 @@ Family失効後も既発行Access Tokenの検証方針は変わらない。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Googleログインとの統合
+
+Google Challenge・LoginのPOSTのみを公開APIおよびJWT Filter除外対象に追加する。CSRFは必須であり、GETや手動連携APIを公開しない。Google ID Tokenを業務APIのBearer Tokenとして使用せず、LoginSessionIssuerから発行されたアプリケーションのAccess Tokenを使用する。`GET /api/auth/me` の既存契約は変更しない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

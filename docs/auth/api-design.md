@@ -36,7 +36,7 @@ PENDINGからACTIVEへ変更し、
 メール認証完了日時を記録する。
 
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
-未認証アカウントの安全な所有権回復およびGoogle OAuth2 / OIDCは後続Issueで実装する。Issue #85でRefresh Token公開更新API、Issue #92でログアウトAPIを実装した。Issue #62でLocalログインおよびToken配送、Issue #64でJWT認証Filterおよび会員情報取得APIを実装した。
+未認証アカウントの安全な所有権回復およびGoogleアカウント手動連携は後続Issueで扱う。Issue #100でGoogle ID Tokenによる登録・ログインを実装した。Issue #85でRefresh Token公開更新API、Issue #92でログアウトAPIを実装した。Issue #62でLocalログインおよびToken配送、Issue #64でJWT認証Filterおよび会員情報取得APIを実装した。
 Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
 Issue #60ではRedis Refresh Tokenのv1内部基盤を実装し、Issue #67ではv2 Family管理・Rotation・Reuse Detection・Family単位の失効へ切り替えた。公開APIの追加はない。
 
@@ -67,6 +67,8 @@ Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limi
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要     | 200 OK      |
 | POST   | `/api/auth/login` | 不要 | 必要 | 200 OK |
 | POST | `/api/auth/refresh` | Access Token不要（Refresh Cookie必須） | 必要 | 200 OK |
+| POST | `/api/auth/google/challenge` | 不要 | 必要 | 200 OK |
+| POST | `/api/auth/google/login` | 不要（Challenge Cookie必須） | 必要 | 200 OK |
 | POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 | 204 No Content |
 | GET | `/api/auth/me` | 必要 | 不要 | 200 OK |
 
@@ -878,6 +880,8 @@ SENTはSMTP処理成功を示し、最終配送を保証しない。NOT_SENTは�
 | POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分 |
 | POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST /api/auth/logout | 60回 / 1分 | 対象外 |
 
 ### 16.2 処理順序
@@ -1041,7 +1045,7 @@ Access TokenはDB/Redisに保存しない。Refresh Token原文はRedis/MySQLに
 
 IPは30回/1分、正規化メールは5回/5分。成功・失敗を問わず有効な試行を集計し、成功時に初期化しない。IP制限はCSRF・入力検証より先、メール制限は入力検証後。Redis Lua Script、HMAC-SHA256、Fixed Windowを再利用し、Redis障害時はFail Closedとする。永続的アカウントロックではない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Googleアカウント手動連携およびテナント・店舗単位の認可は本Issueの対象外。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -1177,3 +1181,75 @@ POSTのみJWT認証Filterの対象外とする。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## 23. Google認証API（Issue #100）
+
+### 23.1 Challenge発行
+
+`POST /api/auth/google/challenge`。Access Token・JSON Body不要、有効なCSRF CookieとHeaderが必要。
+
+正常応答：200 OK、`Cache-Control: no-store`、`Content-Type: application/json`。
+
+```json
+{
+  "nonce": "<server-generated-nonce>",
+  "expiresIn": 300
+}
+```
+
+`Set-Cookie: google_auth_challenge=<opaque-value>; Path=/api/auth/google; Max-Age=300; HttpOnly; Secure; SameSite=Lax`（デフォルト設定の例、Expires等は省略）。Challenge IDはJSONで返さない。NonceをGoogle Identity Servicesの認証要求に使用する。
+
+### 23.2 Googleログイン
+
+`POST /api/auth/google/login`。Access Token不要。CSRF Cookie・HeaderおよびChallenge Cookieが必要。Googleから取得したID Tokenを次のJSONで送信する。
+
+```json
+{
+  "credential": "<Google-ID-Token>"
+}
+```
+
+Credentialは必須、空白不可、最大8192文字。署名・Claim・Nonce検証後、既存会員認証または新規登録を行う。正常応答はLocalログインと同じ `LoginResponse`（200 OK、no-store）。
+
+```json
+{
+  "accessToken": "<application-access-token>",
+  "tokenType": "Bearer",
+  "expiresIn": 900,
+  "user": {
+    "userId": 1,
+    "email": "user@example.com",
+    "displayName": "Google User",
+    "status": "ACTIVE"
+  }
+}
+```
+
+`expiresIn` は実際の残存秒数。Refresh TokenはJSONに含めず、`refresh_token` Cookieで配送する（Path=/api/auth、HttpOnly、SameSite=Lax、Secureは既存設定に従う）。Challenge Cookieは成功時に同一属性・Max-Age=0で削除する。
+
+### 23.3 エラー応答
+
+| HTTP | Code | 主な原因 |
+| --- | --- | --- |
+| 400 | 共通入力検証エラー | 不正JSON・Credential入力 |
+| 401 | AUTH_GOOGLE_CHALLENGE_INVALID | Cookie欠落・重複・不正、期限切れ、Nonce不一致、再利用 |
+| 401 | AUTH_GOOGLE_ID_TOKEN_INVALID | 署名・Claim・時刻等の不正 |
+| 401 | AUTH_GOOGLE_LOGIN_FAILED | 会員がACTIVEでない、メール認証日時なし |
+| 403 | SECURITY_ACCESS_DENIED | CSRF不正（IP制限通過後） |
+| 409 | AUTH_EMAIL_ALREADY_EXISTS | 新規Subjectのメールアドレスが登録済み |
+| 409 | AUTH_GOOGLE_ACCOUNT_CONFLICT | Subjectの一意制約競合 |
+| 429 | AUTH_RATE_LIMIT_EXCEEDED | IP制限超過、Retry-Afterあり |
+| 503 | AUTH_GOOGLE_AUTH_DISABLED | Google認証が無効 |
+| 503 | AUTH_GOOGLE_AUTH_UNAVAILABLE | Google公開鍵取得・Challenge基盤の通信障害 |
+| 503 | AUTH_RATE_LIMIT_UNAVAILABLE / AUTH_REFRESH_TOKEN_UNAVAILABLE | 認証関連Redisの通信障害 |
+| 500 | AUTH_GOOGLE_AUTH_OPERATION_FAILED / AUTH_REFRESH_TOKEN_OPERATION_FAILED | 内部処理の異常 |
+
+エラー時に認証Tokenを新規配送しない。Challenge消費後のDB競合・セッション発行失敗ではChallengeを復元しない。Google認証無効時でもRate Limit、CSRF、入力検証による拒否が先行し得る。
+
+### 23.4 後続API
+
+Googleログイン後は既存 `/api/auth/me`、`/api/auth/refresh`、`/api/auth/logout` をそのまま使用する。手動連携APIは未実装。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
