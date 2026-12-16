@@ -1,5 +1,6 @@
 package com.sisa.domain.organization.service;
 
+import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.dto.response.BranchResponse;
 import com.sisa.domain.organization.entity.Branch;
@@ -68,6 +69,18 @@ public class BranchService {
     return branchMembershipRepository
         .findActiveBranchesPage(tenantId, membership.getId(), pageable)
         .map(this::toResponse);
+  }
+
+  @Transactional(readOnly = true)
+  public BranchResponse get(Long userId, Long tenantId, Long branchId) {
+    membershipAccess.requireBranch(userId, tenantId, branchId, BranchAction.VIEW_BRANCH);
+
+    Branch branch =
+        branchRepository
+            .findByTenantIdAndId(tenantId, branchId)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.NOT_FOUND));
+
+    return toResponse(branch);
   }
 
   private void requireHqAdmin(Long userId, Long tenantId) {

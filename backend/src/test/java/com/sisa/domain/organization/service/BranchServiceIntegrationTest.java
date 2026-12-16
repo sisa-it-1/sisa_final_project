@@ -299,6 +299,89 @@ public class BranchServiceIntegrationTest {
                     .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
   }
 
+  @Test
+  void getsActiveBranchForHqAdminWithoutBranchAssignment() {
+    Tenant tenant = createTenant("A会社");
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", "東京都新宿区"));
+    Long branchId = branch.getId();
+
+    flushAndClear();
+
+    BranchResponse result = branchService.get(admin.getId(), tenant.getId(), branchId);
+
+    assertThat(result.id()).isEqualTo(branchId.toString());
+    assertThat(result.name()).isEqualTo("新宿店");
+    assertThat(result.address()).isEqualTo("東京都新宿区");
+    assertThat(result.status()).isEqualTo(OrganizationStatus.ACTIVE);
+  }
+
+  @Test
+  void getsActiveBranchForMemberAssignedToIt() {
+    Tenant tenant = createTenant("A会社");
+    User member = createUser("member@example.com");
+    TenantMembership membership = createMembership(tenant, member, TenantRole.MEMBER);
+
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+    Long branchId = branch.getId();
+
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), branchId, membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    flushAndClear();
+
+    BranchResponse result = branchService.get(member.getId(), tenant.getId(), branchId);
+
+    assertThat(result.id()).isEqualTo(branchId.toString());
+    assertThat(result.name()).isEqualTo("渋谷店");
+    assertThat(result.address()).isNull();
+    assertThat(result.status()).isEqualTo(OrganizationStatus.ACTIVE);
+  }
+
+  @Test
+  void rejectsBranchDetailWhenMemberIsNotAssignedToRequestedBranch() {
+    Tenant tenant = createTenant("A会社");
+    User member = createUser("member@example.com");
+    TenantMembership membership = createMembership(tenant, member, TenantRole.MEMBER);
+
+    Branch assigned = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Branch requested = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(), assigned.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    flushAndClear();
+
+    assertThatThrownBy(() -> branchService.get(member.getId(), tenant.getId(), requested.getId()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
+  }
+
+  @Test
+  void rejectsBranchDetailForBranchInAnotherTenant() {
+    Tenant tenantA = createTenant("A会社");
+    Tenant tenantB = createTenant("B会社");
+    User admin = createUser("admin@example.com");
+    createMembership(tenantA, admin, TenantRole.HQ_ADMIN);
+
+    Branch branchB = branchRepository.save(Branch.create(tenantB.getId(), "横浜店", null));
+
+    flushAndClear();
+
+    assertThatThrownBy(() -> branchService.get(admin.getId(), tenantA.getId(), branchB.getId()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.NOT_FOUND));
+  }
+
   private Tenant createTenant(String name) {
     return tenantRepository.save(Tenant.create(name));
   }
