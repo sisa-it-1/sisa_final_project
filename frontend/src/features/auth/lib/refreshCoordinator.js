@@ -89,20 +89,30 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     return session
   }
 
+  function dispatchLogin({ method, input }, transaction) {
+    if (method === "local") return api.login(input, undefined, transaction.beforePost)
+    if (method === "google") {
+      // Future challenge ownership checks belong here under the lock and
+      // again immediately before transaction.beforePost, after CSRF.
+      return api.googleLogin(input, undefined, transaction.beforePost)
+    }
+    throw new ApiError("validation")
+  }
+
   async function verify(flight, transaction) {
-    const { generation: expected, signal, credentials } = flight
+    const { generation: expected, signal, login } = flight
     check(expected)
     flight.started = true
-    if (credentials) flight.target = control.capture()
-    const current = credentials ? null : getUser()
+    if (login) flight.target = control.capture()
+    const current = login ? null : getUser()
     const previous = current === null ? null : profile(current)
-    if (!credentials && !previous && tokens.getAccessToken()) throw new ApiError("authentication")
+    if (!login && !previous && tokens.getAccessToken()) throw new ApiError("authentication")
 
-    const { candidate, user } = credentials
-      ? await api.login(credentials, undefined, transaction.beforePost)
+    const { candidate, user } = login
+      ? await dispatchLogin(login, transaction)
       : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
     transaction?.received()
-    if (credentials) flight.accepted = true
+    if (login) flight.accepted = true
     check(expected)
     if (signal.aborted) throw new ApiError("cancelled")
     store.requireAccessToken(candidate)
@@ -113,19 +123,19 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
       me = profile(await api.getMe(candidate, signal))
     } catch (error) {
       const failure = normalizeApiError(error)
-      if (!credentials || failure.kind === "cancelled") throw failure
+      if (!login || failure.kind === "cancelled") throw failure
       const { status, code, retryAfterSeconds } = failure
       throw new ApiError("confirmation", { status, code, retryAfterSeconds })
     }
     check(expected)
     if (!sameIdentity(refreshed, me) || (previous && !sameIdentity(previous, me)) ||
-      (credentials && strip(me.email).toLowerCase() !== strip(credentials.email).toLowerCase())) {
+      (login?.method === "local" && strip(me.email).toLowerCase() !== strip(login.input.email).toLowerCase())) {
       throw new ApiError("invalidResponse")
     }
     store.requireAccessToken(candidate)
     return () => {
       if (signal.aborted) throw new ApiError("cancelled")
-      return commit(expected, candidate, me, Boolean(credentials))
+      return commit(expected, candidate, me, Boolean(login))
     }
   }
 
@@ -134,9 +144,10 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     try {
       check(expected)
       if (control) {
-        return await control.run(flight.credentials ? "login" : "refresh", flight.signal,
+        return await control.run(flight.login ? "login" : "refresh", flight.signal,
           transaction => verify(flight, transaction),
-          () => { if (expected === generation) invalidate(expected) })
+          () => { if (expected === generation) invalidate(expected) },
+          flight.target, flight.login?.method)
       }
       const finish = await verify(flight)
       return finish()
@@ -144,14 +155,15 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
       if (!control) invalidate(expected)
       throw normalizeApiError(error)
     } finally {
+      flight.login = null
       if (active === flight) active = null
     }
   }
 
-  function start(expected, credentials, signal) {
+  function start(expected, login, signal) {
     const controller = new AbortController()
     const flight = {
-      generation: expected, credentials, controller, waiters: 0, started: false,
+      generation: expected, login, controller, waiters: 0, started: false,
       target: control?.capture(),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     }
@@ -160,11 +172,15 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     return flight
   }
 
-  async function login({ email, password }, signal) {
+  async function login(credentials, signal, method = "local") {
+    if (method !== "local" && method !== "google") throw new ApiError("validation")
+    const input = method === "local"
+      ? { email: credentials?.email, password: credentials?.password }
+      : { credential: credentials?.credential }
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (ending || active || csrf) throw new ApiError("busy")
     const expected = generation
-    const session = await start(expected, { email, password }, signal).promise
+    const session = await start(expected, { method, input }, signal).promise
     check(expected + 1)
     return session
   }
@@ -173,7 +189,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     if (signal?.aborted) throw new ApiError("cancelled")
     check(expected)
     if (blocked) throw new ApiError("authentication")
-    if (csrf || active?.credentials) throw new ApiError("busy")
+    if (csrf || active?.login) throw new ApiError("busy")
     const flight = active?.generation === expected ? active : start(expected)
     flight.waiters++
 
@@ -260,7 +276,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
 
     // Pin the target before abort listeners, cache removal or another tab can reenter.
     const prior = active ?? csrf
-    const pendingLogin = !sessionTarget && active?.credentials ? active : null
+    const pendingLogin = !sessionTarget && active?.login ? active : null
     const target = sessionTarget ?? active.target
     // Pin the intent even if cancellation prevents creation of a logout record.
     logoutAttempt = { epoch: target?.epoch, targetOperation: target?.operation }

@@ -75,8 +75,17 @@ SDK は明示的な要求時だけ読み込みます。通信待ちを 10 秒に
 挿入前の失敗や自分で追加したスクリプトの通信エラー後は再要求できます。
 タイムアウト後は遅れて利用可能になった API のみ再利用し、利用できなければページの再読み込みが必要です。
 
-Commit 2 で Challenge と Login の内部 API クライアントを追加しました。
-認証状態管理や画面には未接続です。実ブラウザー・実アカウントでの検証は行っていません。
+Commit 2 で Challenge と Login の内部 API クライアントを追加し、Commit 3 で
+`signInWithGoogle({ credential }, signal)` を既存の [Auth Owner](src/features/auth/lib/authOwner.js) に統合しました。
+ローカルログインと同じ Web Lock の中で、LoginResponse のアプリ用トークン候補を使って Me を確認します。
+Google ID Token の内容は解釈せず、保存や業務 API への転用もしません。認証後の更新とログアウトは共通です。
+
+送信後は認証方式ごとに HTTP ステータスとエラーコードを照合します。セッション発行前の拒否が
+確認できた場合は `blocked` となり、改めてログインできます。Google では新しい Challenge と credential が必要です。
+応答消失や発行結果が不明な障害では `uncertain` が再読み込み後も残り、自動更新と両方式のログインを停止します。
+
+Challenge の発行・期限・タブ間の所有権を管理する処理、GIS の初期化、Google ログイン画面は未実装です。
+画面からは利用できず、実ブラウザー・実アカウントでの認証は未検証です。
 
 ### API プロキシ
 
@@ -580,7 +589,7 @@ Context にトークンや制御 ID は含めません。
 1. **ログイン** — [Coordinator](src/features/auth/lib/refreshCoordinator.js) が排他ロック内で新しい epoch の
    `pending` を記録し、CSRF → Login → Me の順に実行します。通信開始時刻と正の `expiresIn` から期限を算出し、
    Bearer 形式と期限を検査します。候補を使うのは認証内部のクエリなし GET Me です。両応答が ACTIVE、
-   利用者 ID と正規化メールが一致し、入力メールとも一致することを確認します。期限を再確認し、
+   利用者 ID と正規化メールが一致することを確認します。ローカルログインでは入力メールとの一致も必要です。期限を再確認し、
    `ready` の書き込みと読み戻し後に[メモリ](src/features/auth/lib/accessToken.js)へ確定し、Me の情報を公開します。
 2. **復元** — [Owner](src/features/auth/lib/authOwner.js) が許可オリジン、ブラウザー機能、制御記録を確認します。
    Login・Refresh の `ready` または `pending` ならロックを待ち、再読で許可された場合だけ CSRF → Refresh → Me を実行します。

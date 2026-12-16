@@ -2,6 +2,7 @@ import { ApiError, normalizeApiError } from "../../../api/errors.js"
 import { getApiErrorKey } from "../../../api/errorMessages.js"
 import { createProtectedClient } from "../../../api/protectedClient.js"
 import * as store from "./accessToken.js"
+import { getGoogleAuthConfig } from "./googleAuthConfig.js"
 import { createCoordinatedAuth } from "./refreshCoordinator.js"
 
 const anonymous = { status: "anonymous", user: null, expired: false }
@@ -24,7 +25,7 @@ function renewalTime(expiresAt, now) {
   return Math.max(now + 5000, expiresAt - lead)
 }
 
-export function createAuthOwner(queryClient, { origin, browser = globalThis, tokens = store }) {
+export function createAuthOwner(queryClient, { origin, browser = globalThis, tokens = store, env }) {
   const listeners = new Set()
   let snapshot = { ...anonymous, status: "initializing" }
   let session = null
@@ -254,16 +255,20 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function requireGuest(signal) {
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (!coordinator || snapshot.status === "unavailable") throw new ApiError("authentication")
-    if (signingOut || snapshot.status !== "anonymous" || coordinator.active) throw new ApiError("busy")
+    if (signingOut || snapshot.status !== "anonymous" || coordinator.active || coordinator.csrfActive) {
+      throw new ApiError("busy")
+    }
   }
 
-  async function signIn(credentials, signal) {
+  async function executeLogin(method, credentials, signal) {
     requireGuest(signal)
+    if (method === "google" && !getGoogleAuthConfig({ browser, env })) throw new ApiError("authentication")
     const pending = { ...anonymous, status: "authenticating" }
     const controller = new AbortController()
     const login = coordinator.login(
       credentials,
       signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+      method,
     )
     try {
       publish(pending, { propagate: true })
@@ -349,7 +354,8 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       return () => listeners.delete(listener)
     },
     actions: {
-      signIn,
+      signIn: (credentials, signal) => executeLogin("local", credentials, signal),
+      signInWithGoogle: (input, signal) => executeLogin("google", input, signal),
       signOut,
       signup: guestOperation("signup"),
       verifyEmail: guestOperation("verifyEmail"),

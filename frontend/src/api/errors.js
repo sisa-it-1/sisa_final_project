@@ -1,5 +1,13 @@
 import axios from "axios"
 
+// Axios may parse JSON-looking text even on a non-JSON response. Retain
+// evidence for session settlement without keeping the request or body.
+const googleLoginResponses = new WeakSet()
+
+export function isGoogleLoginResponse(error) {
+  return googleLoginResponses.has(error)
+}
+
 export class ApiError extends Error {
   constructor(kind, { status = null, code = null, fieldErrors = [], retryAfterSeconds = null } = {}) {
     super(`API request failed (${kind})`)
@@ -52,14 +60,22 @@ export function normalizeApiError(error) {
       ? data.code
       : null
     const kind = httpKind(status, code)
-    return new ApiError(kind, {
+    const googleLogin = error.config?.url === "/auth/google/login"
+    const fields = kind === "validation" ? validationFields(data?.errors) : []
+    const failure = new ApiError(kind, {
       status,
       code,
-      fieldErrors: kind === "validation" ? validationFields(data?.errors) : [],
+      fieldErrors: googleLogin ? fields.filter(({ field }) => field === "credential") : fields,
       retryAfterSeconds: status === 429
         ? retryDelay(headers?.["retry-after"] ?? headers?.["Retry-After"])
         : null,
     })
+    if (googleLogin && error.config.method === "post" && code &&
+      /^application\/(?:problem\+)?json(?:;|$)/i.test(headers?.["content-type"]) &&
+      (data.status === undefined || data.status === status)) {
+      googleLoginResponses.add(failure)
+    }
+    return failure
   }
 
   if (error.code === "ERR_CANCELED") return new ApiError("cancelled")
