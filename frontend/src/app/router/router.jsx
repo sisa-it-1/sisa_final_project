@@ -6,6 +6,7 @@ import AccountPage from "@/pages/AccountPage"
 import BoardListPage from "@/pages/community/BoardListPage"
 import PostCreatePage from "@/pages/community/PostCreatePage"
 import PostDetailPage from "@/pages/community/PostDetailPage"
+import PostEditPage from "@/pages/community/PostEditPage"
 import PostListPage from "@/pages/community/PostListPage"
 import HomePage from "@/pages/HomePage"
 import LoginPage from "@/pages/LoginPage"
@@ -14,8 +15,6 @@ import VerifyEmailPage from "@/pages/VerifyEmailPage"
 import NotFoundPage from "@/pages/NotFoundPage"
 import { GuestRoute } from "./GuestRoute"
 import { ProtectedRoute } from "./ProtectedRoute"
-
-
 
 const navigation = [
   { to: "/app", labelKey: "account.title", icon: UserRound, end: true },
@@ -49,6 +48,7 @@ export const router = createBrowserRouter([
           { path: "community/boards/:boardId", Component: PostListPage },
           { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
           { path: "community/posts/:postId", Component: PostDetailPage },
+          { path: "community/posts/:postId/edit", Component: PostEditPage },
         ],
       },
     ],

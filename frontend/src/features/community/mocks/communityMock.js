@@ -93,3 +93,21 @@ export async function fetchMockPost(postId, mode) {
   if (!post) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
   return post
 }
+
+
+// 投稿の修正（仮）。古い version なら 409、他人の投稿なら 403（バックエンドの PostService と同じ）
+export async function updateMockPost(postId, values, userId, mode) {
+  await wait(mode)
+  const post = posts.find(item => item.id === postId)
+  if (!post) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  if (post.author.id !== userId) throw new ApiError("http", { status: 403, code: "COM_FORBIDDEN" })
+  // 確認用：タイトルに「[409]」を入れると、他の人が先に修正した場合と同じ 409 を返す
+  if (values.title.includes("[409]") || post.version !== values.version) {
+    throw new ApiError("http", { status: 409, code: "COM_STATE_CONFLICT" })
+  }
+  post.title = values.title
+  post.content = values.content
+  post.version += 1
+  post.updatedAt = new Date().toISOString()
+  return post
+}

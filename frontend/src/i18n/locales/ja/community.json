@@ -22,6 +22,7 @@
     },
     "postForm": {
       "createTitle": "投稿の作成",
+      "editTitle": "投稿の編集",
       "title": "タイトル",
       "content": "本文",
       "save": "保存する",
