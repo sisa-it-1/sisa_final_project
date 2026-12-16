@@ -79,4 +79,22 @@ public interface BranchMembershipRepository extends JpaRepository<BranchMembersh
       @Param("tenantId") Long tenantId,
       @Param("membershipId") Long membershipId,
       Pageable pageable);
+
+  @Query(
+      """
+      SELECT bm
+      FROM BranchMembership bm, Branch b
+      WHERE bm.tenantId = :tenantId
+        AND bm.tenantMembershipId IN :membershipIds
+        AND bm.tenantId = b.tenantId
+        AND bm.branchId = b.id
+        AND bm.status = com.sisa.domain.organization.entity.MembershipStatus.ACTIVE
+        AND b.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
+        AND (:branchId IS NULL OR bm.branchId = :branchId)
+      ORDER BY bm.branchId ASC
+      """)
+  List<BranchMembership> findVisibleAssignments(
+      @Param("tenantId") Long tenantId,
+      @Param("membershipIds") List<Long> membershipIds,
+      @Param("branchId") Long branchId);
 }
