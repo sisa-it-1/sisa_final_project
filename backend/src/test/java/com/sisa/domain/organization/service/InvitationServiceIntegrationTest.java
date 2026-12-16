@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import com.sisa.domain.organization.dto.response.InvitationAcceptanceResponse;
 import com.sisa.domain.organization.dto.response.InvitationResponse;
 import com.sisa.domain.organization.dto.response.InvitationSummary;
 import com.sisa.domain.organization.entity.Branch;
@@ -11,6 +12,7 @@ import com.sisa.domain.organization.entity.BranchMembership;
 import com.sisa.domain.organization.entity.BranchRole;
 import com.sisa.domain.organization.entity.Invitation;
 import com.sisa.domain.organization.entity.InvitationStatus;
+import com.sisa.domain.organization.entity.MembershipStatus;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
@@ -62,6 +64,7 @@ class InvitationServiceIntegrationTest {
   private static final LocalDateTime JOINED_AT = LocalDateTime.of(2026, 12, 16, 9, 0);
 
   @Autowired private InvitationService invitationService;
+  @Autowired private MembershipService membershipService;
   @Autowired private TenantRepository tenantRepository;
   @Autowired private BranchRepository branchRepository;
   @Autowired private UserRepository userRepository;
@@ -400,6 +403,370 @@ class InvitationServiceIntegrationTest {
                 InvitationStatus.PENDING,
                 true,
                 expiredAt.toInstant(ZoneOffset.UTC)));
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void rollsBackCompanyReactivationWhenExistingBranchRoleConflicts() {
+    String suffix = UUID.randomUUID().toString();
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社-" + suffix));
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    User admin = createUser("admin-" + suffix + "@example.com");
+    User invitee = createUser("invitee-" + suffix + "@example.com");
+    try {
+      createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+      TenantMembership membership = createMembership(tenant, invitee, TenantRole.MEMBER);
+      BranchMembership managerAssignment =
+          branchMembershipRepository.save(
+              BranchMembership.assign(
+                  tenant.getId(),
+                  branch.getId(),
+                  membership.getId(),
+                  BranchRole.MANAGER,
+                  JOINED_AT));
+      membershipService.updateTenantMembership(
+          admin.getId(), tenant.getId(), membership.getId(), null, MembershipStatus.INACTIVE);
+      InvitationResponse issued =
+          invitationService.issue(
+              admin.getId(),
+              tenant.getId(),
+              invitee.getEmail(),
+              TenantRole.MEMBER,
+              branch.getId(),
+              BranchRole.STAFF);
+      String token = issued.inviteUrl().substring("/invite#token=".length());
+
+      assertThatThrownBy(() -> invitationService.accept(invitee.getId(), token))
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              exception ->
+                  assertThat(exception.getErrorCode())
+                      .isEqualTo(OrganizationErrorCode.MEMBERSHIP_CONFLICT));
+
+      assertThat(tenantMembershipRepository.findById(membership.getId()).orElseThrow().getStatus())
+          .isEqualTo(MembershipStatus.INACTIVE);
+      BranchMembership assignment =
+          branchMembershipRepository.findById(managerAssignment.getId()).orElseThrow();
+      assertThat(assignment.getRole()).isEqualTo(BranchRole.MANAGER);
+      assertThat(assignment.getStatus()).isEqualTo(MembershipStatus.INACTIVE);
+      assertThat(invitationRepository.findById(Long.valueOf(issued.id())).orElseThrow().getStatus())
+          .isEqualTo(InvitationStatus.PENDING);
+    } finally {
+      jdbcTemplate.update("DELETE FROM invitations WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM branch_memberships WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM tenant_memberships WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM branches WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM users WHERE id IN (?, ?)", admin.getId(), invitee.getId());
+    }
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void onlyAcceptanceOrRevocationCanSucceedForSameInvitation() throws Exception {
+    String suffix = UUID.randomUUID().toString();
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社-" + suffix));
+    User admin = createUser("admin-" + suffix + "@example.com");
+    User invitee = createUser("invitee-" + suffix + "@example.com");
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+      InvitationResponse issued =
+          invitationService.issue(
+              admin.getId(), tenant.getId(), invitee.getEmail(), TenantRole.HQ_ADMIN, null, null);
+      Long invitationId = Long.valueOf(issued.id());
+      String token = issued.inviteUrl().substring("/invite#token=".length());
+      Future<Boolean> accept =
+          executor.submit(
+              () -> {
+                ready.countDown();
+                start.await();
+                try {
+                  invitationService.accept(invitee.getId(), token);
+                  return true;
+                } catch (BusinessException exception) {
+                  assertThat(exception.getErrorCode())
+                      .isEqualTo(OrganizationErrorCode.INVITATION_INVALID);
+                  return false;
+                }
+              });
+      Future<Boolean> revoke =
+          executor.submit(
+              () -> {
+                ready.countDown();
+                start.await();
+                try {
+                  invitationService.revoke(admin.getId(), tenant.getId(), invitationId);
+                  return true;
+                } catch (BusinessException exception) {
+                  assertThat(exception.getErrorCode())
+                      .isEqualTo(OrganizationErrorCode.STATE_CONFLICT);
+                  return false;
+                }
+              });
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+
+      boolean accepted = accept.get(30, TimeUnit.SECONDS);
+      assertThat(revoke.get(30, TimeUnit.SECONDS)).isEqualTo(!accepted);
+      assertThat(invitationRepository.findById(invitationId).orElseThrow().getStatus())
+          .isEqualTo(accepted ? InvitationStatus.ACCEPTED : InvitationStatus.REVOKED);
+      assertThat(
+              tenantMembershipRepository
+                  .findByTenantIdAndUserId(tenant.getId(), invitee.getId())
+                  .isPresent())
+          .isEqualTo(accepted);
+    } finally {
+      start.countDown();
+      executor.shutdownNow();
+      if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("Invitation tasks did not terminate");
+      }
+      jdbcTemplate.update("DELETE FROM invitations WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM tenant_memberships WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM users WHERE id IN (?, ?)", admin.getId(), invitee.getId());
+    }
+  }
+
+  @Test
+  void deactivatesCompanyAndBranchMembershipsAndRejoinsThroughInvitation() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Tenant otherTenant = tenantRepository.save(Tenant.create("B会社"));
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    Branch other = branchRepository.save(Branch.create(tenant.getId(), "渋谷店", null));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    User invitee = createUser("invitee@example.com");
+    TenantMembership membership = createMembership(tenant, invitee, TenantRole.MEMBER);
+    TenantMembership otherMembership = createMembership(otherTenant, invitee, TenantRole.MEMBER);
+    BranchMembership assignment =
+        branchMembershipRepository.save(
+            BranchMembership.assign(
+                tenant.getId(), branch.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+    BranchMembership otherAssignment =
+        branchMembershipRepository.save(
+            BranchMembership.assign(
+                tenant.getId(), other.getId(), membership.getId(), BranchRole.STAFF, JOINED_AT));
+
+    membershipService.updateTenantMembership(
+        admin.getId(), tenant.getId(), membership.getId(), null, MembershipStatus.INACTIVE);
+    entityManager.flush();
+    entityManager.clear();
+    assertThat(
+            tenantMembershipRepository.findById(otherMembership.getId()).orElseThrow().getStatus())
+        .isEqualTo(MembershipStatus.ACTIVE);
+    assertThat(tenantMembershipRepository.findById(membership.getId()).orElseThrow().getEndedAt())
+        .isNotNull();
+    assertThat(
+            branchMembershipRepository.findById(assignment.getId()).orElseThrow().getUnassignedAt())
+        .isNotNull();
+    assertThat(
+            branchMembershipRepository.findById(otherAssignment.getId()).orElseThrow().getStatus())
+        .isEqualTo(MembershipStatus.INACTIVE);
+
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(),
+            tenant.getId(),
+            invitee.getEmail(),
+            TenantRole.MEMBER,
+            branch.getId(),
+            BranchRole.STAFF);
+    String token = issued.inviteUrl().substring("/invite#token=".length());
+    var result = invitationService.accept(invitee.getId(), token);
+
+    assertThat(reloadInvitation(issued).getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+    assertThat(result.membershipId()).isEqualTo(membership.getId().toString());
+    TenantMembership rejoined =
+        tenantMembershipRepository.findById(membership.getId()).orElseThrow();
+    assertThat(rejoined.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+    assertThat(rejoined.getJoinedAt()).isEqualTo(JOINED_AT);
+    assertThat(branchMembershipRepository.findById(assignment.getId()).orElseThrow().getStatus())
+        .isEqualTo(MembershipStatus.ACTIVE);
+    assertThat(
+            branchMembershipRepository.findById(otherAssignment.getId()).orElseThrow().getStatus())
+        .isEqualTo(MembershipStatus.INACTIVE);
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void concurrentSelfDemotionsLeaveOneActiveHqAdmin() throws Exception {
+    String suffix = UUID.randomUUID().toString();
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社-" + suffix));
+    User firstAdmin = createUser("first-" + suffix + "@example.com");
+    User secondAdmin = createUser("second-" + suffix + "@example.com");
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      TenantMembership first = createMembership(tenant, firstAdmin, TenantRole.HQ_ADMIN);
+      TenantMembership second = createMembership(tenant, secondAdmin, TenantRole.HQ_ADMIN);
+      Future<Boolean> firstResult = executor.submit(() -> demoteConcurrently(first, ready, start));
+      Future<Boolean> secondResult =
+          executor.submit(() -> demoteConcurrently(second, ready, start));
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+
+      assertThat(
+              List.of(
+                  firstResult.get(30, TimeUnit.SECONDS), secondResult.get(30, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+      assertThat(
+              tenantMembershipRepository.countByTenantIdAndStatusAndRole(
+                  tenant.getId(), MembershipStatus.ACTIVE, TenantRole.HQ_ADMIN))
+          .isEqualTo(1L);
+    } finally {
+      start.countDown();
+      executor.shutdownNow();
+      if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("Membership tasks did not terminate");
+      }
+      jdbcTemplate.update("DELETE FROM tenant_memberships WHERE tenant_id = ?", tenant.getId());
+      jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenant.getId());
+      jdbcTemplate.update(
+          "DELETE FROM users WHERE id IN (?, ?)", firstAdmin.getId(), secondAdmin.getId());
+    }
+  }
+
+  private boolean demoteConcurrently(
+      TenantMembership member, CountDownLatch ready, CountDownLatch start)
+      throws InterruptedException {
+    ready.countDown();
+    start.await();
+    try {
+      membershipService.updateTenantMembership(
+          member.getUserId(), member.getTenantId(), member.getId(), TenantRole.MEMBER, null);
+      return true;
+    } catch (BusinessException exception) {
+      assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.MEMBERSHIP_CONFLICT);
+      return false;
+    }
+  }
+
+  @Test
+  void preventsRemovingLastActiveHqAdmin() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    User admin = createUser("admin@example.com");
+    TenantMembership membership = createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+
+    assertThatThrownBy(
+            () ->
+                membershipService.updateTenantMembership(
+                    admin.getId(), tenant.getId(), membership.getId(), TenantRole.MEMBER, null))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_CONFLICT));
+    assertThat(membership.getRole()).isEqualTo(TenantRole.HQ_ADMIN);
+    assertThat(membership.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+  }
+
+  @Test
+  void putsBranchMembershipIdempotentlyAndRejectsManagerPromotionByManager() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    User manager = createUser("manager@example.com");
+    TenantMembership managerMembership = createMembership(tenant, manager, TenantRole.MEMBER);
+    branchMembershipRepository.save(
+        BranchMembership.assign(
+            tenant.getId(),
+            branch.getId(),
+            managerMembership.getId(),
+            BranchRole.MANAGER,
+            JOINED_AT));
+    User staff = createUser("staff@example.com");
+    TenantMembership target = createMembership(tenant, staff, TenantRole.MEMBER);
+
+    membershipService.putBranchMembership(
+        manager.getId(),
+        tenant.getId(),
+        target.getId(),
+        branch.getId(),
+        BranchRole.STAFF,
+        MembershipStatus.ACTIVE);
+    entityManager.flush();
+    entityManager.clear();
+    BranchMembership original =
+        branchMembershipRepository
+            .findByTenantIdAndBranchIdAndTenantMembershipId(
+                tenant.getId(), branch.getId(), target.getId())
+            .orElseThrow();
+    membershipService.putBranchMembership(
+        manager.getId(),
+        tenant.getId(),
+        target.getId(),
+        branch.getId(),
+        BranchRole.STAFF,
+        MembershipStatus.ACTIVE);
+    entityManager.flush();
+    entityManager.clear();
+    assertThat(branchMembershipRepository.findById(original.getId()).orElseThrow().getAssignedAt())
+        .isEqualTo(original.getAssignedAt());
+    assertThatThrownBy(
+            () ->
+                membershipService.putBranchMembership(
+                    manager.getId(),
+                    tenant.getId(),
+                    target.getId(),
+                    branch.getId(),
+                    BranchRole.MANAGER,
+                    MembershipStatus.ACTIVE))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN));
+  }
+
+  @Test
+  void acceptsValidStaffInvitationAndCreatesBothMemberships() {
+    Tenant tenant = tenantRepository.save(Tenant.create("A会社"));
+    Branch branch = branchRepository.save(Branch.create(tenant.getId(), "新宿店", null));
+    User admin = createUser("admin@example.com");
+    createMembership(tenant, admin, TenantRole.HQ_ADMIN);
+    User invitee = createUser("invitee@example.com");
+    InvitationResponse issued =
+        invitationService.issue(
+            admin.getId(),
+            tenant.getId(),
+            invitee.getEmail(),
+            TenantRole.MEMBER,
+            branch.getId(),
+            BranchRole.STAFF);
+    String token = issued.inviteUrl().substring("/invite#token=".length());
+    entityManager.flush();
+    entityManager.clear();
+
+    InvitationAcceptanceResponse result = invitationService.accept(invitee.getId(), token);
+
+    Invitation accepted = reloadInvitation(issued);
+    TenantMembership membership =
+        tenantMembershipRepository
+            .findByTenantIdAndUserId(tenant.getId(), invitee.getId())
+            .orElseThrow();
+    BranchMembership assignment =
+        branchMembershipRepository
+            .findByTenantIdAndBranchIdAndTenantMembershipId(
+                tenant.getId(), branch.getId(), membership.getId())
+            .orElseThrow();
+
+    assertThat(membership.getRole()).isEqualTo(TenantRole.MEMBER);
+    assertThat(membership.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+    assertThat(assignment.getRole()).isEqualTo(BranchRole.STAFF);
+    assertThat(assignment.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+    assertThat(accepted.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+    assertThat(accepted.getAcceptedBy()).isEqualTo(invitee.getId());
+    assertThat(accepted.getAcceptedAt()).isNotNull();
+    assertThat(result)
+        .isEqualTo(
+            new InvitationAcceptanceResponse(
+                tenant.getId().toString(),
+                membership.getId().toString(),
+                branch.getId().toString(),
+                InvitationStatus.ACCEPTED));
   }
 
   @Test

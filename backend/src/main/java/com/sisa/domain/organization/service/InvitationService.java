@@ -2,8 +2,10 @@ package com.sisa.domain.organization.service;
 
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.dto.response.InvitationAcceptanceResponse;
 import com.sisa.domain.organization.dto.response.InvitationResponse;
 import com.sisa.domain.organization.dto.response.InvitationSummary;
+import com.sisa.domain.organization.entity.BranchMembership;
 import com.sisa.domain.organization.entity.BranchRole;
 import com.sisa.domain.organization.entity.Invitation;
 import com.sisa.domain.organization.entity.InvitationStatus;
@@ -17,6 +19,7 @@ import com.sisa.domain.organization.repository.InvitationRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.user.entity.User;
+import com.sisa.domain.user.repository.UserRepository;
 import com.sisa.global.error.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -49,6 +52,7 @@ public class InvitationService {
   private final TenantMembershipRepository tenantMembershipRepository;
   private final TenantRepository tenantRepository;
   private final InvitationRepository invitationRepository;
+  private final UserRepository userRepository;
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public InvitationResponse issue(
@@ -168,6 +172,93 @@ public class InvitationService {
       throw new BusinessException(OrganizationErrorCode.STATE_CONFLICT);
     }
     invitation.revoke();
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public InvitationAcceptanceResponse accept(Long userId, String token) {
+    if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) {
+      throw new BusinessException(OrganizationErrorCode.INVITATION_INVALID);
+    }
+    if (userId == null) {
+      throw new BusinessException(OrganizationErrorCode.INVITATION_FORBIDDEN);
+    }
+    User invitee =
+        userRepository
+            .findByIdForUpdate(userId)
+            .filter(User::isActive)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.INVITATION_FORBIDDEN));
+
+    String tokenHash = hashToken(token);
+    Long tenantId =
+        invitationRepository
+            .findTenantIdByTokenHash(tokenHash)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.INVITATION_INVALID));
+    tenantRepository
+        .findForUpdate(tenantId)
+        .filter(tenant -> tenant.getStatus() == OrganizationStatus.ACTIVE)
+        .orElseThrow(() -> new BusinessException(OrganizationErrorCode.INVITATION_INVALID));
+    Invitation invitation =
+        invitationRepository
+            .findByTokenHashForUpdate(tokenHash)
+            .orElseThrow(() -> new BusinessException(OrganizationErrorCode.INVITATION_INVALID));
+
+    LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+    if (invitation.getStatus() != InvitationStatus.PENDING || invitation.isExpired(now)) {
+      throw new BusinessException(OrganizationErrorCode.INVITATION_INVALID);
+    }
+    if (!invitation.getEmail().equals(invitee.getEmail())) {
+      throw new BusinessException(OrganizationErrorCode.INVITATION_FORBIDDEN);
+    }
+    try {
+      membershipAccess.requireTenant(invitation.getInvitedBy(), tenantId);
+      requireIssuePermission(
+          invitation.getInvitedBy(),
+          tenantId,
+          invitation.getTenantRole(),
+          invitation.getBranchId(),
+          invitation.getBranchRole());
+    } catch (BusinessException exception) {
+      throw new BusinessException(OrganizationErrorCode.INVITATION_FORBIDDEN);
+    }
+    TenantMembership membership =
+        tenantMembershipRepository
+            .findByTenantIdAndUserId(tenantId, userId)
+            .map(
+                existing -> {
+                  if (existing.getStatus() == MembershipStatus.ACTIVE
+                      || existing.getRole() != invitation.getTenantRole()) {
+                    throw new BusinessException(OrganizationErrorCode.MEMBERSHIP_CONFLICT);
+                  }
+                  existing.reactivate();
+                  return existing;
+                })
+            .orElseGet(
+                () ->
+                    tenantMembershipRepository.saveAndFlush(
+                        TenantMembership.join(tenantId, userId, invitation.getTenantRole(), now)));
+    Long branchId = invitation.getBranchId();
+    if (branchId != null) {
+      var assignment =
+          branchMembershipRepository.findByTenantIdAndBranchIdAndTenantMembershipId(
+              tenantId, branchId, membership.getId());
+      if (assignment.isPresent()) {
+        BranchMembership existing = assignment.get();
+        if (existing.getRole() != invitation.getBranchRole()) {
+          throw new BusinessException(OrganizationErrorCode.MEMBERSHIP_CONFLICT);
+        }
+        existing.reactivate(now);
+      } else {
+        branchMembershipRepository.save(
+            BranchMembership.assign(
+                tenantId, branchId, membership.getId(), invitation.getBranchRole(), now));
+      }
+    }
+    invitation.accept(userId, now);
+    return new InvitationAcceptanceResponse(
+        tenantId.toString(),
+        membership.getId().toString(),
+        branchId == null ? null : branchId.toString(),
+        invitation.getStatus());
   }
 
   private TenantMembership requireActiveMembership(Long userId, Long tenantId) {
