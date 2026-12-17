@@ -50,6 +50,7 @@ export default function TenantForm({
             setError("root.server", {
               type: "server",
               message:
+                result.errorKey ??
                 tenantErrorKeys[result.reason] ??
                 "organization.tenants.form.failed",
             })
