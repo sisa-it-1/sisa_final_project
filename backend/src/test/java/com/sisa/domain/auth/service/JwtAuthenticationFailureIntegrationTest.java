@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -89,7 +91,14 @@ class JwtAuthenticationFailureIntegrationTest {
 
     assertThat(userId).isNotNull().isPositive();
 
-    String accessToken = jwtTokenProvider.issueAccessToken(userId).tokenValue();
+    String accessToken =
+        jwtTokenProvider
+            .issueAccessToken(
+                userId,
+                new AccessTokenContext(
+                    TenantContext.account(),
+                    UUID.fromString("550e8400-e29b-41d4-a716-446655440000")))
+            .tokenValue();
 
     // 正常な状態で認証できることを確認する。
     assertSuccessfulAuthentication(performMe(accessToken), userId, email);

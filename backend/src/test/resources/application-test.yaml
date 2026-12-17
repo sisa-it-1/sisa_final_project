@@ -79,6 +79,16 @@ app:
           max-requests: 10000
           window: 5m
 
+      google-challenge:
+        ip:
+          max-requests: 10000
+          window: 1m
+
+      google-login:
+        ip:
+          max-requests: 10000
+          window: 1m
+
       refresh:
         ip:
           max-requests: 10000

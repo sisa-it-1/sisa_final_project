@@ -2,8 +2,10 @@ package com.sisa.global.security;
 
 import com.sisa.domain.user.entity.UserStatus;
 import java.security.Principal;
+import org.springframework.security.access.AccessDeniedException;
 
-public record AuthenticatedUser(Long userId, String email, String displayName, UserStatus status)
+public record AuthenticatedUser(
+    Long userId, String email, String displayName, UserStatus status, TenantContext tenantContext)
     implements Principal {
 
   public AuthenticatedUser {
@@ -26,6 +28,44 @@ public record AuthenticatedUser(Long userId, String email, String displayName, U
     if (status != UserStatus.ACTIVE) {
 
       throw new IllegalArgumentException("Authenticated user must be active.");
+    }
+
+    if (tenantContext == null) {
+
+      throw new IllegalArgumentException("Tenant context must not be null.");
+    }
+  }
+
+  public AuthenticatedUser(Long userId, String email, String displayName, UserStatus status) {
+
+    this(userId, email, displayName, status, TenantContext.account());
+  }
+
+  public AuthScope scope() {
+
+    return tenantContext.scope();
+  }
+
+  public Long tenantId() {
+
+    return tenantContext.tenantId();
+  }
+
+  public Long requireTenantId() {
+
+    if (scope() != AuthScope.TENANT) {
+
+      throw new AccessDeniedException("TENANT scope is required.");
+    }
+
+    return tenantId();
+  }
+
+  public void requireAccountScope() {
+
+    if (scope() != AuthScope.ACCOUNT) {
+
+      throw new AccessDeniedException("ACCOUNT scope is required.");
     }
   }
 

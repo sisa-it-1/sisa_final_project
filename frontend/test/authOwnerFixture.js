@@ -42,6 +42,7 @@ function setup(t, initial = record, client = new QueryClient()) {
   const calls = []
   const locks = []
   let held = false
+  let tail = Promise.resolve()
   let channel
   const env = {
     get held() { return held },
@@ -73,14 +74,20 @@ function setup(t, initial = record, client = new QueryClient()) {
         assert.equal(name, "tsunagu-work.auth")
         assert.equal(mode, "exclusive")
         locks.push(name)
-        await env.beforeGrant?.()
-        signal.throwIfAborted()
-        assert.equal(held, false)
-        held = true
+        // Remote observers can queue an inspection behind a live holder.
+        const previous = tail
+        const released = Promise.withResolvers()
+        tail = released.promise
+        await previous
         try {
+          await env.beforeGrant?.()
+          signal.throwIfAborted()
+          assert.equal(held, false)
+          held = true
           return await work()
         } finally {
           held = false
+          released.resolve()
         }
       },
     } },
@@ -116,6 +123,7 @@ function setup(t, initial = record, client = new QueryClient()) {
     const reply = await env.replies[path]?.(request)
     if (reply) return reply
     if (path === "csrf") return Response.json(csrf)
+    if (path === "logout") return new Response(null, { status: 204 })
     if (path === "refresh" || path === "login") {
       return Response.json({ accessToken: "test.access.value", tokenType: "Bearer", expiresIn: env.expiresIn, user })
     }

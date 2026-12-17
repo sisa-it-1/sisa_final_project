@@ -1,5 +1,7 @@
 # Refresh Token更新API設計・実装ガイド
 
+> Issue #116対応：現行のv3 RefreshとTENANT所属再検証を記載する。第8章はIssue #85時点の計測結果であり、v3の計測結果ではない。
+
 - プロジェクト: Tsunagu-Work
 - 関連Issue: [#85](https://github.com/sisa-it-1/sisa_final_project/issues/85)
 - 前提: #56、#60、#62、#64、#67
@@ -9,9 +11,9 @@
 
 ## 1. 目的・対象範囲
 
-既存Localログインで発行されたOpaque Refresh Tokenを使用し、新しいJWT Access TokenとRefresh Token Cookieを発行する。Issue #67のv2 Family管理・Strict Rotation・Reuse Detectionを再利用する。新しいMySQLテーブル、Flyway Migration、ライブラリ、必須環境変数は追加しない。
+Local・Googleログインで発行されたOpaque Refresh Tokenを使用し、新しいJWT Access TokenとRefresh Cookieを発行する。Issue #116のv3 Family管理・Strict Rotation・Reuse Detectionを利用し、Scopeと会社コンテキストを維持する。新しいMySQLテーブル、Flyway Migration、ライブラリ、必須環境変数は追加しない。
 
-対象外: Logout API（#92で別途実装済み）、Access Token Blacklist、全端末失効、Google OAuth2 / OIDC、テナント・店舗認可、Frontend自動更新の実装、Redis Cluster、本番デプロイ。
+対象外: Logout API（#92で別途実装済み）、Access Token Blacklist、全端末失効、会社選択・切替・解除API、店舗・業務操作の認可、Frontend実装、Redis Cluster、本番デプロイ。
 
 ## 2. API仕様
 
@@ -24,7 +26,7 @@
 | CSRF | 必須。XSRF-TOKEN CookieとX-XSRF-TOKEN Header（CSRF取得APIのJSON token） |
 | Request Body | 不要 |
 | Refresh Token | `refresh_token` Cookieのみ。正規Base64 URL-safe、パディングなし43文字（32 bytes） |
-| 正常応答 | 200、accessToken、tokenType=Bearer、expiresIn、user |
+| 正常応答 | 200、accessToken、tokenType=Bearer、expiresIn、user、scope、tenantId |
 | Cache-Control | no-store |
 | Cookie | 新しいRefresh TokenをSet-Cookieで配送。HttpOnly、Secureデフォルトtrue、SameSite=Lax、Path=/api/auth、Domain未指定 |
 | IP制限 | 60回/1分。メール単位制限なし |
@@ -41,6 +43,7 @@ sequenceDiagram
     participant R as RefreshService
     participant D as Redis
     participant U as AuthenticatedUserService / MySQL
+    participant M as MembershipAccess
     participant J as JwtTokenProvider
     C->>S: POST /api/auth/refresh (Cookie + CSRF)
     S->>D: IP Rate Limiting
@@ -52,7 +55,11 @@ sequenceDiagram
     D-->>R: RotatedRefreshToken
     R->>U: load(userId)
     U-->>R: ACTIVEかつメール認証済みの会員
-    R->>J: issueAccessToken(userId)
+    opt TENANT Scope
+        R->>M: requireTenant(userId, tenantId)
+        M-->>R: 有効な会社所属
+    end
+    R->>J: issueAccessToken(userId, context)
     R->>R: Cookie生成・残存秒数計算
     R-->>A: RefreshResult
     A-->>C: 200 + JSON + Set-Cookie
@@ -60,23 +67,23 @@ sequenceDiagram
 
 `RefreshService.refresh` は `Propagation.NEVER` を使用する。既存DBトランザクション内での実行を拒否し、会員情報取得は `AuthenticatedUserService.load` のread-onlyトランザクションで行う。RedisとMySQLを単一の分散トランザクションとはしない。
 
-Rotation成功後に会員が見つからない、ACTIVEでない、メール認証されていない場合は401とし、新Tokenを使ってFamilyの失効を試みる。JWT・Cookie生成等の内部障害も失効を試み、500とする。失効の試行自体が失敗しても成功応答は返さない。Rotation結果が不明で新Tokenを取得できなかった場合は再試行せず失敗する。通信例外後のRedis状態が必ず未変更であるとは保証しない。
+Rotation成功後に会員が見つからない、ACTIVEでない、メール認証されていない場合は401とし、新Tokenを使ってFamilyの失効を試みる。TENANTでは `MembershipAccess.requireTenant` による所属再検証を行い、MEMBERSHIP_REQUIRED / NOT_FOUNDをAUTH_REFRESH_TOKEN_INVALID（401）に変換して同じ失効補償を試みる。ACCOUNTでは所属再検証を行わない。その他の内部障害は認証情報不正と区別し、Rotation後の内部障害として扱う。JWT・Cookie生成等の内部障害も失効を試み、500とする。失効の試行自体が失敗しても成功応答は返さない。Rotation結果が不明で新Tokenを取得できなかった場合は再試行せず失敗する。通信例外後のRedis状態が必ず未変更であるとは保証しない。
 
 ## 4. RedisデータとStrict Rotation
 
-| Key | Value（区切り文字 `|` の正規Record） |
+| Key | Value（区切り文字 `\|` の正規Record） |
 | --- | --- |
-| `auth:refresh-token:v2:{tokenHash}` | familyId / state / issuedAt / expiresAt |
-| `auth:refresh-family:v2:{familyId}` | userId / familyId / status / currentTokenHash / createdAt / expiresAt |
+| `auth:refresh-token:v3:{tokenHash}` | familyId / state / issuedAt / expiresAt |
+| `auth:refresh-family:v3:{familyId}` | userId / familyId / status / currentTokenHash / createdAt / expiresAt / scope / tenantId |
 | `auth:rate-limit:ip:refresh:{identifierHash}` | Fixed Windowのカウンター（HMAC-SHA256識別子） |
 
-Tokenの原文はRedis・MySQLに保存しない。Token KeyはSHA-256 Hashを利用する。初回ログイン時に独立したFamilyを作成し、デフォルト7日の絶対期限を定める。Rotation後も同一Familyと絶対期限を維持し、旧TokenはUSED、新TokenはACTIVEとなる。CookieのMax-Ageも残存期間に基づく。Redisの絶対期限はPEXPIRETIMEで検証する。
+Tokenの原文はRedis・MySQLに保存しない。Token KeyはSHA-256 Hashを利用する。初回ログイン時に独立したFamilyを作成し、デフォルト7日の絶対期限を定める。Rotation後も同一Family、絶対期限、scope、tenantIdを維持し、旧TokenはUSED、新TokenはACTIVEとなる。JWTのsidは同一Family ID、jtiは新規発行ごとに異なる。ACCOUNTのRedis tenantIdは `-`、TENANTは正規の正のLong文字列。CookieのMax-Ageも残存期間に基づく。Redisの絶対期限はPEXPIRETIMEで検証する。
 
 USED Tokenで更新するとReuse DetectionによってFamilyをREVOKEDにする。別のFamilyは影響を受けない。確認済みToken衝突だけ最大3回の発行試行の範囲で再試行する。通信タイムアウト・結果不明のRotationを自動再試行しない。Luaによる原子性は分散トランザクションや全障害時のロールバックを意味しない。
 
 同一Tokenによる並行更新では200と401が各1件となり得る。再利用検知後は200で配送された新しいRefresh Tokenも利用できない。Grace Periodは設けない。Family失効は既発行Access Tokenの即時失効ではない。保護APIは現在の会員状態を検証する。
 
-詳細: [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)。
+詳細: [Refresh Token Rotation設計・実装ガイド](refresh-token-rotation.md) の現行v3契約。v2 Refresh Tokenによる更新は401となる。
 
 ## 5. Rate Limiting・エラー処理
 
@@ -103,7 +110,9 @@ IP制限はCSRF検証とCookie検証より先に行う。成功・失敗を問�
 
 失敗時に新しいAccess Token・Refresh Cookieは返さない。遅延した失敗応答が別の成功応答で設定されたCookieを削除することを避けるため、既存Refresh Cookieを自動削除しない。Token原文を例外・ログ・toString・JSONへ不用意に出力しない。全ログ経路の機密保護を保証するものではない。
 
-## 6. Frontend連携方針（実装時の指針）
+## 6. Frontend連携方針（Backend契約に基づく指針）
+
+- scope・tenantIdはRefresh成功レスポンスから取得する。ACCOUNTではtenantIdはnull（省略なし）、TENANTでは正のLongの文字列（例: `"101"`）。Java内部はLong。userとMe APIの4フィールドは維持し、expiresInは実際の残存整数秒とする。古い認証操作の応答で現在の認証状態を上書きしない。Frontendの実装状況とは区別する。
 
 - Access Tokenはメモリで保持する。Refresh TokenはHttpOnly Cookieに委ね、localStorage/sessionStorageやJavaScript変数に保存しない。
 - 同一OriginのNginx経由を基本とする。Cookie配送に対応するHTTPクライアント設定を使い、別Origin利用時はCORS・credentials・Cookie属性を個別に検証する。本番はHTTPSとSecureを維持する。
@@ -118,9 +127,10 @@ IP制限はCSRF検証とCookie検証より先に行う。成功・失敗を問�
 | AuthController | Refresh HTTP入出力・no-store・Cookie配送 |
 | RefreshTokenCookieResolver | Cookie取得・重複・正規形式の検証 |
 | RefreshService | Rotation、会員状態確認、JWT・Cookie生成、失敗時の失効補償 |
-| RotatedRefreshToken | Rotation後の会員IDと新Token |
+| RotatedRefreshToken | Rotation後の会員ID、新Token、TenantContext |
 | RefreshResponse / RefreshResult | JSONレスポンスとCookieの分離 |
-| RefreshTokenService / RefreshTokenV2Repository | v2 Token・Family操作、障害分類 |
+| RefreshTokenService / RefreshTokenV3Repository | v3 Token・Family操作、障害分類 |
+| MembershipAccess | TENANT Refreshの会社所属再検証 |
 | AuthRateLimitProperties / AuthRateLimitService / AuthRateLimitFilter | Refresh専用IP制限 |
 | PublicApiEndpoints | POST RefreshのみJWT認証対象外 |
 
@@ -169,7 +179,7 @@ Dockerを起動してTestcontainersを利用する。JUnit XML: `backend/build/t
 
 ## 9. 制約事項・後続課題
 
-Frontendの実ブラウザ連携、タブ間競合、通信応答消失への運用設計、FrontendのLogout連携、Google連携、テナント・店舗認可、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
+Frontendの実装・実ブラウザ検証状況は別途確認し、タブ間競合・通信応答消失・Logout連携およびIssue #116のscope・tenantId契約との整合性を検証する。Scope認可はIssue #116で実装済み。会社選択・切替・解除API、各業務Controllerの所属・役割・操作権限の個別検証、Google手動連携、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
 
 ## 10. 関連資料
 
@@ -202,3 +212,11 @@ Logout後も既発行Access Tokenは既存の時刻・会員状態検証に従�
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Googleログイン後の更新API
+
+Google認証後も `POST /api/auth/refresh` を使用する。既存Refresh Cookieから新しいアプリケーションAccess TokenとRefresh Tokenを取得する。Google ID Tokenの再送は不要。Strict Rotationおよび再利用時のFamily失効を統合テストで検証済み。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

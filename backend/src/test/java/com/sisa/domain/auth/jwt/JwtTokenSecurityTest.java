@@ -18,6 +18,7 @@ import com.sisa.domain.auth.config.JwtConfig;
 import com.sisa.domain.auth.config.JwtProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -102,7 +103,14 @@ class JwtTokenSecurityTest {
   @DisplayName("Payloadが改ざんされたJWTを拒否する")
   void rejectsTamperedPayload() throws JOSEException {
 
-    String original = provider.issueAccessToken(1L).tokenValue();
+    String original =
+        provider
+            .issueAccessToken(
+                1L,
+                new AccessTokenContext(
+                    TenantContext.account(),
+                    UUID.fromString("550e8400-e29b-41d4-a716-446655440000")))
+            .tokenValue();
 
     Map<String, Object> claims = validClaims();
 
@@ -192,7 +200,7 @@ class JwtTokenSecurityTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"iss", "aud", "sub", "jti", "iat", "exp", "token_use"})
+  @ValueSource(strings = {"iss", "aud", "sub", "jti", "iat", "exp", "token_use", "scope", "sid"})
   @DisplayName("必須Claimが欠落したJWTを拒否する")
   void rejectsMissingRequiredClaim(String claimName) throws JOSEException {
 
@@ -352,9 +360,17 @@ class JwtTokenSecurityTest {
   @DisplayName("複数の会員のAccess Tokenを独立して検証する")
   void verifiesTokensForDifferentUsers() {
 
-    IssuedAccessToken first = provider.issueAccessToken(1L);
+    IssuedAccessToken first =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
-    IssuedAccessToken second = provider.issueAccessToken(2L);
+    IssuedAccessToken second =
+        provider.issueAccessToken(
+            2L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     VerifiedAccessToken firstVerified = provider.verifyAccessToken(first.tokenValue());
 
@@ -371,7 +387,14 @@ class JwtTokenSecurityTest {
   @DisplayName("JWT検証エラーのログにTokenと秘密鍵を出力しない")
   void doesNotExposeSensitiveValuesInLogs() {
 
-    String token = provider.issueAccessToken(1L).tokenValue();
+    String token =
+        provider
+            .issueAccessToken(
+                1L,
+                new AccessTokenContext(
+                    TenantContext.account(),
+                    UUID.fromString("550e8400-e29b-41d4-a716-446655440000")))
+            .tokenValue();
 
     JwtDecoder mockDecoder = mock(JwtDecoder.class);
 
@@ -442,6 +465,8 @@ class JwtTokenSecurityTest {
     claims.put("sub", "1");
     claims.put("jti", UUID.randomUUID().toString());
     claims.put("token_use", "access");
+    claims.put("scope", "ACCOUNT");
+    claims.put("sid", "550e8400-e29b-41d4-a716-446655440000");
     claims.put("iat", NOW.getEpochSecond());
     claims.put("exp", NOW.plus(TTL).getEpochSecond());
 
@@ -514,5 +539,32 @@ class JwtTokenSecurityTest {
 
               assertThat(exception.getCause()).isNull();
             });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ACCOUNT", "TENANT"})
+  @DisplayName("明示的なnull会社IDを持つ署名済みJWTを拒否する")
+  void rejectsExplicitNullTenantId(String scope) throws JOSEException {
+
+    Map<String, Object> claims = validClaims();
+
+    claims.put("scope", scope);
+
+    String payload = new Payload(claims).toString();
+
+    assertThat(payload).endsWith("}");
+
+    String rawPayload = payload.substring(0, payload.length() - 1) + ",\"tenant_id\":null}";
+
+    JWSObject signed =
+        new JWSObject(
+            new JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(),
+            new Payload(rawPayload));
+
+    signed.sign(new MACSigner(SECRET_BYTES));
+
+    assertThat(signed.getPayload().toString()).contains("\"tenant_id\":null");
+
+    assertInvalidToken(signed.serialize());
   }
 }

@@ -1,6 +1,6 @@
 # Refresh Token設計・実装ガイド（Issue #60・v1履歴）
 
-> **現在の実装はv2です。** Issue #67でRotation・Reuse Detection・Family単位の失効を実装し、既存ログインをv2へ切り替えました。最新の仕様・テスト結果は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照してください。以下はIssue #60時点の設計および計測記録です。旧v1 Repositoryとテストは保持していますが、現在のServiceは使用しません。
+> **現在の実装はv3です。** Issue #67のv2 Family管理を基礎としてIssue #116でscope・tenantIdを追加しました。現在の仕様は [Refresh Token Rotation設計・実装ガイド](refresh-token-rotation.md) を参照してください。以下はIssue #60時点のv1設計・計測記録と後続Issue当時の連携履歴です。v1/v2 Repositoryとテストは保持しますが、現在のServiceは使用しません。旧Keyは既存TTLで自然失効し、再ログインが必要です。
 
 ## 1. 基本情報
 
@@ -238,7 +238,7 @@ SHA-256未提供時およびJSON直列化例外等の防御的処理を含む。
 - Refresh Token更新API、原子的なRotation、Reuse Detection、Family単位の失効および最大セッション期間。
 - ログアウト・全端末失効・本番HTTPS・CookieおよびCSRF方針の追加検証。ログイン時のCookie配送はIssue #62で実装済み。
 - 個別失効は既発行Access Tokenの即時失効を意味しない。検証と削除は独立した処理であり、競合を含めた安全な更新は後続の原子的Rotationで実装する。
-- Google OAuth2 / OIDCとアカウント連携、テナント・店舗の認可、安全な所有権回復およびアカウント列挙対策。
+- Googleアカウント手動連携、テナント・店舗の認可、安全な所有権回復およびアカウント列挙対策。Google ID TokenによるログインとRefresh Token発行は#100で実装済み。
 
 必要なセキュリティ対策が完了するまでは開発・テスト環境での利用を前提とし、Rotation・Reuse Detection実装前に公開更新APIを提供しない。
 
@@ -277,3 +277,11 @@ v2への移行により個別Key削除からFamily単位の失効へ変更した
 現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
 
 <!-- issue85-docs:v1 -->
+
+## Issue #100：Googleログインセッション
+
+Issue #100時点ではGoogleログインも共通LoginSessionIssuerを使用し、v2 Refresh Token・Familyを発行した。Issue #116以降はv3 ACCOUNT Familyを発行する。GoogleのTokenをRefresh Tokenとして保存・利用しない。既存の絶対有効期限、Hash保存、Rotation、Reuse Detection、Family失効を適用する。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
