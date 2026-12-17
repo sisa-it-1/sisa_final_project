@@ -14,15 +14,16 @@ import static org.mockito.Mockito.when;
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.repository.RefreshTokenInitialSaveStatus;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
-import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.ClosedChannelException;
@@ -71,7 +72,7 @@ class RefreshTokenServiceTest {
 
   @Mock private RefreshTokenHasher hasher;
 
-  @Mock private RefreshTokenV2Repository repository;
+  @Mock private RefreshTokenV3Repository repository;
 
   private RefreshTokenService service;
 
@@ -103,15 +104,15 @@ class RefreshTokenServiceTest {
 
     assertThat(issued.expiresInSeconds()).isEqualTo(TTL.toSeconds());
 
-    ArgumentCaptor<RefreshTokenFamilyMetadata> familyCaptor =
-        ArgumentCaptor.forClass(RefreshTokenFamilyMetadata.class);
+    ArgumentCaptor<RefreshTokenV3FamilyMetadata> familyCaptor =
+        ArgumentCaptor.forClass(RefreshTokenV3FamilyMetadata.class);
 
     ArgumentCaptor<RefreshTokenRecord> tokenCaptor =
         ArgumentCaptor.forClass(RefreshTokenRecord.class);
 
     verify(repository).saveInitial(familyCaptor.capture(), tokenCaptor.capture());
 
-    RefreshTokenFamilyMetadata family = familyCaptor.getValue();
+    RefreshTokenV3FamilyMetadata family = familyCaptor.getValue();
 
     RefreshTokenRecord token = tokenCaptor.getValue();
 
@@ -128,6 +129,8 @@ class RefreshTokenServiceTest {
     assertThat(family.expiresAt()).isEqualTo(issued.expiresAt());
 
     assertThat(family.ttl()).isEqualTo(TTL);
+
+    assertThat(family.tenantContext()).isEqualTo(TenantContext.account());
 
     assertThat(token.familyId()).isEqualTo(family.familyId());
 
@@ -165,8 +168,8 @@ class RefreshTokenServiceTest {
 
     service.issueRefreshToken(Long.MAX_VALUE);
 
-    ArgumentCaptor<RefreshTokenFamilyMetadata> captor =
-        ArgumentCaptor.forClass(RefreshTokenFamilyMetadata.class);
+    ArgumentCaptor<RefreshTokenV3FamilyMetadata> captor =
+        ArgumentCaptor.forClass(RefreshTokenV3FamilyMetadata.class);
 
     verify(repository).saveInitial(captor.capture(), any(RefreshTokenRecord.class));
 
@@ -184,7 +187,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_B)).thenReturn(HASH_B);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenReturn(RefreshTokenInitialSaveStatus.SAVED);
 
     IssuedRefreshToken first = service.issueRefreshToken(USER_ID);
@@ -207,7 +210,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_B)).thenReturn(HASH_B);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenReturn(
             RefreshTokenInitialSaveStatus.TOKEN_COLLISION, RefreshTokenInitialSaveStatus.SAVED);
 
@@ -215,15 +218,15 @@ class RefreshTokenServiceTest {
 
     assertThat(issued.tokenValue()).isEqualTo(TOKEN_B);
 
-    ArgumentCaptor<RefreshTokenFamilyMetadata> captor =
-        ArgumentCaptor.forClass(RefreshTokenFamilyMetadata.class);
+    ArgumentCaptor<RefreshTokenV3FamilyMetadata> captor =
+        ArgumentCaptor.forClass(RefreshTokenV3FamilyMetadata.class);
 
     verify(repository, times(2)).saveInitial(captor.capture(), any(RefreshTokenRecord.class));
 
-    List<RefreshTokenFamilyMetadata> savedMetadata = captor.getAllValues();
+    List<RefreshTokenV3FamilyMetadata> savedMetadata = captor.getAllValues();
 
     assertThat(savedMetadata)
-        .extracting(RefreshTokenFamilyMetadata::currentTokenHash)
+        .extracting(RefreshTokenV3FamilyMetadata::currentTokenHash)
         .containsExactly(HASH_A, HASH_B);
 
     assertThat(savedMetadata)
@@ -248,7 +251,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_C)).thenReturn(HASH_C);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenReturn(RefreshTokenInitialSaveStatus.TOKEN_COLLISION);
 
     assertIssueFailure(AuthErrorCode.REFRESH_TOKEN_OPERATION_FAILED);
@@ -272,7 +275,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_A)).thenReturn(HASH_A);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenThrow(exception);
 
     assertIssueFailure(AuthErrorCode.REFRESH_TOKEN_UNAVAILABLE);
@@ -294,7 +297,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_A)).thenReturn(HASH_A);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenThrow(exception);
 
     assertIssueFailure(AuthErrorCode.REFRESH_TOKEN_OPERATION_FAILED);
@@ -378,8 +381,8 @@ class RefreshTokenServiceTest {
 
     assertThat(issued.expiresInSeconds()).isEqualTo(1L);
 
-    ArgumentCaptor<RefreshTokenFamilyMetadata> captor =
-        ArgumentCaptor.forClass(RefreshTokenFamilyMetadata.class);
+    ArgumentCaptor<RefreshTokenV3FamilyMetadata> captor =
+        ArgumentCaptor.forClass(RefreshTokenV3FamilyMetadata.class);
 
     verify(repository).saveInitial(captor.capture(), any(RefreshTokenRecord.class));
 
@@ -416,14 +419,14 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_B)).thenReturn(HASH_B);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenReturn(
             RefreshTokenInitialSaveStatus.FAMILY_COLLISION, RefreshTokenInitialSaveStatus.SAVED);
 
     IssuedRefreshToken issued = service.issueRefreshToken(USER_ID);
 
-    ArgumentCaptor<RefreshTokenFamilyMetadata> captor =
-        ArgumentCaptor.forClass(RefreshTokenFamilyMetadata.class);
+    ArgumentCaptor<RefreshTokenV3FamilyMetadata> captor =
+        ArgumentCaptor.forClass(RefreshTokenV3FamilyMetadata.class);
 
     verify(repository, times(2)).saveInitial(captor.capture(), any(RefreshTokenRecord.class));
 
@@ -432,7 +435,7 @@ class RefreshTokenServiceTest {
     assertThat(captor.getAllValues().get(1).familyId()).isEqualTo(issued.familyId());
 
     assertThat(captor.getAllValues())
-        .extracting(RefreshTokenFamilyMetadata::currentTokenHash)
+        .extracting(RefreshTokenV3FamilyMetadata::currentTokenHash)
         .containsExactly(HASH_A, HASH_B);
   }
 
@@ -445,7 +448,7 @@ class RefreshTokenServiceTest {
     when(hasher.hash(TOKEN_A)).thenReturn(HASH_A);
 
     when(repository.saveInitial(
-            any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+            any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
         .thenReturn(RefreshTokenInitialSaveStatus.EXPIRED);
 
     assertIssueFailure(AuthErrorCode.REFRESH_TOKEN_OPERATION_FAILED);

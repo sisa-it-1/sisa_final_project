@@ -23,15 +23,13 @@ import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginResult;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
 import com.sisa.global.security.*;
+import com.sisa.global.security.TenantContext;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -100,6 +98,12 @@ class LoginControllerTest {
 
   @MockitoBean private LoginService loginService;
 
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private LogoutService logoutService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
+
   @Test
   @DisplayName("正常ログイン時にAccess TokenとRefresh Token Cookieを返す")
   void returnsSuccessfulLoginResponse() throws Exception {
@@ -114,6 +118,12 @@ class LoginControllerTest {
         .andExpect(jsonPath("$.accessToken").value(ACCESS_TOKEN))
         .andExpect(jsonPath("$.tokenType").value("Bearer"))
         .andExpect(jsonPath("$.expiresIn").value(899))
+        .andExpect(jsonPath("$.scope").value("ACCOUNT"))
+        .andExpect(jsonPath("$.tenantId").hasJsonPath())
+        .andExpect(jsonPath("$.tenantId").value(org.hamcrest.Matchers.nullValue()))
+        .andExpect(jsonPath("$.tenantContext").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.sid").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.sessionId").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.user.userId").value(1))
         .andExpect(jsonPath("$.user.email").value(EMAIL))
         .andExpect(jsonPath("$.user.displayName").value(DISPLAY_NAME))
@@ -392,7 +402,8 @@ class LoginControllerTest {
 
     LoginUserResponse user = new LoginUserResponse(1L, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
 
-    LoginResponse response = new LoginResponse(ACCESS_TOKEN, "Bearer", 899L, user);
+    LoginResponse response =
+        new LoginResponse(ACCESS_TOKEN, "Bearer", 899L, user, TenantContext.account());
 
     ResponseCookie cookie =
         ResponseCookie.from("refresh_token", REFRESH_TOKEN)

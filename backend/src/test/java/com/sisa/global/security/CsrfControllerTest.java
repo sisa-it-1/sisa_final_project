@@ -19,10 +19,8 @@ import com.sisa.domain.auth.controller.AuthController;
 import com.sisa.domain.auth.dto.request.SignupRequest;
 import com.sisa.domain.auth.dto.response.SignupResponse;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.GlobalExceptionHandler;
@@ -81,6 +79,12 @@ class CsrfControllerTest {
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
+
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private LogoutService logoutService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @Test
   @DisplayName("未認証ユーザーがCSRFトークンを取得できる")
