@@ -137,18 +137,11 @@ public class InvitationService {
     }
 
     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-    return invitations.map(
-        invitation ->
-            new InvitationSummary(
-                invitation.getId().toString(),
-                invitation.getEmail(),
-                invitation.getStatus(),
-                invitation.isExpired(now),
-                invitation.getExpiresAt().toInstant(ZoneOffset.UTC)));
+    return invitations.map(invitation -> toSummary(invitation, now));
   }
 
   @Transactional
-  public void revoke(Long userId, Long tenantId, Long invitationId) {
+  public InvitationSummary revoke(Long userId, Long tenantId, Long invitationId) {
     membershipAccess.requireTenant(userId, tenantId);
     Invitation invitation =
         invitationRepository
@@ -168,6 +161,16 @@ public class InvitationService {
       throw new BusinessException(OrganizationErrorCode.STATE_CONFLICT);
     }
     invitation.revoke();
+    return toSummary(invitation, LocalDateTime.now(ZoneOffset.UTC));
+  }
+
+  private InvitationSummary toSummary(Invitation invitation, LocalDateTime now) {
+    return new InvitationSummary(
+        invitation.getId().toString(),
+        invitation.getEmail(),
+        invitation.getStatus(),
+        invitation.isExpired(now),
+        invitation.getExpiresAt().toInstant(ZoneOffset.UTC));
   }
 
   private TenantMembership requireActiveMembership(Long userId, Long tenantId) {
