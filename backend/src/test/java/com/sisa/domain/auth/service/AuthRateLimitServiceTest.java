@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.IpOnlyEndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
@@ -65,6 +66,18 @@ class AuthRateLimitServiceTest {
       new EndpointPolicy(
           new LimitPolicy(30, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(5)));
 
+  private static final IpOnlyEndpointPolicy REFRESH_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
+  private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(61, Duration.ofSeconds(45)));
+
+  private static final IpOnlyEndpointPolicy GOOGLE_CHALLENGE_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(31, Duration.ofSeconds(50)));
+
+  private static final IpOnlyEndpointPolicy GOOGLE_LOGIN_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(32, Duration.ofSeconds(55)));
+
   @Mock private AuthRateLimitRepository repository;
 
   private RateLimitIdentifierHasher hasher;
@@ -76,7 +89,16 @@ class AuthRateLimitServiceTest {
 
     AuthRateLimitProperties properties =
         new AuthRateLimitProperties(
-            SECRET, List.of(), SIGNUP_POLICY, VERIFY_EMAIL_POLICY, RESEND_POLICY, LOGIN_POLICY);
+            SECRET,
+            List.of(),
+            SIGNUP_POLICY,
+            VERIFY_EMAIL_POLICY,
+            RESEND_POLICY,
+            LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
 
     hasher = new RateLimitIdentifierHasher(properties);
 
@@ -254,7 +276,15 @@ class AuthRateLimitServiceTest {
             RateLimitScope.EMAIL,
             RESEND_POLICY.email()),
         Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.IP, LOGIN_POLICY.ip()),
-        Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, LOGIN_POLICY.email()));
+        Arguments.of(AuthRateLimitEndpoint.LOGIN, RateLimitScope.EMAIL, LOGIN_POLICY.email()),
+        Arguments.of(
+            AuthRateLimitEndpoint.GOOGLE_CHALLENGE,
+            RateLimitScope.IP,
+            GOOGLE_CHALLENGE_POLICY.ip()),
+        Arguments.of(
+            AuthRateLimitEndpoint.GOOGLE_LOGIN, RateLimitScope.IP, GOOGLE_LOGIN_POLICY.ip()),
+        Arguments.of(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, REFRESH_POLICY.ip()),
+        Arguments.of(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.IP, LOGOUT_POLICY.ip()));
   }
 
   @ParameterizedTest
@@ -279,6 +309,106 @@ class AuthRateLimitServiceTest {
     }
 
     verify(repository).consume(endpoint, scope, hash, policy);
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("Refresh APIではメール単位の制限を許可しない")
+  void rejectsEmailRateLimitForRefresh() {
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.REFRESH, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Refresh endpoint supports IP rate limiting only.");
+
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("Logout APIではメール単位の制限を許可しない")
+  void rejectsEmailRateLimitForLogout() {
+
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.LOGOUT, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Logout endpoint supports IP rate limiting only.");
+
+    verifyNoInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "GOOGLE_CHALLENGE, Google Challenge endpoint supports IP rate limiting only.",
+    "GOOGLE_LOGIN, Google Login endpoint supports IP rate limiting only."
+  })
+  @DisplayName("Google認証APIではメール単位の制限を許可しない")
+  void rejectsEmailRateLimitForGoogleEndpoints(
+      AuthRateLimitEndpoint endpoint, String expectedMessage) {
+
+    assertThatThrownBy(() -> service.checkEmail(endpoint, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(expectedMessage);
+
+    verifyNoInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AuthRateLimitEndpoint.class,
+      names = {"GOOGLE_CHALLENGE", "GOOGLE_LOGIN"})
+  @DisplayName("Google認証APIのRedis障害時はFail Closedとする")
+  void rejectsGoogleAuthenticationWhenRedisIsUnavailable(AuthRateLimitEndpoint endpoint) {
+
+    LimitPolicy policy =
+        endpoint == AuthRateLimitEndpoint.GOOGLE_CHALLENGE
+            ? GOOGLE_CHALLENGE_POLICY.ip()
+            : GOOGLE_LOGIN_POLICY.ip();
+
+    String hash = hasher.hash(endpoint, RateLimitScope.IP, IP);
+
+    when(repository.consume(endpoint, RateLimitScope.IP, hash, policy))
+        .thenThrow(new RedisConnectionFailureException("Redis unavailable."));
+
+    assertThatThrownBy(() -> service.checkIp(endpoint, IP))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception -> {
+              assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE);
+
+              assertThat(exception.getCause()).isNull();
+            });
+
+    verify(repository).consume(endpoint, RateLimitScope.IP, hash, policy);
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AuthRateLimitEndpoint.class,
+      names = {"GOOGLE_CHALLENGE", "GOOGLE_LOGIN"})
+  @DisplayName("Google認証APIの制限超過時にRetry-After付きの例外を送出する")
+  void rejectsGoogleAuthenticationWhenRateLimitExceeded(AuthRateLimitEndpoint endpoint) {
+
+    LimitPolicy policy =
+        endpoint == AuthRateLimitEndpoint.GOOGLE_CHALLENGE
+            ? GOOGLE_CHALLENGE_POLICY.ip()
+            : GOOGLE_LOGIN_POLICY.ip();
+
+    String hash = hasher.hash(endpoint, RateLimitScope.IP, IP);
+
+    when(repository.consume(endpoint, RateLimitScope.IP, hash, policy))
+        .thenReturn(RateLimitResult.rejected(45001));
+
+    assertThatThrownBy(() -> service.checkIp(endpoint, IP))
+        .isInstanceOfSatisfying(
+            AuthRateLimitExceededException.class,
+            exception -> {
+              assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.RATE_LIMIT_EXCEEDED);
+
+              assertThat(exception.getRetryAfterSeconds()).isEqualTo(46L);
+            });
+
+    verify(repository).consume(endpoint, RateLimitScope.IP, hash, policy);
 
     verifyNoMoreInteractions(repository);
   }

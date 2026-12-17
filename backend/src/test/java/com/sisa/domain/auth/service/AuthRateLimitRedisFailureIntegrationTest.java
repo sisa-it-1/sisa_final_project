@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sisa.support.container.TestcontainersConfiguration;
+import jakarta.servlet.http.Cookie;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,10 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
   private static final String LOGIN_URL = "/api/auth/login";
 
+  private static final String REFRESH_URL = "/api/auth/refresh";
+
+  private static final String LOGOUT_URL = "/api/auth/logout";
+
   private final String email = "redis-failure-" + UUID.randomUUID() + "@example.com";
 
   @Autowired private MockMvc mockMvc;
@@ -57,7 +62,13 @@ class AuthRateLimitRedisFailureIntegrationTest {
 
   @MockitoSpyBean private LoginService loginService;
 
+  @MockitoSpyBean private GoogleChallengeService googleChallengeService;
+
+  @MockitoSpyBean private GoogleLoginService googleLoginService;
+
   @MockitoSpyBean private RefreshTokenService refreshTokenService;
+
+  @MockitoSpyBean private LogoutService logoutService;
 
   @MockitoBean private VerificationMailService verificationMailService;
 
@@ -70,7 +81,7 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertThat(redisTemplate.hasKey("test:rate-limit:connection-check")).isFalse();
 
     // Redisコマンド処理を停止し、実際のタイムアウトを発生させる。
-    var pauseResult = redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "10000", "ALL");
+    var pauseResult = redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "30000", "ALL");
 
     assertThat(pauseResult.getExitCode()).isZero();
 
@@ -79,6 +90,12 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertSignupUnavailable();
 
     assertLoginUnavailable();
+    assertGoogleUnavailable("/api/auth/google/challenge", "");
+    assertGoogleUnavailable("/api/auth/google/login", "{\"credential\":\"mock.google.id-token\"}");
+
+    assertRefreshUnavailable();
+
+    assertLogoutUnavailable();
 
     assertNoSideEffects();
 
@@ -90,6 +107,12 @@ class AuthRateLimitRedisFailureIntegrationTest {
     assertSignupUnavailable();
 
     assertLoginUnavailable();
+    assertGoogleUnavailable("/api/auth/google/challenge", "");
+    assertGoogleUnavailable("/api/auth/google/login", "{\"credential\":\"mock.google.id-token\"}");
+
+    assertRefreshUnavailable();
+
+    assertLogoutUnavailable();
 
     assertNoSideEffects();
   }
@@ -153,9 +176,79 @@ class AuthRateLimitRedisFailureIntegrationTest {
                     .isTrue());
   }
 
+  private void assertGoogleUnavailable(String path, String body) throws Exception {
+    mockMvc
+        .perform(
+            post(path)
+                .with(csrf().asHeader())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.nonce").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                    .noneMatch(
+                        value ->
+                            value.startsWith("refresh_token=")
+                                || value.startsWith("google_auth_challenge=")));
+  }
+
+  private void assertRefreshUnavailable() throws Exception {
+
+    mockMvc
+        .perform(
+            post(REFRESH_URL)
+                .with(csrf().asHeader())
+                .cookie(new Cookie("refresh_token", "A".repeat(43))))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                    .noneMatch(value -> value.startsWith("refresh_token=")));
+  }
+
+  private void assertLogoutUnavailable() throws Exception {
+
+    mockMvc
+        .perform(
+            post(LOGOUT_URL)
+                .with(csrf().asHeader())
+                .cookie(new Cookie("refresh_token", "A".repeat(43))))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(503))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(jsonPath("$.accessToken").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+        .andExpect(
+            result ->
+                assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                    .noneMatch(value -> value.startsWith("refresh_token=")));
+  }
+
   private void assertNoSideEffects() {
 
-    verifyNoInteractions(authService, verificationMailService, loginService, refreshTokenService);
+    verifyNoInteractions(
+        authService,
+        verificationMailService,
+        loginService,
+        refreshTokenService,
+        logoutService,
+        googleChallengeService,
+        googleLoginService);
 
     Long userCount =
         jdbcTemplate.queryForObject(

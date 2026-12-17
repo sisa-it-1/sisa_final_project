@@ -14,17 +14,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.dto.request.LoginRequest;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
 import java.sql.SQLException;
@@ -56,6 +58,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -103,9 +106,9 @@ class LoginIntegrationTest {
 
   private static final String REFRESH_COOKIE = "refresh_token";
 
-  private static final String REFRESH_PREFIX = "auth:refresh-token:v2:";
+  private static final String REFRESH_PREFIX = "auth:refresh-token:v3:";
 
-  private static final String FAMILY_PREFIX = "auth:refresh-family:v2:";
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v3:";
 
   private static final String RATE_LIMIT_PREFIX = "auth:rate-limit:";
 
@@ -141,7 +144,7 @@ class LoginIntegrationTest {
 
   @MockitoSpyBean private JwtTokenProvider jwtTokenProvider;
 
-  @MockitoSpyBean private RefreshTokenV2Repository refreshTokenRepository;
+  @MockitoSpyBean private RefreshTokenV3Repository refreshTokenRepository;
 
   @MockitoSpyBean private RefreshTokenCookieFactory refreshTokenCookieFactory;
 
@@ -333,10 +336,10 @@ class LoginIntegrationTest {
 
     VerifiedAccessToken secondAccess = jwtTokenProvider.verifyAccessToken(second.accessToken());
 
-    VerifiedRefreshToken firstRefresh =
+    VerifiedRefreshTokenV3 firstRefresh =
         refreshTokenService.verifyRefreshToken(first.refreshToken());
 
-    VerifiedRefreshToken secondRefresh =
+    VerifiedRefreshTokenV3 secondRefresh =
         refreshTokenService.verifyRefreshToken(second.refreshToken());
 
     assertThat(firstAccess.userId()).isEqualTo(user.id());
@@ -686,7 +689,8 @@ class LoginIntegrationTest {
               return invocation.callRealMethod();
             })
         .when(jwtTokenProvider)
-        .issueAccessToken(user.id());
+        .issueAccessToken(
+            org.mockito.ArgumentMatchers.eq(user.id()), any(AccessTokenContext.class));
 
     doAnswer(
             invocation -> {
@@ -862,6 +866,16 @@ class LoginIntegrationTest {
 
     String accessToken = JsonPath.read(json, "$.accessToken");
 
+    assertThat((String) JsonPath.read(json, "$.scope")).isEqualTo("ACCOUNT");
+
+    java.util.Map<String, Object> responseBody = JsonPath.read(json, "$");
+
+    assertThat(responseBody)
+        .containsKey("tenantId")
+        .doesNotContainKeys("tenantContext", "sid", "sessionId", "familyId");
+
+    assertThat(responseBody.get("tenantId")).isNull();
+
     Number expiresIn = JsonPath.read(json, "$.expiresIn");
 
     String cookieHeader =
@@ -910,11 +924,17 @@ class LoginIntegrationTest {
     assertThat(Duration.between(access.issuedAt(), access.expiresAt()).toSeconds())
         .isEqualTo(ACCESS_TTL_SECONDS);
 
-    VerifiedRefreshToken refresh = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 refresh = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     assertThat(refresh.userId()).isEqualTo(user.id());
 
     assertThat(refresh.familyId()).isNotNull();
+
+    assertThat(access.context().sessionId()).isEqualTo(refresh.familyId());
+
+    assertThat(access.context().tenantContext())
+        .isEqualTo(TenantContext.account())
+        .isEqualTo(refresh.tenantContext());
 
     assertThat(Duration.between(refresh.issuedAt(), refresh.expiresAt()).toSeconds())
         .isEqualTo(REFRESH_TTL_SECONDS);
@@ -955,7 +975,9 @@ class LoginIntegrationTest {
             "ACTIVE",
             tokenHash,
             Long.toString(refresh.issuedAt().toEpochMilli()),
-            Long.toString(refresh.expiresAt().toEpochMilli()));
+            Long.toString(refresh.expiresAt().toEpochMilli()),
+            "ACCOUNT",
+            "-");
 
     assertThat(redisTemplate.hasKey("auth:refresh-token:v1:" + tokenHash)).isFalse();
 
@@ -963,9 +985,27 @@ class LoginIntegrationTest {
 
     Long familyTtl = redisTemplate.getExpire(familyKey, TimeUnit.MILLISECONDS);
 
-    assertThat(ttl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
+    assertThat(ttl).isPositive();
 
-    assertThat(familyTtl).isPositive().isLessThanOrEqualTo(REFRESH_TTL_SECONDS * 1000L);
+    assertThat(familyTtl).isPositive();
+
+    // JVMとRedisの時刻差による相対TTLの誤差を避け、
+    // 保存された絶対有効期限を厳密に検証する。
+    DefaultRedisScript<Long> expirationScript = new DefaultRedisScript<>();
+
+    expirationScript.setScriptText("return redis.call('PEXPIRETIME', KEYS[1])");
+
+    expirationScript.setResultType(Long.class);
+
+    Long tokenExpiration = redisTemplate.execute(expirationScript, List.of(key));
+
+    Long familyExpiration = redisTemplate.execute(expirationScript, List.of(familyKey));
+
+    long expectedExpiration = refresh.expiresAt().toEpochMilli();
+
+    assertThat(tokenExpiration).isEqualTo(expectedExpiration);
+
+    assertThat(familyExpiration).isEqualTo(expectedExpiration);
 
     // Cookieの有効期間は発行されたTokenの有効期間を超えない。
     assertThat(tokens.cookieMaxAge())

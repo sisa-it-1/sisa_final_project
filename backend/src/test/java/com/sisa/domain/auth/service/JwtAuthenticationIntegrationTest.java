@@ -7,8 +7,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.sisa.domain.auth.config.JwtProperties;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.user.entity.UserStatus;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
@@ -352,7 +354,12 @@ class JwtAuthenticationIntegrationTest {
 
   private String issueAccessToken(Long userId) {
 
-    return jwtTokenProvider.issueAccessToken(userId).tokenValue();
+    return jwtTokenProvider
+        .issueAccessToken(
+            userId,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")))
+        .tokenValue();
   }
 
   private String encodeToken(
@@ -374,6 +381,8 @@ class JwtAuthenticationIntegrationTest {
             .expiresAt(expiresAt)
             .id(UUID.randomUUID().toString())
             .claim("token_use", tokenUse)
+            .claim("scope", "ACCOUNT")
+            .claim("sid", UUID.randomUUID().toString())
             .build();
 
     return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
@@ -426,4 +435,60 @@ class JwtAuthenticationIntegrationTest {
   }
 
   private record TestUser(Long id, String email) {}
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "legacy",
+        "missing-scope",
+        "missing-sid",
+        "missing-tenant-id",
+        "account-tenant-id"
+      })
+  @DisplayName("不正な認証コンテキストのJWTをHTTP 401として拒否する")
+  void rejectsInvalidContextAtHttpBoundary(String scenario) throws Exception {
+
+    TestUser user = createUser(UserStatus.ACTIVE);
+
+    Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+
+    JwtClaimsSet.Builder builder =
+        JwtClaimsSet.builder()
+            .issuer(jwtProperties.issuer())
+            .audience(List.of(jwtProperties.audience()))
+            .subject(user.id().toString())
+            .issuedAt(now)
+            .expiresAt(now.plusSeconds(300))
+            .id(UUID.randomUUID().toString())
+            .claim("token_use", "access")
+            .claim("scope", "ACCOUNT")
+            .claim("sid", UUID.randomUUID().toString());
+
+    builder.claims(
+        claims -> {
+          switch (scenario) {
+            case "legacy" -> {
+              claims.remove("scope");
+              claims.remove("sid");
+            }
+
+            case "missing-scope" -> claims.remove("scope");
+
+            case "missing-sid" -> claims.remove("sid");
+
+            case "missing-tenant-id" -> claims.put("scope", "TENANT");
+
+            case "account-tenant-id" -> claims.put("tenant_id", "101");
+
+            default -> throw new IllegalArgumentException("Unknown test scenario.");
+          }
+        });
+
+    JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();
+
+    String token =
+        jwtEncoder.encode(JwtEncoderParameters.from(header, builder.build())).getTokenValue();
+
+    assertInvalidAccessToken(performMe(token));
+  }
 }
