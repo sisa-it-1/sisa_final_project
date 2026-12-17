@@ -1,8 +1,8 @@
 package com.sisa.domain.task.service;
 
-import com.sisa.domain.organization.entity.BranchMembershipStatus;
-import com.sisa.domain.organization.entity.OrganizationStatus;
-import com.sisa.domain.organization.entity.TenantMembership;
+import com.sisa.domain.organization.access.BranchAction;
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.entity.MembershipStatus;
 import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.task.dto.AssigneeUpdateRequest;
@@ -35,6 +35,7 @@ public class AssignmentService {
   private final TenantMembershipRepository tenantMembershipRepository;
   private final BranchMembershipRepository branchMembershipRepository;
   private final TaskRepository taskRepository;
+  private final MembershipAccess membershipAccess;
 
   /** T06: 배정 담당자 변경 */
   @Transactional
@@ -58,7 +59,15 @@ public class AssignmentService {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
 
-    if (assignment.getStatus() != TaskAssignmentStatus.ASSIGNED) {
+    membershipAccess.requireBranch(
+        actor.userId(), actor.tenantId(), assignment.getBranchId(), BranchAction.ASSIGN_TASK);
+
+    Task task =
+        taskRepository
+            .findByTenantIdAndId(actor.tenantId(), assignment.getTaskId())
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+    if (task.getStatus() != TaskStatus.PUBLISHED
+        || assignment.getStatus() != TaskAssignmentStatus.ASSIGNED) {
       throw new BusinessException(TaskErrorCode.TASK_INVALID_STATUS);
     }
 
@@ -100,6 +109,8 @@ public class AssignmentService {
         || size > 100) {
       throw new IllegalArgumentException("Invalid assignment list filter.");
     }
+
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     // 빈 IN 파라미터를 방지하기 위한 기본값
     Set<Long> managedBranchIds =
@@ -147,6 +158,8 @@ public class AssignmentService {
 
     // 테넌트 내부에서 지점별 역할 권한을 확인한다.
     validateAssignmentAccess(actor, assignment);
+    membershipAccess.requireBranch(
+        actor.userId(), actor.tenantId(), assignment.getBranchId(), BranchAction.VIEW_TASK);
 
     // 상위 업무 조회
     Task task =
@@ -245,29 +258,15 @@ public class AssignmentService {
   private void validateAssignee(
       AssignmentActor actor, TaskAssignment assignment, Long targetMembershipId) {
 
-    TenantMembership membership =
-        tenantMembershipRepository
-            .findById(targetMembershipId)
-            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
+    tenantMembershipRepository
+        .findByTenantIdAndId(actor.tenantId(), targetMembershipId)
+        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
+        .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
 
-    // 같은 테넌트의 활성 멤버십인지 확인한다.
-    if (!membership.getTenantId().equals(actor.tenantId())
-        || membership.getStatus() != OrganizationStatus.ACTIVE) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
-
-    // 해당 지점에도 활성 소속이 있는지 확인한다.
-    boolean activeBranchMembership =
-        !branchMembershipRepository
-            .findAllByTenantMembershipIdAndTenantIdAndBranchIdAndStatus(
-                targetMembershipId,
-                actor.tenantId(),
-                assignment.getBranchId(),
-                BranchMembershipStatus.ACTIVE)
-            .isEmpty();
-
-    if (!activeBranchMembership) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
+    branchMembershipRepository
+        .findByTenantIdAndBranchIdAndTenantMembershipId(
+            actor.tenantId(), assignment.getBranchId(), targetMembershipId)
+        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
+        .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
   }
 }

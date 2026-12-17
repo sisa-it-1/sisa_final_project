@@ -1,8 +1,7 @@
 package com.sisa.domain.task.service;
 
-import com.sisa.domain.organization.entity.OrganizationStatus;
-import com.sisa.domain.organization.repository.BranchRepository;
-import com.sisa.domain.organization.repository.TenantRepository;
+import com.sisa.domain.organization.access.BranchAction;
+import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.task.dto.TaskCancelResponse;
 import com.sisa.domain.task.dto.TaskPublishRequest;
 import com.sisa.domain.task.dto.TaskPublishResponse;
@@ -28,15 +27,14 @@ public class TaskPublishService {
 
   private final TaskRepository taskRepository;
   private final TaskAssignmentRepository taskAssignmentRepository;
-  private final BranchRepository branchRepository;
-  private final TenantRepository tenantRepository;
+  private final MembershipAccess membershipAccess;
 
   /** T05: 업무 발행 및 지점별 배정 생성 */
   @Transactional
   public TaskPublishResponse publish(TaskActor actor, Long taskId, TaskPublishRequest request) {
 
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     if (request == null || request.branchIds() == null || request.branchIds().isEmpty()) {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
@@ -74,9 +72,8 @@ public class TaskPublishService {
         throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
       }
 
-      branchRepository
-          .findByTenantIdAndIdAndStatus(actor.tenantId(), branchId, OrganizationStatus.ACTIVE)
-          .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
+      membershipAccess.requireBranch(
+          actor.userId(), actor.tenantId(), branchId, BranchAction.DISTRIBUTE_TASK);
     }
 
     LocalDateTime now = LocalDateTime.now();
@@ -105,7 +102,7 @@ public class TaskPublishService {
   public TaskCancelResponse cancel(TaskActor actor, Long taskId, Long version) {
 
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     if (version == null || version < 0) {
       throw new BusinessException(TaskErrorCode.TASK_VERSION_CONFLICT);
@@ -135,15 +132,6 @@ public class TaskPublishService {
 
   private void validateHqAdmin(TaskActor actor) {
     if (actor == null || actor.role() != TaskRole.HQ_ADMIN) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
-  }
-
-  private void validateActiveTenant(Long tenantId) {
-    boolean active =
-        tenantRepository.findByIdAndStatus(tenantId, OrganizationStatus.ACTIVE).isPresent();
-
-    if (!active) {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
   }

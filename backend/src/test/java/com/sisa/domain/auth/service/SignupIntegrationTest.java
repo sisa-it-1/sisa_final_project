@@ -18,7 +18,8 @@ import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.RefreshTokenHasher;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.domain.auth.verification.VerificationCodeHasher;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.entity.UserStatus;
@@ -79,15 +80,21 @@ import org.testcontainers.utility.DockerImageName;
 class SignupIntegrationTest {
 
   private static final String SIGNUP_URL = "/api/auth/signup";
+
   private static final String VERIFY_EMAIL_URL = "/api/auth/verify-email";
+
   private static final String RESEND_URL = "/api/auth/resend-verification-code";
+
   private static final String MAILPIT_IMAGE = "ghcr.io/axllent/mailpit:v1.33.1";
 
   private static final int SMTP_PORT = 1025;
+
   private static final int HTTP_PORT = 8025;
 
   private static final String RAW_PASSWORD = "TestPassword123!";
+
   private static final String DISPLAY_NAME = "テストユーザー";
+
   private static final String MAIL_FROM = "no-reply@example.com";
 
   private static final String REDIS_KEY_PREFIX = "auth:email-verification:";
@@ -107,6 +114,10 @@ class SignupIntegrationTest {
   private static final String LOGIN_IP = "192.0.2.121";
 
   private static final String RATE_LIMIT_KEY_PREFIX = "auth:rate-limit:";
+
+  private static final String REFRESH_TOKEN_KEY_PREFIX = "auth:refresh-token:v3:";
+
+  private static final String REFRESH_FAMILY_KEY_PREFIX = "auth:refresh-family:v3:";
 
   private final String email = "signup-integration-" + UUID.randomUUID() + "@example.com";
 
@@ -132,9 +143,13 @@ class SignupIntegrationTest {
 
   @Autowired private RefreshTokenService refreshTokenService;
 
+  @Autowired private RefreshTokenHasher refreshTokenHasher;
+
   @Autowired private RateLimitIdentifierHasher identifierHasher;
 
   private String issuedRefreshToken;
+
+  private UUID issuedRefreshFamilyId;
 
   @MockitoSpyBean private PasswordEncoder passwordEncoder;
 
@@ -149,7 +164,20 @@ class SignupIntegrationTest {
 
         if (issuedRefreshToken != null) {
 
-          refreshTokenService.revokeRefreshToken(issuedRefreshToken);
+          try {
+
+            refreshTokenService.revokeRefreshToken(issuedRefreshToken);
+
+          } finally {
+
+            redisTemplate.delete(
+                REFRESH_TOKEN_KEY_PREFIX + refreshTokenHasher.hash(issuedRefreshToken));
+
+            if (issuedRefreshFamilyId != null) {
+
+              redisTemplate.delete(REFRESH_FAMILY_KEY_PREFIX + issuedRefreshFamilyId);
+            }
+          }
         }
 
         String emailLimitKey =
@@ -187,6 +215,7 @@ class SignupIntegrationTest {
       }
 
     } finally {
+
       httpClient.close();
     }
   }
@@ -584,6 +613,7 @@ class SignupIntegrationTest {
                     .with(
                         servletRequest -> {
                           servletRequest.setRemoteAddr(LOGIN_IP);
+
                           return servletRequest;
                         })
                     .with(csrf().asHeader())
@@ -632,8 +662,10 @@ class SignupIntegrationTest {
 
     VerifiedAccessToken verifiedAccessToken = jwtTokenProvider.verifyAccessToken(accessToken);
 
-    VerifiedRefreshToken verifiedRefreshToken =
+    VerifiedRefreshTokenV3 verifiedRefreshToken =
         refreshTokenService.verifyRefreshToken(issuedRefreshToken);
+
+    issuedRefreshFamilyId = verifiedRefreshToken.familyId();
 
     assertThat(verifiedAccessToken.userId()).isEqualTo(userId);
 
@@ -642,6 +674,21 @@ class SignupIntegrationTest {
     assertThat(verifiedRefreshToken.userId()).isEqualTo(userId);
 
     assertThat(verifiedRefreshToken.familyId()).isNotNull();
+
+    String tokenHash = refreshTokenHasher.hash(issuedRefreshToken);
+
+    String refreshTokenKey = REFRESH_TOKEN_KEY_PREFIX + tokenHash;
+
+    String familyKey = REFRESH_FAMILY_KEY_PREFIX + issuedRefreshFamilyId;
+
+    assertThat(redisTemplate.hasKey(refreshTokenKey)).isTrue();
+
+    assertThat(redisTemplate.hasKey(familyKey)).isTrue();
+
+    assertThat(redisTemplate.opsForValue().get(familyKey))
+        .isNotNull()
+        .contains("|ACTIVE|")
+        .doesNotContain(issuedRefreshToken);
 
     // ログインAPIで発行されたAccess Tokenによる認証を検証する。
     mockMvc
@@ -882,6 +929,7 @@ class SignupIntegrationTest {
       List<String> recipients = JsonPath.read(messageJson, "$.To[*].Address");
 
       if (!recipients.contains(email)) {
+
         continue;
       }
 
@@ -918,6 +966,7 @@ class SignupIntegrationTest {
     Matcher matcher = VERIFICATION_CODE_PATTERN.matcher(body);
 
     if (!matcher.find()) {
+
       throw new AssertionError("Verification code was not found in the email.");
     }
 
@@ -925,6 +974,7 @@ class SignupIntegrationTest {
   }
 
   private static String createRedisKey(long userId) {
+
     return REDIS_KEY_PREFIX + userId;
   }
 

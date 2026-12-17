@@ -47,8 +47,7 @@ class TenantMembershipServiceTest {
     when(membership.getTenantId()).thenReturn(10L);
     when(membership.getRole()).thenReturn(TenantRole.HQ_ADMIN);
 
-    when(tenantMembershipRepository.findAllByUser_IdAndStatus(1L, OrganizationStatus.ACTIVE))
-        .thenReturn(List.of(membership));
+    when(tenantMembershipRepository.findActiveByUserId(1L)).thenReturn(List.of(membership));
 
     when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
         .thenReturn(Optional.of(tenant));
@@ -71,8 +70,7 @@ class TenantMembershipServiceTest {
 
     when(membership.getTenantId()).thenReturn(10L);
 
-    when(tenantMembershipRepository.findAllByUser_IdAndStatus(1L, OrganizationStatus.ACTIVE))
-        .thenReturn(List.of(membership));
+    when(tenantMembershipRepository.findActiveByUserId(1L)).thenReturn(List.of(membership));
 
     when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
         .thenReturn(Optional.empty());
@@ -85,8 +83,7 @@ class TenantMembershipServiceTest {
   @Test
   @DisplayName("활성 회사 소속이 없으면 빈 목록을 반환한다")
   void returnsEmptyListWhenNoMemberships() {
-    when(tenantMembershipRepository.findAllByUser_IdAndStatus(1L, OrganizationStatus.ACTIVE))
-        .thenReturn(List.of());
+    when(tenantMembershipRepository.findActiveByUserId(1L)).thenReturn(List.of());
 
     List<TenantMembershipResponse> result = tenantMembershipService.getMyMemberships(principal);
 

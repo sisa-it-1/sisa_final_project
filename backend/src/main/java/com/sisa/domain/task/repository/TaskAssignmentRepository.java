@@ -68,7 +68,11 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
           JOIN Task t
             ON t.id = a.taskId
            AND t.tenantId = a.tenantId
+          JOIN Branch b
+            ON b.id = a.branchId
+           AND b.tenantId = a.tenantId
           WHERE a.tenantId = :tenantId
+            AND b.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
             AND (
               :isHqAdmin = true
               OR (
@@ -77,7 +81,7 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
               )
               OR (
                 :isStaff = true
-                AND a.branchId IN :activeBranchIds
+                AND a.branchId IN :staffBranchIds
                 AND (
                   a.tenantMembershipId = :tenantMembershipId
                   OR a.tenantMembershipId IS NULL
@@ -99,7 +103,11 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
           JOIN Task t
             ON t.id = a.taskId
            AND t.tenantId = a.tenantId
+          JOIN Branch b
+            ON b.id = a.branchId
+           AND b.tenantId = a.tenantId
           WHERE a.tenantId = :tenantId
+            AND b.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
             AND (
               :isHqAdmin = true
               OR (
@@ -108,7 +116,7 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
               )
               OR (
                 :isStaff = true
-                AND a.branchId IN :activeBranchIds
+                AND a.branchId IN :staffBranchIds
                 AND (
                   a.tenantMembershipId = :tenantMembershipId
                   OR a.tenantMembershipId IS NULL
@@ -125,7 +133,7 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
       @Param("isManager") boolean isManager,
       @Param("isStaff") boolean isStaff,
       @Param("managedBranchIds") Set<Long> managedBranchIds,
-      @Param("activeBranchIds") Set<Long> activeBranchIds,
+      @Param("staffBranchIds") Set<Long> staffBranchIds,
       @Param("tenantMembershipId") Long tenantMembershipId,
       @Param("branchId") Long branchId,
       @Param("status") com.sisa.domain.task.entity.TaskAssignmentStatus status,

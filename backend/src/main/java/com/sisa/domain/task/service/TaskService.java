@@ -1,7 +1,6 @@
 package com.sisa.domain.task.service;
 
-import com.sisa.domain.organization.entity.OrganizationStatus;
-import com.sisa.domain.organization.repository.TenantRepository;
+import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.task.dto.TaskCreateRequest;
 import com.sisa.domain.task.dto.TaskResponse;
 import com.sisa.domain.task.dto.TaskSummary;
@@ -25,11 +24,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskService {
 
   private final TaskRepository taskRepository;
-  private final TenantRepository tenantRepository;
+  private final MembershipAccess membershipAccess;
 
   public TaskResponse create(TaskActor actor, TaskCreateRequest request) {
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     validateTitle(request.title());
     validateContent(request.content());
@@ -45,7 +44,7 @@ public class TaskService {
   public TaskResponse updateDraft(TaskActor actor, Long taskId, TaskUpdateRequest request) {
 
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     Task task =
         taskRepository
@@ -69,6 +68,7 @@ public class TaskService {
     validateDueAt(dueAt);
 
     task.update(title, content, dueAt);
+    taskRepository.flush();
 
     return TaskResponse.from(task);
   }
@@ -76,7 +76,7 @@ public class TaskService {
   @Transactional(readOnly = true)
   public TaskResponse getDetail(TaskActor actor, Long taskId) {
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     Task task =
         taskRepository
@@ -90,7 +90,7 @@ public class TaskService {
   public Page<TaskSummary> getList(TaskActor actor, TaskStatus status, Pageable pageable) {
 
     validateHqAdmin(actor);
-    validateActiveTenant(actor.tenantId());
+    membershipAccess.requireTenant(actor.userId(), actor.tenantId());
 
     Page<Task> tasks =
         status == null
@@ -103,15 +103,6 @@ public class TaskService {
 
   private void validateHqAdmin(TaskActor actor) {
     if (actor == null || actor.role() != TaskRole.HQ_ADMIN) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
-  }
-
-  private void validateActiveTenant(Long tenantId) {
-    boolean active =
-        tenantRepository.findByIdAndStatus(tenantId, OrganizationStatus.ACTIVE).isPresent();
-
-    if (!active) {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
   }

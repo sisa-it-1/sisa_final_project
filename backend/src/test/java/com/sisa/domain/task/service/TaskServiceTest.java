@@ -5,9 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-import com.sisa.domain.organization.entity.OrganizationStatus;
-import com.sisa.domain.organization.entity.Tenant;
-import com.sisa.domain.organization.repository.TenantRepository;
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.task.dto.TaskCreateRequest;
 import com.sisa.domain.task.dto.TaskResponse;
 import com.sisa.domain.task.dto.TaskUpdateRequest;
@@ -34,7 +33,7 @@ class TaskServiceTest {
 
   @Mock private TaskRepository taskRepository;
 
-  @Mock private TenantRepository tenantRepository;
+  @Mock private MembershipAccess membershipAccess;
 
   @InjectMocks private TaskService taskService;
 
@@ -48,9 +47,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("HQ_ADMIN은 업무를 등록할 수 있다")
   void createTask() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     LocalDateTime dueAt = LocalDateTime.now().plusDays(1);
     TaskCreateRequest request = new TaskCreateRequest("Test task", "Content", dueAt);
 
@@ -60,6 +56,7 @@ class TaskServiceTest {
 
     assertThat(response.title()).isEqualTo("Test task");
     assertThat(response.status()).isEqualTo(TaskStatus.DRAFT);
+    verify(membershipAccess).requireTenant(1L, 10L);
     verify(taskRepository).save(any(Task.class));
   }
 
@@ -81,9 +78,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("버전이 다르면 초안을 수정할 수 없다")
   void updateDraftWithVersionConflict() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Original", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findForUpdate(10L, 100L)).thenReturn(Optional.of(task));
@@ -99,9 +93,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("HQ_ADMIN은 업무 상세를 조회할 수 있다")
   void getDetailSuccess() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Test task", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findByTenantIdAndId(10L, 100L)).thenReturn(Optional.of(task));
@@ -115,9 +106,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("존재하지 않는 업무 상세 조회는 실패한다")
   void getDetailNotFound() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     when(taskRepository.findByTenantIdAndId(10L, 999L)).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> taskService.getDetail(hqAdmin, 999L))
@@ -129,9 +117,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("존재하지 않는 업무는 수정할 수 없다")
   void updateDraftNotFound() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     when(taskRepository.findForUpdate(10L, 999L)).thenReturn(Optional.empty());
 
     TaskUpdateRequest request = new TaskUpdateRequest(0L, "Changed", null, null);
@@ -147,9 +132,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("HQ_ADMIN은 업무 목록을 조회할 수 있다")
   void getListSuccess() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Test task", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findAllByTenantIdOrderByCreatedAtDescIdDesc(
@@ -172,15 +154,12 @@ class TaskServiceTest {
         .extracting(exception -> ((BusinessException) exception).getErrorCode())
         .isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED);
 
-    verifyNoInteractions(tenantRepository, taskRepository);
+    verifyNoInteractions(membershipAccess, taskRepository);
   }
 
   @Test
   @DisplayName("과거 마감일로 업무를 등록할 수 없다")
   void createTaskWithPastDueAt() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     TaskCreateRequest request =
         new TaskCreateRequest("Test task", "Content", LocalDateTime.now().minusDays(1));
 
@@ -195,9 +174,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("과거 마감일로 업무를 수정할 수 없다")
   void updateDraftWithPastDueAt() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Original", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findForUpdate(10L, 100L)).thenReturn(Optional.of(task));
@@ -215,9 +191,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("게시된 업무는 수정할 수 없다")
   void updatePublishedTaskDenied() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Original", "Content", LocalDateTime.now().plusDays(1));
 
     task.publish(LocalDateTime.now());
@@ -237,8 +210,9 @@ class TaskServiceTest {
   @Test
   @DisplayName("비활성 테넌트에는 업무를 등록할 수 없다")
   void createTaskDeniedForInactiveTenant() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.empty());
+    doThrow(new BusinessException(OrganizationErrorCode.NOT_FOUND))
+        .when(membershipAccess)
+        .requireTenant(1L, 10L);
 
     TaskCreateRequest request =
         new TaskCreateRequest("Test task", "Content", LocalDateTime.now().plusDays(1));
@@ -246,7 +220,7 @@ class TaskServiceTest {
     assertThatThrownBy(() -> taskService.create(hqAdmin, request))
         .isInstanceOf(BusinessException.class)
         .extracting(exception -> ((BusinessException) exception).getErrorCode())
-        .isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED);
+        .isEqualTo(OrganizationErrorCode.NOT_FOUND);
 
     verify(taskRepository, never()).save(any(Task.class));
   }
@@ -254,9 +228,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("빈 제목으로 업무를 등록할 수 없다")
   void createTaskWithBlankTitle() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     TaskCreateRequest request =
         new TaskCreateRequest("   ", "Content", LocalDateTime.now().plusDays(1));
 
@@ -271,9 +242,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("10,000자를 초과하는 내용으로 업무를 등록할 수 없다")
   void createTaskWithTooLongContent() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     TaskCreateRequest request =
         new TaskCreateRequest("Test task", "a".repeat(10001), LocalDateTime.now().plusDays(1));
 
@@ -288,9 +256,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("빈 제목으로 업무를 수정할 수 없다")
   void updateDraftWithBlankTitle() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Original", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findForUpdate(10L, 100L)).thenReturn(Optional.of(task));
@@ -306,9 +271,6 @@ class TaskServiceTest {
   @Test
   @DisplayName("10,000자를 초과하는 내용으로 업무를 수정할 수 없다")
   void updateDraftWithTooLongContent() {
-    when(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .thenReturn(Optional.of(Tenant.create("Test Company")));
-
     Task task = Task.create(10L, 1L, "Original", "Content", LocalDateTime.now().plusDays(1));
 
     when(taskRepository.findForUpdate(10L, 100L)).thenReturn(Optional.of(task));

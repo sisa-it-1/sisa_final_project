@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthRateLimitService;
@@ -17,6 +18,7 @@ import com.sisa.global.error.GlobalExceptionHandler;
 import com.sisa.global.security.*;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -64,7 +66,8 @@ class OrganizationControllerTest {
   @Test
   void returnsMyMembershipsForAuthenticatedUser() throws Exception {
     AuthenticatedUser principal =
-        new AuthenticatedUser(1L, "user@example.com", "test-user", UserStatus.ACTIVE);
+        new AuthenticatedUser(
+            1L, "user@example.com", "test-user", UserStatus.ACTIVE, TenantContext.tenant(10L));
 
     when(jwtTokenProvider.verifyAccessToken(TOKEN))
         .thenReturn(
@@ -72,7 +75,8 @@ class OrganizationControllerTest {
                 1L,
                 "test-token-id",
                 Instant.parse("2026-12-13T10:00:00Z"),
-                Instant.parse("2026-12-13T10:15:00Z")));
+                Instant.parse("2026-12-13T10:15:00Z"),
+                new AccessTokenContext(principal.tenantContext(), UUID.randomUUID())));
 
     when(authenticatedUserService.load(1L)).thenReturn(principal);
 

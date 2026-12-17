@@ -3,16 +3,24 @@ package com.sisa.domain.task.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.service.MembershipAccessService;
 import com.sisa.domain.task.dto.TaskCancelResponse;
 import com.sisa.domain.task.dto.TaskPublishRequest;
 import com.sisa.domain.task.dto.TaskPublishResponse;
+import com.sisa.domain.task.dto.TaskUpdateRequest;
 import com.sisa.domain.task.entity.Task;
 import com.sisa.domain.task.entity.TaskAssignment;
 import com.sisa.domain.task.entity.TaskAssignmentStatus;
 import com.sisa.domain.task.entity.TaskStatus;
+import com.sisa.domain.task.error.TaskErrorCode;
 import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.domain.task.repository.TaskRepository;
+import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.config.JpaAuditingConfig;
+import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.AuthenticatedUser;
+import com.sisa.global.security.TenantContext;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -35,7 +44,13 @@ import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
 @DataJpaTest
-@Import({JpaAuditingConfig.class, TaskPublishService.class})
+@Import({
+  JpaAuditingConfig.class,
+  MembershipAccessService.class,
+  TaskActorResolver.class,
+  TaskPublishService.class,
+  TaskService.class
+})
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -57,6 +72,10 @@ class TaskPublishServiceIntegrationTest {
   }
 
   @Autowired private TaskPublishService taskPublishService;
+
+  @Autowired private TaskActorResolver taskActorResolver;
+
+  @Autowired private TaskService taskService;
 
   @Autowired private TaskRepository taskRepository;
 
@@ -131,12 +150,12 @@ class TaskPublishServiceIntegrationTest {
   @Test
   @DisplayName("비활성 지점으로 발행하면 실패하고 작업 상태가 유지된다")
   void publishFailsWhenBranchIsInactive() {
-    // given
-    TaskPublishRequest request = new TaskPublishRequest(List.of(102L), 0L);
+    TaskPublishRequest request = new TaskPublishRequest(List.of(101L, 102L), 0L);
 
-    // when & then
     assertThatThrownBy(() -> taskPublishService.publish(actor, savedTask.getId(), request))
-        .isInstanceOf(RuntimeException.class);
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(OrganizationErrorCode.NOT_FOUND));
 
     Task unchangedTask = taskRepository.findByTenantIdAndId(1L, savedTask.getId()).orElseThrow();
 
@@ -253,6 +272,85 @@ class TaskPublishServiceIntegrationTest {
         .hasSize(1);
   }
 
+  @Test
+  void deniesCrossContextAccessEvenWhenUserIsHqAdminInBothTenants() {
+    var selectedTenant =
+        new AuthenticatedUser(
+            1L, "task-test@example.com", "작업 테스트", UserStatus.ACTIVE, TenantContext.tenant(1L));
+    var otherTenant =
+        new AuthenticatedUser(
+            1L, "task-test@example.com", "작업 테스트", UserStatus.ACTIVE, TenantContext.tenant(2L));
+
+    assertThat(taskActorResolver.resolve(selectedTenant, 1L)).isEqualTo(actor);
+    assertThat(taskActorResolver.resolve(otherTenant, 2L).tenantId()).isEqualTo(2L);
+    assertThatThrownBy(() -> taskActorResolver.resolve(selectedTenant, 2L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+  }
+
+  @Test
+  void sharedPolicyRejectsDistributionByMember() {
+    jdbcTemplate.update("UPDATE tenant_memberships SET role = 'MEMBER' WHERE id = 1");
+    var request = new TaskPublishRequest(List.of(101L), savedTask.getVersion());
+
+    assertThatThrownBy(() -> taskPublishService.publish(actor, savedTask.getId(), request))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error ->
+                assertThat(error.getErrorCode())
+                    .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED));
+    assertThat(taskRepository.findByTenantIdAndId(1L, savedTask.getId()).orElseThrow().getStatus())
+        .isEqualTo(TaskStatus.DRAFT);
+    assertThat(
+            taskAssignmentRepository.findAllByTenantIdAndTaskIdOrderByIdAsc(1L, savedTask.getId()))
+        .isEmpty();
+  }
+
+  @Test
+  void rollsBackTaskPublicationIfAssignmentInsertFails() {
+    var existing =
+        taskAssignmentRepository.saveAndFlush(
+            TaskAssignment.create(
+                1L, savedTask.getId(), 101L, null, actor.userId(), LocalDateTime.now()));
+    var request = new TaskPublishRequest(List.of(101L), savedTask.getVersion());
+
+    assertThatThrownBy(() -> taskPublishService.publish(actor, savedTask.getId(), request))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    Task persisted = taskRepository.findByTenantIdAndId(1L, savedTask.getId()).orElseThrow();
+    assertThat(persisted.getStatus()).isEqualTo(TaskStatus.DRAFT);
+    assertThat(persisted.getVersion()).isEqualTo(savedTask.getVersion());
+    assertThat(
+            taskAssignmentRepository.findAllByTenantIdAndTaskIdOrderByIdAsc(1L, savedTask.getId()))
+        .extracting(TaskAssignment::getId)
+        .containsExactly(existing.getId());
+  }
+
+  @Test
+  void returnsPersistedDraftVersionAndRejectsStaleUpdate() {
+    var response =
+        taskService.updateDraft(
+            actor,
+            savedTask.getId(),
+            new TaskUpdateRequest(savedTask.getVersion(), "새 제목", null, null));
+    Task persisted = taskRepository.findByTenantIdAndId(1L, savedTask.getId()).orElseThrow();
+
+    assertThat(response.version())
+        .isEqualTo(persisted.getVersion())
+        .isEqualTo(savedTask.getVersion() + 1);
+    assertThat(persisted.getTitle()).isEqualTo("새 제목");
+    assertThatThrownBy(
+            () ->
+                taskService.updateDraft(
+                    actor,
+                    savedTask.getId(),
+                    new TaskUpdateRequest(savedTask.getVersion(), "오래된 요청", null, null)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error ->
+                assertThat(error.getErrorCode()).isEqualTo(TaskErrorCode.TASK_VERSION_CONFLICT));
+  }
+
   private void insertTestData() {
     jdbcTemplate.update(
         """
@@ -274,7 +372,8 @@ class TaskPublishServiceIntegrationTest {
       INSERT INTO tenant_memberships
         (id, tenant_id, user_id, role, status, joined_at, created_at, updated_at)
       VALUES
-        (1, 1, 1, 'HQ_ADMIN', 'ACTIVE', NOW(), NOW(), NOW())
+        (1, 1, 1, 'HQ_ADMIN', 'ACTIVE', NOW(), NOW(), NOW()),
+        (2, 2, 1, 'HQ_ADMIN', 'ACTIVE', NOW(), NOW(), NOW())
       """);
 
     jdbcTemplate.update(

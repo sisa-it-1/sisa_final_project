@@ -1,14 +1,14 @@
 package com.sisa.domain.task.service;
 
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.entity.BranchMembership;
-import com.sisa.domain.organization.entity.BranchMembershipStatus;
 import com.sisa.domain.organization.entity.BranchRole;
-import com.sisa.domain.organization.entity.OrganizationStatus;
+import com.sisa.domain.organization.entity.MembershipStatus;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
-import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.task.error.TaskErrorCode;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.security.AuthenticatedUser;
@@ -26,26 +26,22 @@ public class AssignmentActorResolver {
 
   private final TenantMembershipRepository tenantMembershipRepository;
   private final BranchMembershipRepository branchMembershipRepository;
-  private final TenantRepository tenantRepository;
+  private final MembershipAccess membershipAccess;
 
-  public AssignmentActor resolve(AuthenticatedUser principal, Long tenantId) {
-    if (principal == null || tenantId == null || tenantId <= 0) {
+  public AssignmentActor resolve(AuthenticatedUser principal, Long pathTenantId) {
+    if (principal == null) {
+      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
+    }
+    Long tenantId = principal.requireTenantId();
+    if (!tenantId.equals(pathTenantId)) {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
 
-    if (tenantRepository.findByIdAndStatus(tenantId, OrganizationStatus.ACTIVE).isEmpty()) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
-
-    List<TenantMembership> memberships =
-        tenantMembershipRepository.findAllByUser_IdAndTenantIdAndStatus(
-            principal.userId(), tenantId, OrganizationStatus.ACTIVE);
-
-    if (memberships.size() != 1) {
-      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
-    }
-
-    TenantMembership membership = memberships.get(0);
+    membershipAccess.requireTenant(principal.userId(), tenantId);
+    TenantMembership membership =
+        tenantMembershipRepository
+            .findByTenantIdAndUserId(tenantId, principal.userId())
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
 
     if (membership.getRole() == TenantRole.HQ_ADMIN) {
       return new AssignmentActor(
@@ -58,12 +54,17 @@ public class AssignmentActorResolver {
           Set.of());
     }
 
-    List<BranchMembership> branchMemberships =
-        branchMembershipRepository.findAllByTenantMembershipIdAndTenantIdAndStatus(
-            membership.getId(), tenantId, BranchMembershipStatus.ACTIVE);
-
     Set<Long> activeBranchIds =
-        branchMemberships.stream().map(BranchMembership::getBranchId).collect(Collectors.toSet());
+        branchMembershipRepository.findActiveBranches(tenantId, membership.getId()).stream()
+            .map(Branch::getId)
+            .collect(Collectors.toSet());
+    List<BranchMembership> branchMemberships =
+        branchMembershipRepository
+            .findByTenantIdAndTenantMembershipIdAndStatus(
+                tenantId, membership.getId(), MembershipStatus.ACTIVE)
+            .stream()
+            .filter(branch -> activeBranchIds.contains(branch.getBranchId()))
+            .toList();
 
     Set<Long> managedBranchIds =
         branchMemberships.stream()

@@ -8,17 +8,24 @@ import com.sisa.domain.auth.config.JwtConfig;
 import com.sisa.domain.auth.config.RefreshTokenConfig;
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenRepository;
+import com.sisa.domain.auth.repository.RefreshTokenInitialSaveStatus;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
+import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.RefreshTokenMetadata;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -44,6 +51,7 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
@@ -57,7 +65,7 @@ import org.testcontainers.utility.DockerImageName;
       RefreshTokenConfig.class,
       RefreshTokenGenerator.class,
       RefreshTokenHasher.class,
-      RefreshTokenRepository.class,
+      RefreshTokenV3Repository.class,
       RefreshTokenService.class,
       RefreshTokenServiceIntegrationTest.RedisTestConfig.class
     })
@@ -78,7 +86,9 @@ class RefreshTokenServiceIntegrationTest {
 
   private static final int REDIS_PORT = 6379;
 
-  private static final String KEY_PREFIX = "auth:refresh-token:v1:";
+  private static final String KEY_PREFIX = "auth:refresh-token:v3:";
+
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v3:";
 
   private static final Long USER_ID = 1L;
 
@@ -94,7 +104,7 @@ class RefreshTokenServiceIntegrationTest {
 
   @Autowired private RefreshTokenHasher hasher;
 
-  @Autowired private RefreshTokenRepository repository;
+  @Autowired private RefreshTokenV3Repository repository;
 
   @Autowired private RefreshTokenService service;
 
@@ -128,23 +138,33 @@ class RefreshTokenServiceIntegrationTest {
 
     String key = keyOf(issued.tokenValue());
 
+    String familyKey = familyKey(issued.familyId());
+
     assertThat(RefreshTokenGenerator.isValidToken(issued.tokenValue())).isTrue();
 
     assertThat(issued.expiresInSeconds()).isEqualTo(TTL.toSeconds());
 
+    assertThat(issued.expiresAt()).isEqualTo(issued.issuedAt().plus(TTL));
+
     assertThat(redisTemplate.hasKey(key)).isTrue();
 
-    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS))
-        .isPositive()
-        .isLessThanOrEqualTo(TTL.toMillis());
+    assertThat(redisTemplate.hasKey(familyKey)).isTrue();
+
+    assertAbsoluteExpiration(key, issued.expiresAt());
+
+    assertAbsoluteExpiration(familyKey, issued.expiresAt());
 
     String storedValue = redisTemplate.opsForValue().get(key);
+
+    String storedFamily = redisTemplate.opsForValue().get(familyKey);
 
     assertThat(key).doesNotContain(issued.tokenValue());
 
     assertThat(storedValue).isNotNull().doesNotContain(issued.tokenValue());
 
-    VerifiedRefreshToken verified = service.verifyRefreshToken(issued.tokenValue());
+    assertThat(storedFamily).isNotNull().doesNotContain(issued.tokenValue()).contains("|ACTIVE|");
+
+    VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(issued.tokenValue());
 
     assertThat(verified.userId()).isEqualTo(USER_ID.longValue());
 
@@ -154,9 +174,17 @@ class RefreshTokenServiceIntegrationTest {
 
     assertThat(verified.expiresAt()).isEqualTo(issued.expiresAt());
 
+    assertThat(verified.tenantContext()).isEqualTo(TenantContext.account());
+
     assertThat(service.revokeRefreshToken(issued.tokenValue())).isTrue();
 
-    assertThat(redisTemplate.hasKey(key)).isFalse();
+    assertThat(redisTemplate.hasKey(key)).isTrue();
+
+    assertThat(redisTemplate.opsForValue().get(familyKey)).contains("|REVOKED|");
+
+    assertAbsoluteExpiration(key, issued.expiresAt());
+
+    assertAbsoluteExpiration(familyKey, issued.expiresAt());
 
     assertFailure(
         () -> service.verifyRefreshToken(issued.tokenValue()), AuthErrorCode.REFRESH_TOKEN_INVALID);
@@ -172,17 +200,25 @@ class RefreshTokenServiceIntegrationTest {
 
     String key = keyOf(issued.tokenValue());
 
-    redisTemplate.expire(key, Duration.ofSeconds(30));
+    String familyKey = familyKey(issued.familyId());
 
-    Long ttlBefore = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+    long expirationBefore = readAbsoluteExpiration(key);
+
+    long familyExpirationBefore = readAbsoluteExpiration(familyKey);
+
+    assertThat(expirationBefore).isEqualTo(issued.expiresAt().toEpochMilli());
+
+    assertThat(familyExpirationBefore).isEqualTo(issued.expiresAt().toEpochMilli());
 
     service.verifyRefreshToken(issued.tokenValue());
 
-    Long ttlAfter = redisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+    assertThat(readAbsoluteExpiration(key)).isEqualTo(expirationBefore);
 
-    assertThat(ttlBefore).isPositive();
+    assertThat(readAbsoluteExpiration(familyKey)).isEqualTo(familyExpirationBefore);
 
-    assertThat(ttlAfter).isPositive().isLessThanOrEqualTo(ttlBefore);
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS)).isPositive();
+
+    assertThat(redisTemplate.getExpire(familyKey, TimeUnit.MILLISECONDS)).isPositive();
   }
 
   @Test
@@ -259,7 +295,7 @@ class RefreshTokenServiceIntegrationTest {
     assertFailure(
         () -> service.verifyRefreshToken(first.tokenValue()), AuthErrorCode.REFRESH_TOKEN_INVALID);
 
-    VerifiedRefreshToken verified = service.verifyRefreshToken(second.tokenValue());
+    VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(second.tokenValue());
 
     assertThat(verified.userId()).isEqualTo(USER_ID.longValue());
 
@@ -278,7 +314,7 @@ class RefreshTokenServiceIntegrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"NO_TTL", "INVALID_JSON", "WRONG_TYPE"})
+  @ValueSource(strings = {"NO_TTL", "INVALID_RECORD", "WRONG_TYPE"})
   @DisplayName("不正なRedisデータを認証成功として扱わない")
   void rejectsCorruptedRedisData(String corruption) {
 
@@ -289,7 +325,7 @@ class RefreshTokenServiceIntegrationTest {
     switch (corruption) {
       case "NO_TTL" -> redisTemplate.persist(key);
 
-      case "INVALID_JSON" ->
+      case "INVALID_RECORD" ->
           redisTemplate
               .opsForValue()
               .set(key, "invalid-refresh-token-metadata", Duration.ofMinutes(1));
@@ -326,7 +362,7 @@ class RefreshTokenServiceIntegrationTest {
 
     for (IssuedRefreshToken issued : issuedTokens) {
 
-      VerifiedRefreshToken verified = service.verifyRefreshToken(issued.tokenValue());
+      VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(issued.tokenValue());
 
       assertThat(verified.userId()).isEqualTo(USER_ID.longValue());
 
@@ -344,22 +380,46 @@ class RefreshTokenServiceIntegrationTest {
 
     createdKeys.add(redisKey);
 
-    Instant issuedAt = clock.instant();
+    Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
 
-    RefreshTokenMetadata metadata =
-        new RefreshTokenMetadata(USER_ID, UUID.randomUUID(), issuedAt, issuedAt.plus(TTL));
+    Instant expiresAt = issuedAt.plus(TTL);
 
-    List<Boolean> results = runConcurrently(32, () -> repository.save(tokenHash, metadata));
+    UUID familyId = UUID.randomUUID();
 
-    assertThat(results).filteredOn(Boolean.TRUE::equals).hasSize(1);
+    String redisFamilyKey = familyKey(familyId);
 
-    assertThat(results).filteredOn(Boolean.FALSE::equals).hasSize(31);
+    createdKeys.add(redisFamilyKey);
 
-    assertThat(repository.find(tokenHash)).contains(metadata);
+    RefreshTokenV3FamilyMetadata family =
+        new RefreshTokenV3FamilyMetadata(
+            USER_ID,
+            familyId,
+            RefreshTokenFamilyStatus.ACTIVE,
+            tokenHash,
+            issuedAt,
+            expiresAt,
+            TenantContext.account());
 
-    assertThat(redisTemplate.getExpire(redisKey, TimeUnit.MILLISECONDS))
-        .isPositive()
-        .isLessThanOrEqualTo(TTL.toMillis());
+    RefreshTokenRecord token =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    List<RefreshTokenInitialSaveStatus> results =
+        runConcurrently(32, () -> repository.saveInitial(family, token));
+
+    assertThat(results).filteredOn(RefreshTokenInitialSaveStatus.SAVED::equals).hasSize(1);
+
+    assertThat(results)
+        .filteredOn(RefreshTokenInitialSaveStatus.TOKEN_COLLISION::equals)
+        .hasSize(31);
+
+    assertThat(repository.findActive(tokenHash, clock.instant()))
+        .contains(
+            new VerifiedRefreshTokenV3(
+                USER_ID, familyId, issuedAt, expiresAt, TenantContext.account()));
+
+    assertAbsoluteExpiration(redisKey, expiresAt);
+
+    assertAbsoluteExpiration(redisFamilyKey, expiresAt);
   }
 
   @Test
@@ -395,8 +455,8 @@ class RefreshTokenServiceIntegrationTest {
 
       StringRedisTemplate unavailableTemplate = new StringRedisTemplate(unavailableFactory);
 
-      RefreshTokenRepository unavailableRepository =
-          new RefreshTokenRepository(unavailableTemplate);
+      RefreshTokenV3Repository unavailableRepository =
+          new RefreshTokenV3Repository(unavailableTemplate);
 
       RefreshTokenService unavailableService =
           new RefreshTokenService(properties, generator, hasher, unavailableRepository, clock);
@@ -412,6 +472,10 @@ class RefreshTokenServiceIntegrationTest {
           AuthErrorCode.REFRESH_TOKEN_UNAVAILABLE);
 
       assertFailure(
+          () -> unavailableService.rotateRefreshToken(token),
+          AuthErrorCode.REFRESH_TOKEN_UNAVAILABLE);
+
+      assertFailure(
           () -> unavailableService.revokeRefreshToken(token),
           AuthErrorCode.REFRESH_TOKEN_UNAVAILABLE);
 
@@ -421,11 +485,110 @@ class RefreshTokenServiceIntegrationTest {
     }
   }
 
+  @Test
+  @DisplayName("実Redisで会員IDを保持するRotationとReuse Detectionを実行する")
+  void rotatesAndDetectsReuse() {
+
+    IssuedRefreshToken initial = issue(USER_ID);
+
+    IssuedRefreshToken independent = issue(USER_ID);
+
+    RotatedRefreshToken rotationResult = service.rotateRefreshToken(initial.tokenValue());
+
+    IssuedRefreshToken rotated = rotationResult.refreshToken();
+
+    createdKeys.add(keyOf(rotated.tokenValue()));
+
+    assertThat(rotationResult.userId()).isEqualTo(USER_ID.longValue());
+
+    assertThat(rotated.tokenValue()).isNotEqualTo(initial.tokenValue());
+
+    assertThat(rotated.familyId()).isEqualTo(initial.familyId());
+
+    assertThat(rotated.expiresAt()).isEqualTo(initial.expiresAt());
+
+    VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(rotated.tokenValue());
+
+    assertThat(verified.userId()).isEqualTo(rotationResult.userId());
+
+    assertThat(verified.familyId()).isEqualTo(initial.familyId());
+
+    assertThat(verified.issuedAt()).isEqualTo(rotated.issuedAt());
+
+    assertThat(verified.expiresAt()).isEqualTo(rotated.expiresAt());
+
+    assertFailure(
+        () -> service.verifyRefreshToken(initial.tokenValue()),
+        AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertThat(service.verifyRefreshToken(rotated.tokenValue()).familyId())
+        .isEqualTo(initial.familyId());
+
+    assertFailure(
+        () -> service.rotateRefreshToken(initial.tokenValue()),
+        AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertThat(redisTemplate.opsForValue().get(familyKey(initial.familyId())))
+        .contains("|REVOKED|");
+
+    assertFailure(
+        () -> service.verifyRefreshToken(rotated.tokenValue()),
+        AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertThat(service.verifyRefreshToken(independent.tokenValue()).familyId())
+        .isEqualTo(independent.familyId());
+  }
+
+  @Test
+  @DisplayName("旧v1 Tokenをv3サービスで使用できない")
+  void rejectsLegacyToken() {
+
+    String token = generator.generate();
+
+    String legacyKey = "auth:refresh-token:v1:" + hasher.hash(token);
+
+    createdKeys.add(legacyKey);
+
+    redisTemplate.opsForValue().set(legacyKey, "legacy", Duration.ofMinutes(1));
+
+    assertFailure(() -> service.verifyRefreshToken(token), AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertFailure(() -> service.rotateRefreshToken(token), AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertThat(service.revokeRefreshToken(token)).isFalse();
+
+    assertThat(redisTemplate.opsForValue().get(legacyKey)).isEqualTo("legacy");
+  }
+
+  private long readAbsoluteExpiration(String key) {
+
+    DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+
+    script.setScriptText("return redis.call('PEXPIRETIME', KEYS[1])");
+
+    script.setResultType(Long.class);
+
+    Long expiration = redisTemplate.execute(script, List.of(key));
+
+    assertThat(expiration).isNotNull().isPositive();
+
+    return expiration;
+  }
+
+  private void assertAbsoluteExpiration(String key, Instant expectedExpiration) {
+
+    assertThat(redisTemplate.getExpire(key, TimeUnit.MILLISECONDS)).isPositive();
+
+    assertThat(readAbsoluteExpiration(key)).isEqualTo(expectedExpiration.toEpochMilli());
+  }
+
   private IssuedRefreshToken issue(Long userId) {
 
     IssuedRefreshToken issued = service.issueRefreshToken(userId);
 
     createdKeys.add(keyOf(issued.tokenValue()));
+
+    createdKeys.add(familyKey(issued.familyId()));
 
     return issued;
   }
@@ -433,6 +596,11 @@ class RefreshTokenServiceIntegrationTest {
   private String keyOf(String token) {
 
     return KEY_PREFIX + hasher.hash(token);
+  }
+
+  private static String familyKey(UUID familyId) {
+
+    return FAMILY_PREFIX + familyId;
   }
 
   private RefreshTokenService createService(Clock testClock) {
@@ -539,5 +707,115 @@ class RefreshTokenServiceIntegrationTest {
 
       return new StringRedisTemplate(connectionFactory);
     }
+  }
+
+  @Test
+  @DisplayName("TENANT ScopeをServiceのRotation後も維持する")
+  void preservesTenantContextDuringRotation() {
+
+    String tokenValue = generator.generate();
+    String tokenHash = hasher.hash(tokenValue);
+
+    UUID familyId = UUID.randomUUID();
+
+    Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+
+    Instant expiresAt = issuedAt.plusSeconds(60);
+
+    TenantContext context = TenantContext.tenant(Long.MAX_VALUE);
+
+    createdKeys.add(keyOf(tokenValue));
+    createdKeys.add(familyKey(familyId));
+
+    RefreshTokenV3FamilyMetadata family =
+        new RefreshTokenV3FamilyMetadata(
+            USER_ID,
+            familyId,
+            RefreshTokenFamilyStatus.ACTIVE,
+            tokenHash,
+            issuedAt,
+            expiresAt,
+            context);
+
+    RefreshTokenRecord record =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    assertThat(repository.saveInitial(family, record))
+        .isEqualTo(RefreshTokenInitialSaveStatus.SAVED);
+
+    assertThat(service.verifyRefreshToken(tokenValue).tenantContext()).isEqualTo(context);
+
+    RotatedRefreshToken rotated = service.rotateRefreshToken(tokenValue);
+
+    createdKeys.add(keyOf(rotated.refreshToken().tokenValue()));
+
+    assertThat(rotated.tenantContext()).isEqualTo(context);
+
+    assertThat(rotated.refreshToken().familyId()).isEqualTo(familyId);
+
+    assertThat(rotated.refreshToken().expiresAt()).isEqualTo(expiresAt);
+
+    assertThat(service.verifyRefreshToken(rotated.refreshToken().tokenValue()).tenantContext())
+        .isEqualTo(context);
+
+    assertThat(redisTemplate.opsForValue().get(familyKey(familyId)))
+        .endsWith("|TENANT|9223372036854775807");
+
+    assertFailure(
+        () -> service.verifyRefreshToken(tokenValue), AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertAbsoluteExpiration(familyKey(familyId), expiresAt);
+  }
+
+  @Test
+  @DisplayName("正常な旧v2セッションでもv3サービスでは使用できない")
+  void rejectsValidV2Session() {
+
+    String tokenValue = generator.generate();
+    String tokenHash = hasher.hash(tokenValue);
+
+    UUID familyId = UUID.randomUUID();
+
+    Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+
+    Instant expiresAt = issuedAt.plusSeconds(60);
+
+    String legacyTokenKey = "auth:refresh-token:v2:" + tokenHash;
+
+    String legacyFamilyKey = "auth:refresh-family:v2:" + familyId;
+
+    createdKeys.add(legacyTokenKey);
+    createdKeys.add(legacyFamilyKey);
+
+    var legacyRepository =
+        new com.sisa.domain.auth.repository.RefreshTokenV2Repository(redisTemplate);
+
+    var legacyFamily =
+        new com.sisa.domain.auth.token.RefreshTokenFamilyMetadata(
+            USER_ID, familyId, RefreshTokenFamilyStatus.ACTIVE, tokenHash, issuedAt, expiresAt);
+
+    var tokenRecord =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    assertThat(legacyRepository.saveInitial(legacyFamily, tokenRecord))
+        .isEqualTo(RefreshTokenInitialSaveStatus.SAVED);
+
+    assertThat(legacyRepository.findActive(tokenHash, clock.instant())).isPresent();
+
+    String before = redisTemplate.opsForValue().get(legacyFamilyKey);
+
+    assertFailure(
+        () -> service.verifyRefreshToken(tokenValue), AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertFailure(
+        () -> service.rotateRefreshToken(tokenValue), AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    assertThat(service.revokeRefreshToken(tokenValue)).isFalse();
+
+    assertThat(redisTemplate.opsForValue().get(legacyFamilyKey)).isEqualTo(before);
+
+    assertThat(redisTemplate.hasKey(keyOf(tokenValue))).isFalse();
+
+    assertAbsoluteExpiration(legacyFamilyKey, expiresAt);
   }
 }

@@ -1,6 +1,7 @@
 package com.sisa.domain.task.controller;
 
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -10,10 +11,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthenticatedUserService;
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.entity.TenantMembership;
+import com.sisa.domain.organization.entity.TenantRole;
+import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.task.dto.TaskCreateRequest;
 import com.sisa.domain.task.dto.TaskResponse;
 import com.sisa.domain.task.dto.TaskSummary;
@@ -34,9 +40,12 @@ import com.sisa.global.security.CustomAccessDeniedHandler;
 import com.sisa.global.security.CustomAuthenticationEntryPoint;
 import com.sisa.global.security.SecurityConfig;
 import com.sisa.global.security.SecurityErrorResponseWriter;
+import com.sisa.global.security.TenantContext;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,7 +70,8 @@ import org.springframework.test.web.servlet.MockMvc;
   AuthRateLimitConfig.class,
   AuthRateLimitFilter.class,
   ClientIpResolver.class,
-  BearerTokenResolver.class
+  BearerTokenResolver.class,
+  TaskActorResolver.class
 })
 class TaskControllerTest {
 
@@ -72,7 +82,9 @@ class TaskControllerTest {
 
   @MockitoBean private TaskService taskService;
 
-  @MockitoBean private TaskActorResolver taskActorResolver;
+  @MockitoBean private MembershipAccess membershipAccess;
+
+  @MockitoBean private TenantMembershipRepository tenantMembershipRepository;
 
   @MockitoBean private AuthenticatedUserService authenticatedUserService;
 
@@ -86,14 +98,23 @@ class TaskControllerTest {
     return new AuthenticatedUser(1L, "user@example.com", "test-user", UserStatus.ACTIVE);
   }
 
-  private void authenticate() throws Exception {
+  private void authenticate() {
+    authenticate(TenantContext.tenant(10L));
+    TenantMembership membership = mock(TenantMembership.class);
+    given(membership.getRole()).willReturn(TenantRole.HQ_ADMIN);
+    given(tenantMembershipRepository.findByTenantIdAndUserId(10L, 1L))
+        .willReturn(Optional.of(membership));
+  }
+
+  private void authenticate(TenantContext context) {
     given(jwtTokenProvider.verifyAccessToken(TOKEN))
         .willReturn(
             new VerifiedAccessToken(
                 1L,
                 "test-token-id",
                 Instant.parse("2026-12-13T10:00:00Z"),
-                Instant.parse("2026-12-13T10:15:00Z")));
+                Instant.parse("2026-12-13T10:15:00Z"),
+                new AccessTokenContext(context, UUID.randomUUID())));
 
     given(authenticatedUserService.load(1L)).willReturn(principal());
   }
@@ -105,7 +126,30 @@ class TaskControllerTest {
         .andExpect(status().isUnauthorized())
         .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
 
-    verifyNoInteractions(taskActorResolver, taskService);
+    verifyNoInteractions(tenantMembershipRepository, membershipAccess, taskService);
+  }
+
+  @Test
+  void rejectsAccountScope() throws Exception {
+    authenticate(TenantContext.account());
+
+    mockMvc
+        .perform(get(URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN))
+        .andExpect(status().isForbidden());
+
+    verifyNoInteractions(tenantMembershipRepository, membershipAccess, taskService);
+  }
+
+  @Test
+  void rejectsPathOutsideSelectedTenant() throws Exception {
+    authenticate(TenantContext.tenant(20L));
+
+    mockMvc
+        .perform(get(URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("TASK_ACCESS_DENIED"));
+
+    verifyNoInteractions(tenantMembershipRepository, membershipAccess, taskService);
   }
 
   @Test
@@ -117,8 +161,6 @@ class TaskControllerTest {
     TaskResponse response =
         new TaskResponse(
             100L, "테스트 업무", "업무 내용", LocalDateTime.now().plusDays(1), TaskStatus.DRAFT, 0L);
-
-    given(taskActorResolver.resolve(principal(), 10L)).willReturn(actor);
 
     given(
             taskService.getList(
@@ -156,7 +198,6 @@ class TaskControllerTest {
         new TaskResponse(
             100L, "테스트 업무", "업무 내용", LocalDateTime.now().plusDays(1), TaskStatus.DRAFT, 0L);
 
-    given(taskActorResolver.resolve(principal(), 10L)).willReturn(actor);
     given(
             taskService.create(
                 org.mockito.ArgumentMatchers.eq(actor),
@@ -183,7 +224,7 @@ class TaskControllerTest {
         .andExpect(jsonPath("$.title").value("테스트 업무"))
         .andExpect(jsonPath("$.status").value("DRAFT"));
 
-    verify(taskActorResolver).resolve(principal(), 10L);
+    verify(membershipAccess).requireTenant(1L, 10L);
     verify(taskService)
         .create(
             org.mockito.ArgumentMatchers.eq(actor),
@@ -200,7 +241,6 @@ class TaskControllerTest {
         new TaskResponse(
             100L, "테스트 업무", "업무 내용", LocalDateTime.now().plusDays(1), TaskStatus.DRAFT, 0L);
 
-    given(taskActorResolver.resolve(principal(), 10L)).willReturn(actor);
     given(taskService.getDetail(actor, 100L)).willReturn(response);
 
     mockMvc
@@ -211,7 +251,7 @@ class TaskControllerTest {
         .andExpect(jsonPath("$.title").value("테스트 업무"))
         .andExpect(jsonPath("$.status").value("DRAFT"));
 
-    verify(taskActorResolver).resolve(principal(), 10L);
+    verify(membershipAccess).requireTenant(1L, 10L);
     verify(taskService).getDetail(actor, 100L);
   }
 
@@ -225,7 +265,6 @@ class TaskControllerTest {
         new TaskResponse(
             100L, "수정된 업무", "수정된 내용", LocalDateTime.now().plusDays(2), TaskStatus.DRAFT, 1L);
 
-    given(taskActorResolver.resolve(principal(), 10L)).willReturn(actor);
     given(
             taskService.updateDraft(
                 org.mockito.ArgumentMatchers.eq(actor),
@@ -254,7 +293,7 @@ class TaskControllerTest {
         .andExpect(jsonPath("$.title").value("수정된 업무"))
         .andExpect(jsonPath("$.version").value(1));
 
-    verify(taskActorResolver).resolve(principal(), 10L);
+    verify(membershipAccess).requireTenant(1L, 10L);
     verify(taskService)
         .updateDraft(
             org.mockito.ArgumentMatchers.eq(actor),

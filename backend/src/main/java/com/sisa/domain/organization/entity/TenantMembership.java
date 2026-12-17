@@ -1,6 +1,5 @@
 package com.sisa.domain.organization.entity;
 
-import com.sisa.domain.user.entity.User;
 import com.sisa.global.common.entity.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -9,21 +8,17 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
-import lombok.AccessLevel;
 import lombok.Getter;
-import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 @Entity
-@Table(name = "tenant_memberships")
 @Getter
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Table(name = "tenant_memberships")
 public class TenantMembership extends BaseTimeEntity {
+  protected TenantMembership() {}
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,9 +27,8 @@ public class TenantMembership extends BaseTimeEntity {
   @Column(name = "tenant_id", nullable = false)
   private Long tenantId;
 
-  @ManyToOne(fetch = jakarta.persistence.FetchType.LAZY)
-  @JoinColumn(name = "user_id", nullable = false)
-  private User user;
+  @Column(name = "user_id", nullable = false)
+  private Long userId;
 
   @Enumerated(EnumType.STRING)
   @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -44,11 +38,66 @@ public class TenantMembership extends BaseTimeEntity {
   @Enumerated(EnumType.STRING)
   @JdbcTypeCode(SqlTypes.VARCHAR)
   @Column(name = "status", nullable = false, length = 20)
-  private OrganizationStatus status;
+  private MembershipStatus status;
 
   @Column(name = "joined_at", nullable = false)
   private LocalDateTime joinedAt;
 
   @Column(name = "ended_at")
   private LocalDateTime endedAt;
+
+  private TenantMembership(Long tenantId, Long userId, TenantRole role, LocalDateTime joinedAt) {
+    if (tenantId == null) {
+      throw new IllegalArgumentException("Tenant id cannot be null");
+    }
+    if (userId == null) {
+      throw new IllegalArgumentException("User id cannot be null");
+    }
+    if (role == null) {
+      throw new IllegalArgumentException("Role cannot be null");
+    }
+    if (joinedAt == null) {
+      throw new IllegalArgumentException("Joined at cannot be null");
+    }
+
+    this.tenantId = tenantId;
+    this.userId = userId;
+    this.role = role;
+    this.joinedAt = joinedAt;
+    this.status = MembershipStatus.ACTIVE;
+  }
+
+  public static TenantMembership join(
+      Long tenantId, Long userId, TenantRole role, LocalDateTime joinedAt) {
+    return new TenantMembership(tenantId, userId, role, joinedAt);
+  }
+
+  public void changeRole(TenantRole newRole) {
+    if (newRole == null) {
+      throw new IllegalArgumentException("New role cannot be null");
+    }
+    this.role = newRole;
+  }
+
+  public void deactivate(LocalDateTime endedAt) {
+    if (this.status == MembershipStatus.INACTIVE) {
+      return;
+    }
+    if (endedAt == null) {
+      throw new IllegalArgumentException("Ended at cannot be null");
+    }
+    if (endedAt.isBefore(this.joinedAt)) {
+      throw new IllegalArgumentException("Ended at cannot be before joined at");
+    }
+    this.endedAt = endedAt;
+    this.status = MembershipStatus.INACTIVE;
+  }
+
+  public void reactivate() {
+    if (this.status == MembershipStatus.ACTIVE) {
+      return;
+    }
+    this.endedAt = null;
+    this.status = MembershipStatus.ACTIVE;
+  }
 }

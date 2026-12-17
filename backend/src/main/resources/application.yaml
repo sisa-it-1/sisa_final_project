@@ -2,11 +2,6 @@ server:
   forward-headers-strategy: none
 
 spring:
-  datasource:
-    url: jdbc:mysql://localhost:3306/sisa_final_project
-    username: root
-    password: ${DB_PASSWORD}
-    driver-class-name: com.mysql.cj.jdbc.Driver
   application:
     name: finalProject
 
@@ -102,12 +97,41 @@ app:
           max-requests: 5
           window: 5m
 
+      google-challenge:
+        ip:
+          max-requests: 30
+          window: 1m
+
+      google-login:
+        ip:
+          max-requests: 30
+          window: 1m
+
+      refresh:
+        ip:
+          max-requests: 60
+          window: 1m
+
+      logout:
+        ip:
+          max-requests: 60
+          window: 1m
+
+
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}
       issuer: tsunagu-work
       audience: tsunagu-work-api
       access-token-ttl: 15m
       clock-skew: 30s
+
+    google:
+      enabled: ${AUTH_GOOGLE_ENABLED:false}
+      client-id: ${AUTH_GOOGLE_CLIENT_ID:}
+      connect-timeout: ${AUTH_GOOGLE_CONNECT_TIMEOUT:3s}
+      read-timeout: ${AUTH_GOOGLE_READ_TIMEOUT:3s}
+      challenge:
+        ttl: ${AUTH_GOOGLE_CHALLENGE_TTL:5m}
 
     refresh-token:
       ttl: 7d

@@ -223,7 +223,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 12. 制約事項・後続課題
 
-- Refresh Token更新API、Rotation、Reuse Detectionおよびログアウト。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62で実装済み。
+- Refresh Token公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62、v2 Rotation・Reuse Detection・Family単位の失効はIssue #67で実装済み。Family失効は既発行Access Tokenを即時失効させない。
 - テナント・店舗単位の認可。JWT認証Filter、会員状態確認、SecurityContextはIssue #64で実装済み。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
@@ -235,7 +235,8 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 ## 13. 関連資料
 
 - [会員・認証API設計書](api-design.md)
-- [Refresh Token設計・実装ガイド](refresh-token.md)
+- [Refresh Token設計・実装ガイド（v1履歴）](refresh-token.md)
+- [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 - [JWT実装](../../backend/src/main/java/com/sisa/domain/auth/jwt/)
 - [JWT設定](../../backend/src/main/java/com/sisa/domain/auth/config/)
@@ -255,3 +256,32 @@ Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` �
 - [JWT認証設計・実装ガイド](jwt-authentication.md)
 
 <!-- issue64-docs:v1 -->
+
+<!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
+
+## 16. Issue #92との連携
+
+Logout APIによってRefresh Token Familyは失効するが、
+既発行Access Tokenを即時失効させるものではない。
+
+JWTの署名・Claim・時刻検証および
+JWT認証時の会員状態確認を維持する。
+
+Access Token Blacklistは本Issueの対象外である。
+FrontendはLogout操作後にメモリ上のAccess Tokenを破棄する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
+
+## Issue #100：Google認証での利用
+
+Google ID TokenはGoogle専用RS256 Decoderで検証する。アプリケーションのHS256 Access Tokenとは別のTokenであり、Google ID Tokenを保護APIの認証に使用しない。Local・Googleの両方式は認証後に共通LoginSessionIssuerで既存JWTを発行する。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

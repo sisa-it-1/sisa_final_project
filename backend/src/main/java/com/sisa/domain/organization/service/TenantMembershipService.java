@@ -19,10 +19,8 @@ public class TenantMembershipService {
   private final TenantRepository tenantRepository;
 
   public List<TenantMembershipResponse> getMyMemberships(AuthenticatedUser principal) {
-    return tenantMembershipRepository
-        .findAllByUser_IdAndStatus(principal.userId(), OrganizationStatus.ACTIVE)
-        .stream()
-        .map(
+    return tenantMembershipRepository.findActiveByUserId(principal.userId()).stream()
+        .flatMap(
             membership ->
                 tenantRepository
                     .findByIdAndStatus(membership.getTenantId(), OrganizationStatus.ACTIVE)
@@ -30,8 +28,7 @@ public class TenantMembershipService {
                         tenant ->
                             new TenantMembershipResponse(
                                 tenant.getId(), tenant.getName(), membership.getRole()))
-                    .orElse(null))
-        .filter(java.util.Objects::nonNull)
+                    .stream())
         .toList();
   }
 }

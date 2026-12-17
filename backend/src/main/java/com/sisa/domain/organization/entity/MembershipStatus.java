@@ -1,6 +1,6 @@
 package com.sisa.domain.organization.entity;
 
-public enum BranchMembershipStatus {
+public enum MembershipStatus {
   ACTIVE,
-  INACTIVE
+  INACTIVE,
 }

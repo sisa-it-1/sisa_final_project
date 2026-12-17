@@ -96,10 +96,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     VerifiedAccessToken verifiedToken = jwtTokenProvider.verifyAccessToken(token);
 
-    AuthenticatedUser principal =
+    AuthenticatedUser loadedUser =
         Objects.requireNonNull(
             authenticatedUserService.load(verifiedToken.userId()),
             "Authenticated principal must not be null.");
+
+    // JWTの会員IDとDBから取得した会員IDの整合性を確認する。
+    if (!verifiedToken.userId().equals(loadedUser.userId())) {
+
+      throw new IllegalStateException("Authenticated user ID mismatch.");
+    }
+
+    // 会員情報はDB、認証コンテキストは検証済みJWTを信頼する。
+    AuthenticatedUser principal =
+        new AuthenticatedUser(
+            loadedUser.userId(),
+            loadedUser.email(),
+            loadedUser.displayName(),
+            loadedUser.status(),
+            verifiedToken.context().tenantContext());
 
     UsernamePasswordAuthenticationToken authentication =
         UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of());

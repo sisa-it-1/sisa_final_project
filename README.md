@@ -644,7 +644,63 @@ cd backend
 
 `backend/build/reports/tests/test/index.html`
 
-#### 最新のテスト実行結果
+#### 最新のテスト実行結果（Issue #85）
+
+2026-12-14、Commit `a83e5b4` のローカルGradle XML・JaCoCo XML集計結果です。PR CIとは区別します。
+
+| 項目 | 結果 |
+| --- | ---: |
+| Test classes | 98 |
+| Total | 1746 |
+| Executed / Passed | 1745 / 1745 |
+| Failures / Errors | 0 / 0 |
+| Expected skips | 1（Azure実接続テスト） |
+| Unexpected skips | 0 |
+| 実行済みテスト成功率 | 100.00% |
+| 認証・Security・共通例外処理 | 1692 / 1692（88クラス） |
+| 重点回帰テスト | 439 / 439 |
+| RefreshIntegrationTest | 10 / 10 |
+| RefreshControllerTest | 21 / 21 |
+| Commit 5との差 | +10件 / +1クラス |
+
+| 指標 | カバレッジ |
+| --- | ---: |
+| Instruction | 98.33% |
+| Branch | 95.83% |
+| Line | 98.12% |
+| Complexity | 95.56% |
+| Method | 99.46% |
+| Class | 100.00% |
+
+詳細は [Refresh Token更新API設計・実装ガイド](docs/auth/refresh-api.md) を参照してください。
+
+#### Issue #67時点のテスト実行結果（履歴）
+
+2026-12-14、Commit `ad20ff5` のバックエンド全体のローカルGradle XML・JaCoCo XML集計結果です。PR CIとは区別します。
+
+| 項目 | 結果 |
+| --- | ---: |
+| Test classes | 87 |
+| Total | 1616 |
+| Passed | 1616 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| 成功率 | 100.00% |
+| Issue #64との差 | +231件 / +10クラス |
+
+| 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
+| --- | ---: | ---: | ---: | ---: |
+| Instruction | 6653 | 6778 | 125 | 98.16% |
+| Branch | 678 | 708 | 30 | 95.76% |
+| Line | 1511 | 1543 | 32 | 97.93% |
+| Complexity | 670 | 702 | 32 | 95.44% |
+| Method | 331 | 333 | 2 | 99.40% |
+| Class | 107 | 107 | 0 | 100.00% |
+
+詳細は [Refresh Token v2設計・実装ガイド](docs/auth/refresh-token-rotation.md) を参照してください。
+
+#### Issue #64時点のテスト実行記録（履歴）
 
 Issue #64のJWT認証・会員情報取得API実装後のバックエンド全体のローカルGradle XML集計結果です（Commit `2b23fc5`）。PRのCI結果とは区別します。
 
@@ -686,7 +742,7 @@ cd backend
 | AuthRateLimitRedisFailureIntegrationTest | 1 / 1 |
 | LoginIntegrationTest | 18 / 18 |
 
-#### 最新のコードカバレッジ（Issue #64）
+#### Issue #64時点のコードカバレッジ（履歴）
 
 | 項目 | カバー済み | 全体 | 未実行 | カバレッジ |
 | --- | --- | --- | --- | --- |
@@ -782,8 +838,10 @@ RefreshTokenCookieFactoryTest等は複数グループに含まれるため、グ
 | #60 Redis Refresh Token管理基盤 | 1102 | 0 | 100.00% |
 | #62 メールアドレス・パスワードによるログイン | 1237 | 0 | 100.00% |
 | #64 JWT認証Filter・ログイン会員情報取得API | 1385 | 0 | 100.00% |
+| #67 Refresh Token Rotation・Reuse Detection | 1616 | 0 | 100.00% |
+| #85 Refresh Token更新API | 1746（1 skip） | 0 | 100.00%（実行分） |
 
-Issue #62と#60の差は+135件、Issue #64と#62の差は+148件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
+Issue #62と#60の差は+135件、Issue #64と#62の差は+148件、Issue #67と#64の差は+231件です。上記はバックエンド全体のローカル計測値であり、各Issue単独の追加テスト数とは区別します。
 
 #### Issue #62時点のコードカバレッジ（履歴）
 
@@ -1347,11 +1405,15 @@ global/security/
 | POST   | `/api/auth/verify-email`             | 不要 | 必要                     |
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
 | POST   | `/api/auth/login` | 不要 | 必要 |
+| POST | `/api/auth/refresh` | Access Token不要（Refresh Cookie必須） | 必要 |
+| POST | `/api/auth/google/challenge` | 不要 | 必要 |
+| POST | `/api/auth/google/login` | 不要（Challenge Cookie必須） | 必要 |
+| POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 |
 | GET | `/api/auth/me` | 必要 | 不要 |
 | その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
 
 公開APIはHTTPメソッドおよびパスを個別に指定します。
-会員登録、メール認証、再発行、ログインAPIは未認証アクセスを許可しますが、
+会員登録、メール認証、再発行、ログイン、Refresh、Logout APIはAccess Tokenによる認証なしでアクセスできますが、
 POSTでは有効なCSRFトークンが必要です。
 permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象外です。保護APIではAuthorization HeaderのBearer Tokenを検証します。
 
@@ -1462,10 +1524,8 @@ Issue #62でLocalログインとIP・メール単位の試行制限を実装済�
 
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
-- Refresh Token更新API、RotationおよびReuse Detection（Redis内部管理基盤はIssue #60で実装済み）
-- ログアウト
-- Google OAuth2 / OIDC認証
-- Googleアカウント連携
+- GoogleログインのFrontend連携・実Googleアカウント検証
+- Googleアカウント手動連携
 - テナントおよび店舗単位の権限管理
 
 ## 会員・認証の永続化基盤
@@ -1566,7 +1626,7 @@ Redisによる認証コード管理および認証メール送信処理を
 メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
 認証コード再発行はIssue #52、Rate LimitingはIssue #54、
 JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
-LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Refresh Token更新API・RotationおよびGoogle OAuth2 / OIDC認証は後続Issueで実装します。
+LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Issue #67でRefresh Tokenのv2管理・Rotation・Reuse Detection・Family失効を実装済みです。Issue #85で公開更新APIを実装済みです。Issue #92でログアウトAPI、Issue #100でGoogle ID Tokenによる登録・ログインを実装済みです。手動アカウント連携は後続課題です。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2419,6 +2479,10 @@ Issue #54では認証関連APIへの過剰なリクエストを
 | POST /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
 | POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
+| POST /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST /api/auth/google/login | 30回 / 1分 | 対象外 |
+| POST /api/auth/logout | 60回 / 1分 | 対象外 |
 
 ### 処理順序
 
@@ -2508,7 +2572,7 @@ Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利�
 - `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
 - 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
 - 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
-- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。JWT認証FilterはIssue #64で実装済み。Refresh Token更新APIは未実装。
+- Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。JWT認証FilterはIssue #64で実装済み。Refresh Token更新APIはIssue #85で実装済み。
 
 設定：`JWT_ACCESS_TOKEN_SECRET`（Base64、デコード後32バイト以上）。既存のHMAC秘密鍵と共用しない。
 
@@ -2518,22 +2582,23 @@ Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利�
 
 ## Redis Refresh Token管理基盤
 
-Issue #60ではLocalログインおよびGoogle OAuth2 / OIDCから将来共通利用するRefresh Tokenの内部管理基盤を実装しました。
+Issue #60でv1内部管理基盤を実装し、Issue #67で既存ログインをv2 Family管理へ切り替えました。
 
-- SecureRandomで32バイトの乱数を生成し、Base64 URL-safe（Paddingなし、43文字）のOpaque Tokenに変換する。
-- SHA-256で64文字の小文字16進数Hashを生成し、原文はRedis・MySQLに保存しない。
-- Redis Keyは `auth:refresh-token:v1:{tokenHash}`。Valueは会員ID、Family ID、発行日時、有効期限のJSONとする。
-- TTLはデフォルト7日、1秒〜7日の整数秒。保存とTTL設定は原子的に行い、既存Keyを上書きしない。
-- `RefreshTokenService.issueRefreshToken(Long)`、`verifyRefreshToken(String)`、`revokeRefreshToken(String)` を提供する。
-- Redis TTLとMetadataの時刻条件を検証し、検証によってTTLを延長しない。Redis障害時はFail Closedとする。
-- 複数の独立したToken Familyを許可する。個別失効はAccess Tokenの即時失効を意味しない。
-- Issue #62でログイン時のCookie配送を実装済み。公開更新API、Rotation、Reuse Detection、Family単位の一括失効、ログアウトは後続Issueの対象とする。
+- SecureRandom 32バイト、Base64 URL-safe 43文字のOpaque Token。SHA-256 Hashを利用し、原文はRedis・MySQLに保存しない。
+- Redis Keyは `auth:refresh-token:v2:{tokenHash}` と `auth:refresh-family:v2:{familyId}`。Valueは区切り文字による正規Record。
+- FamilyはACTIVE/REVOKED、TokenはACTIVE/USED。現在Hash・状態・期限・Redisの絶対有効期限を検証する。
+- TTLはデフォルト7日、1秒〜7日の整数秒。Rotationでも初回Familyの絶対期限を延長しない。
+- `issueRefreshToken`、`verifyRefreshToken`、`rotateRefreshToken`、`revokeRefreshToken` を提供する。
+- Redis Luaで原子的Rotation・Reuse Detection・Family単位の失効を行う。USED TokenによるRotationで対象Familyを失効し、他のFamilyには影響しない。
+- 厳格なRotation（猶予なし）を採用し、通信障害や結果不明時はFail Closed、自動再試行しない。
+- v1 Keyは使用せず元のTTLで自然消滅させる。旧Refresh Token利用者は再ログインが必要。Access Tokenの即時失効は行わない。
+- 公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済み。Google ID Tokenによる登録・ログインはIssue #100で実装済み。GoogleログインのFrontend連携・実環境検証は後続課題。
 
-設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリは不要です。
+設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリ・Flyway Migrationは不要です。
 
-詳細：[Refresh Token設計・実装ガイド](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+詳細：[Refresh Token v2設計・実装ガイド](docs/auth/refresh-token-rotation.md) / [旧v1設計記録](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
-関連Issue：#60
+関連Issue：#60、#67
 
 ## メールアドレス・パスワードによるログイン
 
@@ -2547,7 +2612,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Refresh Token公開更新API・Rotation・Reuse Detection、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。RotationとReuse Detection実装前に公開更新APIを提供しない。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Googleアカウント手動連携およびテナント・店舗単位の認可は本Issueの対象外。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -2570,10 +2635,86 @@ HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`
 - Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal` と `principal.userId()` を使用します。
 - クライアント指定の会員IDを認証情報として信頼しません。テナント・店舗・業務の認可は各ドメインで別途実施します。
 - MySQL障害時はFail Closed。Redis障害のみでは正常なJWT認証を妨げません。
-- Refresh Token更新・Rotation・Reuse Detection・ログアウト等は後続課題です。
+- Issue #67で内部Rotation・Reuse Detection・Family失効を実装済み。公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済みです。
 
 詳細：[JWT認証設計・実装ガイド](docs/auth/jwt-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
 関連Issue：#64
 
 <!-- issue64-docs:v1 -->
+
+<!-- issue67-docs:v1 -->
+
+## Refresh Token更新API（Issue #85）
+
+`POST /api/auth/refresh` はAccess Token不要、Refresh CookieとCSRF Cookie・Header必須、Body不要です。IP制限60回/1分（メール制限なし）を適用し、Rotation・会員状態再確認の後に新しいAccess TokenをJSON、新しいRefresh TokenをHttpOnly Cookieで配送します。Familyの絶対期限は延長しません。旧Token再利用で該当Familyを失効します。Logout APIはIssue #92で実装済みです。FrontendのSingle Flight・タブ間競合対策・Logout連携は後続課題です。
+
+詳細：[Refresh Token更新API設計・実装ガイド](docs/auth/refresh-api.md)。
+
+<!-- issue85-docs:v1 -->
+
+## ログアウトAPI（Issue #92）
+
+`POST /api/auth/logout` を実装しました。
+Access TokenおよびBodyは不要ですが、有効なCSRF Cookie・Headerが必要です。
+
+- IP Rate Limiting: 60回 / 1分。メール単位の制限なし。
+- Refresh Cookieから対象Familyを特定し、Redis上で失効する。
+- ACTIVE TokenおよびUSED Tokenの両方でFamily失効が可能。
+- Cookieの欠落・不正・重複・未発行・期限切れ・失効済みも正常終了とする。
+- 正常時は204 No Content、Cache-Control: no-store、Max-Age=0の削除用Cookieを返す。
+- Redis障害等のエラー時はCookieを削除せず、処理結果不明時の自動再試行を行わない。
+- 別Family、会員情報、既発行Access Tokenの有効期限は変更しない。
+- 新規環境変数、依存ライブラリ、Flyway Migrationの追加なし。
+
+詳細：[ログアウトAPI設計・実装ガイド](docs/auth/logout-api.md)
+
+### テスト実行結果（2026-12-15、Commit 16b5c43）
+
+| 項目 | 結果 |
+| --- | ---: |
+| Total Tests | 1,849 |
+| Passed | 1,848 |
+| Failures / Errors | 0 / 0 |
+| Expected Skips / Unexpected Skips | 1 / 0 |
+| Test Classes | 107 |
+| Auth / Security Tests | 1,746 / 1,746 |
+| LogoutIntegrationTest | 17 / 17 |
+| Executed Pass Rate | 100.00% |
+
+Expected Skipは実Azure翻訳連携テストです。
+
+| JaCoCo | Backend全体 | Auth / Security |
+| --- | ---: | ---: |
+| Instruction | 97.03% | 99.34% |
+| Branch | 91.99% | 98.03% |
+| Line | 96.93% | 99.09% |
+| Complexity | 91.78% | 97.83% |
+| Method | 99.25% | 99.69% |
+| Class | 100.00% | 100.00% |
+
+Auth / Securityの範囲は `com.sisa.domain.auth.*` と
+`com.sisa.global.security.*` です。
+既存のテスト結果を置き換えるものではありません。
+
+Google認証BackendはIssue #100で実装済みです。GoogleログインのFrontend連携、実Googleアカウントによる検証および本番環境検証は後続課題です。
+
+<!-- issue92-docs:v1 -->
+
+## Google認証（Issue #100）
+
+Google Identity Servicesから取得したID TokenをBackendで検証し、既存の会員・JWT・Refresh Token基盤を再利用する。
+
+- `POST /api/auth/google/challenge`：NonceとHttpOnly Challenge Cookieを発行。
+- `POST /api/auth/google/login`：署名・Claim・Nonceを検証し、登録またはログインを実行。
+- メールアドレスによる自動アカウント統合は禁止する。
+- Google専用のRS256 DecoderとアプリケーションのHS256 Access Tokenを分離する。
+- IP制限は各APIで30回/1分、既存のLocalログイン等とは独立する。
+- デフォルトは無効。ルート `.env` で `AUTH_GOOGLE_ENABLED=true` と `AUTH_GOOGLE_CLIENT_ID` を設定する。ComposeはGoogle設定をBackendへ渡す。
+- Googleログイン画面、手動連携、実Googleアカウント・本番環境の検証は未完了。
+
+2026-12-16、Commit 5 (`7d99608`) のローカル検証：全2,155件（2,154成功、失敗0、既存Azure実接続テスト1件Skip）、Auth + Security 2,052件成功、Google名の認証テスト255件成功。Google認証クラスのLine 99.15%、Branch 99.09%。
+
+詳細：[Google認証設計・実装ガイド](docs/auth/google-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)。
+
+<!-- issue100-docs:v1 -->

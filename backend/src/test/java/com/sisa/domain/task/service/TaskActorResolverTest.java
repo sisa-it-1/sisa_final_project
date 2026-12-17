@@ -4,20 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.sisa.domain.organization.entity.OrganizationStatus;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.repository.BranchMembershipRepository;
+import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
+import com.sisa.domain.organization.service.MembershipAccessService;
+import com.sisa.domain.task.error.TaskErrorCode;
+import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.entity.UserStatus;
+import com.sisa.domain.user.repository.UserRepository;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.error.ErrorCode;
 import com.sisa.global.security.AuthenticatedUser;
-import java.util.List;
+import com.sisa.global.security.TenantContext;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -27,81 +36,91 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class TaskActorResolverTest {
 
   @Mock private TenantMembershipRepository tenantMembershipRepository;
-
   @Mock private TenantRepository tenantRepository;
+  @Mock private UserRepository userRepository;
 
   private TaskActorResolver resolver;
 
   private final AuthenticatedUser principal =
-      new AuthenticatedUser(1L, "user@example.com", "test-user", UserStatus.ACTIVE);
+      new AuthenticatedUser(
+          1L, "user@example.com", "test-user", UserStatus.ACTIVE, TenantContext.tenant(10L));
 
   @BeforeEach
   void setUp() {
-    resolver = new TaskActorResolver(tenantMembershipRepository, tenantRepository);
+    var membershipAccess =
+        new MembershipAccessService(
+            userRepository,
+            tenantRepository,
+            tenantMembershipRepository,
+            mock(BranchRepository.class),
+            mock(BranchMembershipRepository.class));
+    resolver = new TaskActorResolver(tenantMembershipRepository, membershipAccess);
   }
 
   @Test
-  @DisplayName("활성 회사의 HQ_ADMIN은 업무 접근이 허용된다")
   void resolvesHqAdmin() {
-    Tenant tenant = mock(Tenant.class);
-    TenantMembership membership = mock(TenantMembership.class);
-
+    activeUser();
+    membership(TenantRole.HQ_ADMIN, 10L);
     given(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .willReturn(Optional.of(tenant));
-    given(
-            tenantMembershipRepository.findAllByUser_IdAndTenantIdAndStatus(
-                1L, 10L, OrganizationStatus.ACTIVE))
-        .willReturn(List.of(membership));
-    given(membership.getRole()).willReturn(TenantRole.HQ_ADMIN);
+        .willReturn(Optional.of(Tenant.create("Selected tenant")));
 
-    TaskActor actor = resolver.resolve(principal, 10L);
-
-    assertThat(actor.userId()).isEqualTo(1L);
-    assertThat(actor.tenantId()).isEqualTo(10L);
-    assertThat(actor.role()).isEqualTo(TaskRole.HQ_ADMIN);
+    assertThat(resolver.resolve(principal, 10L))
+        .isEqualTo(new TaskActor(1L, 10L, TaskRole.HQ_ADMIN));
   }
 
   @Test
-  @DisplayName("일반 MEMBER는 업무 접근이 거부된다")
   void rejectsMember() {
-    Tenant tenant = mock(Tenant.class);
-    TenantMembership membership = mock(TenantMembership.class);
-
+    activeUser();
+    membership(TenantRole.MEMBER, 10L);
     given(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .willReturn(Optional.of(tenant));
-    given(
-            tenantMembershipRepository.findAllByUser_IdAndTenantIdAndStatus(
-                1L, 10L, OrganizationStatus.ACTIVE))
-        .willReturn(List.of(membership));
-    given(membership.getRole()).willReturn(TenantRole.MEMBER);
+        .willReturn(Optional.of(Tenant.create("Selected tenant")));
 
-    assertThatThrownBy(() -> resolver.resolve(principal, 10L))
-        .isInstanceOf(BusinessException.class);
+    assertDenied(10L, TaskErrorCode.TASK_ACCESS_DENIED);
   }
 
   @Test
-  @DisplayName("회사에 소속되지 않은 사용자는 업무 접근이 거부된다")
   void rejectsUserWithoutMembership() {
-    Tenant tenant = mock(Tenant.class);
+    activeUser();
 
-    given(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .willReturn(Optional.of(tenant));
-    given(
-            tenantMembershipRepository.findAllByUser_IdAndTenantIdAndStatus(
-                1L, 10L, OrganizationStatus.ACTIVE))
-        .willReturn(List.of());
-
-    assertThatThrownBy(() -> resolver.resolve(principal, 10L))
-        .isInstanceOf(BusinessException.class);
+    assertDenied(10L, OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    verifyNoInteractions(tenantRepository);
   }
 
   @Test
-  @DisplayName("비활성 회사는 업무 접근이 거부된다")
-  void rejectsInactiveTenant() {
-    given(tenantRepository.findByIdAndStatus(10L, OrganizationStatus.ACTIVE))
-        .willReturn(Optional.empty());
+  void rejectsInactiveMembership() {
+    activeUser();
+    TenantMembership membership = membership(TenantRole.HQ_ADMIN, 10L);
+    membership.deactivate(LocalDateTime.now().plusMinutes(1));
 
-    assertThatThrownBy(() -> resolver.resolve(principal, 10L))
-        .isInstanceOf(BusinessException.class);
+    assertDenied(10L, OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    verifyNoInteractions(tenantRepository);
+  }
+
+  @Test
+  void rejectsInactiveTenant() {
+    activeUser();
+    membership(TenantRole.HQ_ADMIN, 10L);
+
+    assertDenied(10L, OrganizationErrorCode.NOT_FOUND);
+  }
+
+  private void assertDenied(Long pathTenantId, ErrorCode errorCode) {
+    assertThatThrownBy(() -> resolver.resolve(principal, pathTenantId))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception -> assertThat(exception.getErrorCode()).isEqualTo(errorCode));
+  }
+
+  private void activeUser() {
+    User user = mock(User.class);
+    given(user.isActive()).willReturn(true);
+    given(userRepository.findById(1L)).willReturn(Optional.of(user));
+  }
+
+  private TenantMembership membership(TenantRole role, long tenantId) {
+    TenantMembership membership = TenantMembership.join(tenantId, 1L, role, LocalDateTime.now());
+    given(tenantMembershipRepository.findByTenantIdAndUserId(tenantId, 1L))
+        .willReturn(Optional.of(membership));
+    return membership;
   }
 }
