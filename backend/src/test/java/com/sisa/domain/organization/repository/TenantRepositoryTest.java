@@ -25,7 +25,7 @@ public class TenantRepositoryTest {
   @Test
   void savesAndFindsTenant() {
     //    저장하고 생성된 ID 가져오기
-    Tenant saved = tenantRepository.save(Tenant.create("   A社　　　"));
+    Tenant saved = createTenant("   A社　　　");
     Long id = saved.getId();
     assertThat(id).isNotNull();
 
@@ -36,12 +36,14 @@ public class TenantRepositoryTest {
     //    같은 ID로 DB에서 읽고 상태가 ACTIVE인지 확인
     Tenant found = tenantRepository.findById(id).orElseThrow();
     assertThat(found.getStatus()).isEqualTo(OrganizationStatus.ACTIVE);
+    assertThat(found.getCreatedAt()).isNotNull();
+    assertThat(found.getUpdatedAt()).isAfterOrEqualTo(found.getCreatedAt());
   }
 
   @Test
   void findByIdAndStatus() {
     //    ACTIVE 상태의 회사를 저장하고 생성된 ID 가져오기
-    Tenant saved = tenantRepository.save(Tenant.create("A社"));
+    Tenant saved = createTenant("A社");
     Long id = saved.getId();
     assertThat(id).isNotNull();
 
@@ -57,7 +59,7 @@ public class TenantRepositoryTest {
   @Test
   void findsTenantForUpdateById() {
     //    회사 저장 후 생성된 ID 가져오기
-    Tenant saved = tenantRepository.save(Tenant.create("A社"));
+    Tenant saved = createTenant("A社");
     Long id = saved.getId();
     assertThat(id).isNotNull();
 
@@ -71,7 +73,7 @@ public class TenantRepositoryTest {
   @Test
   void renamesTenant() {
     //    A회사 저장 후 그 회사의 ID 기억하기
-    Tenant saved = tenantRepository.save(Tenant.create("A社"));
+    Tenant saved = createTenant("A社");
     Long id = saved.getId();
 
     //    방금 저장한 회사의 이름 바꾸기
@@ -87,5 +89,9 @@ public class TenantRepositoryTest {
     //    회사의 이름이 바뀌고, 상태 유지되고 있는지 확인
     assertThat(updated.getName()).isEqualTo("B社");
     assertThat(updated.getStatus()).isEqualTo(OrganizationStatus.ACTIVE);
+  }
+
+  private Tenant createTenant(String name) {
+    return tenantRepository.save(Tenant.create(name));
   }
 }

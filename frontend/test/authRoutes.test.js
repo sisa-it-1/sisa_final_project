@@ -1,0 +1,239 @@
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { registerHooks } from "node:module"
+import { test } from "node:test"
+import { createElement as h } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router"
+import { createInstance } from "i18next"
+import { I18nextProvider } from "react-i18next"
+import { transformWithOxc } from "vite"
+import * as tokens from "../src/features/auth/lib/accessToken.js"
+import { loginRedirectState } from "../src/features/auth/lib/logoutPresentation.js"
+import ja from "../src/i18n/locales/ja/common.json" with { type: "json" }
+import ko from "../src/i18n/locales/ko/common.json" with { type: "json" }
+import jaErrors from "../src/i18n/locales/ja/errors.json" with { type: "json" }
+import koErrors from "../src/i18n/locales/ko/errors.json" with { type: "json" }
+
+// Compile only the JSX used in this isolated server-rendering test. No Vite server.
+const src = new URL("../src/", import.meta.url)
+const compiled = new Map()
+for (const path of [
+  "features/auth/context/AuthProvider.jsx", "app/router/GuestRoute.jsx", "app/router/ProtectedRoute.jsx",
+  "components/common/LoadingState.jsx", "components/common/ErrorState.jsx", "components/ui/button.jsx",
+  "features/auth/components/LogoutButton.jsx", "features/auth/components/LoginForm.jsx",
+  "features/auth/components/PasswordInput.jsx", "components/layout/AppSidebar.jsx",
+  "components/layout/MobileNavigation.jsx", "components/layout/AppNavigation.jsx",
+  "components/layout/AuthLayout.jsx", "pages/LoginPage.jsx", "components/common/FieldError.jsx",
+  "components/common/FormField.jsx", "components/ui/card.jsx", "components/ui/input.jsx", "components/ui/label.jsx",
+]) {
+  const url = new URL(path, src)
+  const { code } = await transformWithOxc(readFileSync(url, "utf8"), path, { jsx: { runtime: "automatic" } })
+  compiled.set(url.href, code)
+}
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    // LoginForm imports the browser bootstrap through formErrors. SSR supplies its own provider.
+    if (context.parentURL === new URL("lib/formErrors.js", src).href && specifier === "../i18n/index.js") {
+      return next("i18next", context)
+    }
+    if (context.parentURL?.startsWith(src.href) && (specifier.startsWith("@/") || specifier.startsWith("."))) {
+      const url = specifier.startsWith("@/") ? new URL(specifier.slice(2), src) : new URL(specifier, context.parentURL)
+      for (const ext of [".jsx", ".js"]) {
+        if (existsSync(new URL(url.href + ext))) return { shortCircuit: true, url: url.href + ext }
+      }
+    }
+    return next(specifier, context)
+  },
+  load(url, context, next) {
+    if (compiled.has(url)) return { shortCircuit: true, format: "module", source: compiled.get(url) }
+    return next(url, context)
+  },
+})
+const { AuthProvider } = await import("../src/features/auth/context/AuthProvider.jsx")
+const { GuestRoute } = await import("../src/app/router/GuestRoute.jsx")
+const { ProtectedRoute } = await import("../src/app/router/ProtectedRoute.jsx")
+const { LogoutButton } = await import("../src/features/auth/components/LogoutButton.jsx")
+const { AppSidebar } = await import("../src/components/layout/AppSidebar.jsx")
+const { MobileNavigation } = await import("../src/components/layout/MobileNavigation.jsx")
+const { default: LoginPage } = await import("../src/pages/LoginPage.jsx")
+hooks.deregister()
+
+const i18n = createInstance()
+await i18n.init({ lng: "ko", resources: {
+  ko: { translation: { ...ko, errors: koErrors } }, ja: { translation: { ...ja, errors: jaErrors } },
+} })
+
+function render(guard, snapshot) {
+  const owner = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+  const routes = h(Routes, null, h(Route, { element: h(guard) }, h(Route, { index: true, element: "content" })))
+  return renderToStaticMarkup(h(I18nextProvider, { i18n },
+    h(MemoryRouter, null, h(AuthProvider, { owner }, routes))))
+}
+
+for (const guard of [ProtectedRoute, GuestRoute]) {
+  test(`${guard.name} loads without exposing content during restoration`, () => {
+    const html = render(guard, { status: "initializing" })
+    assert.ok(html.includes(ko.auth.restoring))
+    assert.ok(!html.includes("content<"))
+  })
+
+  test(`${guard.name} waits for renewal of an expired token`, () => {
+    const html = render(guard, { status: "authenticated", user: { status: "ACTIVE" }, expiresAt: 1 })
+    assert.ok(html.includes(ko.auth.renewing))
+  })
+}
+
+test("anonymous and authenticating users retain the guest outlet only", () => {
+  assert.equal(render(GuestRoute, { status: "anonymous" }), "content")
+  assert.equal(render(GuestRoute, { status: "authenticating" }), "content")
+  assert.equal(render(ProtectedRoute, { status: "anonymous" }), "")
+  assert.ok(render(ProtectedRoute, { status: "authenticating" }).includes(ko.auth.checking))
+})
+
+test("verified active users see protected content throughout valid renewal", t => {
+  const candidate = tokens.createAccessToken({
+    accessToken: "test.access.value", tokenType: "Bearer", expiresIn: 60,
+  }, Date.now())
+  tokens.setAccessToken(candidate)
+  t.after(tokens.clearAccessToken)
+  const snapshot = { status: "authenticated", user: { status: "ACTIVE" }, expiresAt: candidate.expiresAt }
+  assert.equal(render(ProtectedRoute, snapshot), "content")
+  assert.equal(render(GuestRoute, snapshot), "")
+  assert.equal(render(ProtectedRoute, { ...snapshot, status: "refreshing" }), "content")
+  assert.ok(render(GuestRoute, { ...snapshot, status: "refreshing" }).includes(ko.auth.renewing))
+})
+
+test("persistent uncertainty hides guest forms without suggesting another login", () => {
+  const html = render(GuestRoute, { status: "unavailable", notice: "auth.uncertain" })
+  assert.ok(html.includes(ko.auth.uncertain))
+  assert.ok(!html.includes(ko.auth.expired))
+})
+
+test("Japanese and Korean include all authentication states", () => {
+  assert.deepEqual(Object.keys(ja.auth).sort(), Object.keys(ko.auth).sort())
+  for (const key of ["checking", "restoring", "renewing", "expired", "restoreFailed", "renewFailed", "changed",
+    "unavailable", "uncertain", "origin", "disabled", "required"]) {
+    assert.ok(ja.auth[key]?.trim())
+    assert.ok(ko.auth[key]?.trim())
+  }
+})
+
+for (const guard of [ProtectedRoute, GuestRoute]) {
+  test(`${guard.name} waits without rendering its outlet during logout`, () => {
+    const html = render(guard, { status: "loggingOut", user: null })
+    assert.ok(html.includes(ko.auth.loggingOut))
+    assert.equal(html.match(/role="status"/g)?.length, 1)
+    if (guard === ProtectedRoute) assert.match(html, /<main[^>]*><h1/)
+    assert.ok(!html.includes("content<"))
+  })
+}
+
+function renderPage(element, snapshot, language = "ko", state = null) {
+  const owner = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+  const router = createMemoryRouter([{ path: "*", element }], {
+    initialEntries: [{ pathname: "/login", state }],
+  })
+  try {
+    return renderToStaticMarkup(h(I18nextProvider, { i18n: i18n.cloneInstance({ lng: language }) },
+      h(AuthProvider, { owner }, h(RouterProvider, { router }))))
+  } finally {
+    router.dispose()
+  }
+}
+
+for (const [language, locale, errors] of [["ja", ja, jaErrors], ["ko", ko, koErrors]]) {
+  test(`${language} logout is a labelled button with a decorative icon and disabled progress`, () => {
+    const html = renderPage(h(LogoutButton), { status: "authenticated" }, language)
+    assert.match(html, /^<button [^>]*type="button"/)
+    assert.ok(html.includes("min-h-11") && html.includes("whitespace-normal"))
+    assert.match(html, /<svg [^>]*aria-hidden="true"/)
+    assert.ok(html.includes(">" + locale.auth.logout + "<"))
+    assert.doesNotMatch(html, /href=|disabled=""|aria-label=/)
+    const pending = renderPage(h(LogoutButton), { status: "loggingOut" }, language)
+    assert.match(pending, /disabled=""/)
+    assert.ok(pending.includes(locale.auth.loggingOut))
+  })
+
+  test(`${language} logout messages resolve including nested errors and waiting time`, () => {
+    for (const name of ["logout", "loggingOut", "loggedOut", "logoutFailed", "logoutNotSent",
+      "logoutUnconfirmed", "logoutWait", "sessionEndedElsewhere"]) {
+      assert.ok(locale.auth[name]?.trim())
+      const message = i18n.t("auth." + name, { lng: language, seconds: 31 })
+      assert.doesNotMatch(message, /\$t\(|\{\{|^auth\./)
+      if (name === "logoutWait") assert.ok(message.includes("31"))
+      if (name === "logoutUnconfirmed") assert.ok(message.includes(errors.auth.logoutOperationFailed))
+    }
+  })
+
+  test(`${language} login prioritizes logout feedback and retains the form and guest links`, () => {
+    for (const name of ["loggedOut", "logoutFailed", "logoutNotSent", "sessionEndedElsewhere"]) {
+      const snapshot = { status: "anonymous", logoutNotice: "auth." + name }
+      assert.equal(loginRedirectState(snapshot), null)
+      const html = renderPage(h(LoginPage), snapshot, language, { loginRequired: true })
+      assert.ok(html.includes(locale.auth[name]))
+      assert.ok(!html.includes(locale.auth.required) && !html.includes(locale.auth.expired))
+      assert.match(html, /role="status"[^>]*tabindex="-1"/i)
+      assert.match(html, /<form/)
+      assert.match(html, /href="\/signup"/)
+      assert.match(html, /href="\/verify-email"/)
+    }
+  })
+
+  test(`${language} rate limit guidance avoids a logout retry suggestion`, () => {
+    const html = renderPage(h(LoginPage), {
+      status: "anonymous", logoutNotice: "auth.logoutFailed", seconds: 45, detail: "errors.auth.rateLimitExceeded",
+    }, language)
+    assert.ok(html.includes(i18n.t("auth.logoutWait", { lng: language, seconds: 45 })))
+    assert.ok(!html.includes(locale.auth.loggedOut))
+    assert.ok(!html.includes(errors.auth.rateLimitExceeded))
+    assert.ok(!html.includes(i18n.t("signup.wait", { lng: language, seconds: 45 })))
+  })
+}
+
+test("ordinary guest access still requests login and prior loss guidance remains available", () => {
+  const state = loginRedirectState({ status: "anonymous" })
+  assert.deepEqual(state, { loginRequired: true })
+  assert.ok(renderPage(h(LoginPage), { status: "anonymous" }, "ko", state).includes(ko.auth.required))
+  for (const name of ["expired", "restoreFailed", "renewFailed", "changed"]) {
+    const html = renderPage(h(LoginPage), { status: "anonymous", notice: "auth." + name }, "ko", state)
+    assert.ok(html.includes(ko.auth[name]) && !html.includes(ko.auth.required))
+  }
+})
+
+test("unconfirmed logout hides guest and protected outlets with administrator guidance", () => {
+  const snapshot = { status: "unavailable", notice: "auth.uncertain", logoutNotice: "auth.logoutUnconfirmed" }
+  const html = render(GuestRoute, snapshot)
+  assert.ok(html.includes(koErrors.auth.logoutOperationFailed))
+  assert.ok(html.includes(ko.auth.uncertain))
+  assert.doesNotMatch(html, /content<|<button|<form/)
+  assert.equal(render(ProtectedRoute, snapshot), "")
+})
+
+test("remote logout pending retires both outlets without a success claim", () => {
+  for (const guard of [GuestRoute, ProtectedRoute]) {
+    const html = render(guard, { status: "loggingOut", logoutNotice: "auth.sessionEndedElsewhere" })
+    assert.ok(html.includes(ko.auth.sessionEndedElsewhere))
+    assert.ok(!html.includes(ko.auth.loggedOut) && !html.includes("content<"))
+  }
+})
+
+const navigation = [{ to: "/app", labelKey: "account.title", end: true }]
+
+test("sidebar keeps the logout action outside the scrollable navigation links", () => {
+  const html = renderPage(h(AppSidebar, { brand: "Brand", navigation }), { status: "authenticated" })
+  assert.match(html, /^<aside[^>]*lg:flex/)
+  assert.match(html, /overflow-y-auto.*<nav.*href="\/app".*<\/nav>.*border-t.*<button/)
+  assert.equal(html.match(/<a /g)?.length, 1)
+  assert.ok(html.includes(ko.auth.logout) && html.includes(ko.account.title))
+  assert.doesNotMatch(html, /<main|href="\/logout"/)
+})
+
+test("mobile trigger is labelled and the portal source mounts the shared action after navigation", () => {
+  const html = renderPage(h(MobileNavigation, { navigation }), { status: "authenticated" })
+  assert.ok(html.includes(ko.layout.openMenu))
+  // A closed Radix portal does not render its contents on the server.
+  const source = readFileSync(new URL("components/layout/MobileNavigation.jsx", src), "utf8")
+  assert.match(source, /<Dialog\.Content[\s\S]*<AppNavigation[\s\S]*<LogoutButton \/>[\s\S]*<\/Dialog\.Content>/)
+  assert.doesNotMatch(source, /signOut|authApi/)
+})

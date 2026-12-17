@@ -11,14 +11,16 @@ import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenRotationResult;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3RotationResult;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -59,7 +61,7 @@ class RefreshTokenRotationServiceTest {
 
   private RefreshTokenHasher hasher;
 
-  private RefreshTokenV2Repository repository;
+  private RefreshTokenV3Repository repository;
 
   private RefreshTokenService service;
 
@@ -70,7 +72,7 @@ class RefreshTokenRotationServiceTest {
 
     hasher = mock(RefreshTokenHasher.class);
 
-    repository = mock(RefreshTokenV2Repository.class);
+    repository = mock(RefreshTokenV3Repository.class);
 
     service =
         new RefreshTokenService(
@@ -82,14 +84,18 @@ class RefreshTokenRotationServiceTest {
   }
 
   @Test
-  @DisplayName("Rotation成功時に新しいTokenと既存Familyの有効期限を返す")
+  @DisplayName("Rotation成功時に会員IDと新しいTokenと既存Familyの有効期限を返す")
   void rotatesToken() {
 
     candidate();
 
     when(repository.rotate(OLD_HASH, NEXT_HASH, NOW)).thenReturn(success(END));
 
-    IssuedRefreshToken token = service.rotateRefreshToken(OLD);
+    RotatedRefreshToken rotated = service.rotateRefreshToken(OLD);
+
+    assertThat(rotated.userId()).isEqualTo(1L);
+
+    IssuedRefreshToken token = rotated.refreshToken();
 
     assertThat(token.tokenValue()).isEqualTo(NEXT);
 
@@ -98,6 +104,33 @@ class RefreshTokenRotationServiceTest {
     assertThat(token.issuedAt()).isEqualTo(NOW);
 
     assertThat(token.expiresAt()).isEqualTo(END);
+
+    verify(repository).rotate(OLD_HASH, NEXT_HASH, NOW);
+
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("Rotation結果のLong.MAX_VALUEの会員IDを保持する")
+  void retainsMaximumUserId() {
+
+    candidate();
+
+    when(repository.rotate(OLD_HASH, NEXT_HASH, NOW))
+        .thenReturn(
+            new RefreshTokenV3RotationResult(
+                RefreshTokenRotationStatus.ROTATED,
+                Optional.of(
+                    new VerifiedRefreshTokenV3(
+                        Long.MAX_VALUE, FAMILY, NOW, END, TenantContext.tenant(Long.MAX_VALUE)))));
+
+    RotatedRefreshToken rotated = service.rotateRefreshToken(OLD);
+
+    assertThat(rotated.userId()).isEqualTo(Long.MAX_VALUE);
+
+    assertThat(rotated.tenantContext()).isEqualTo(TenantContext.tenant(Long.MAX_VALUE));
+
+    assertThat(rotated.refreshToken()).isEqualTo(new IssuedRefreshToken(NEXT, FAMILY, NOW, END));
 
     verify(repository).rotate(OLD_HASH, NEXT_HASH, NOW);
 
@@ -139,7 +172,17 @@ class RefreshTokenRotationServiceTest {
 
     when(repository.rotate(OLD_HASH, THIRD_HASH, NOW)).thenReturn(success(END));
 
-    assertThat(service.rotateRefreshToken(OLD).tokenValue()).isEqualTo(THIRD);
+    RotatedRefreshToken rotated = service.rotateRefreshToken(OLD);
+
+    assertThat(rotated.userId()).isEqualTo(1L);
+
+    assertThat(rotated.refreshToken().tokenValue()).isEqualTo(THIRD);
+
+    assertThat(rotated.refreshToken().familyId()).isEqualTo(FAMILY);
+
+    assertThat(rotated.refreshToken().issuedAt()).isEqualTo(NOW);
+
+    assertThat(rotated.refreshToken().expiresAt()).isEqualTo(END);
 
     verify(generator, times(2)).generate();
 
@@ -270,16 +313,22 @@ class RefreshTokenRotationServiceTest {
     when(hasher.hash(NEXT)).thenReturn(NEXT_HASH);
   }
 
-  private static RefreshTokenRotationResult success(Instant expiresAt) {
+  private static RefreshTokenV3RotationResult success(Instant expiresAt) {
 
-    return new RefreshTokenRotationResult(
+    return new RefreshTokenV3RotationResult(
         RefreshTokenRotationStatus.ROTATED,
-        Optional.of(new VerifiedRefreshToken(1L, FAMILY, NOW, expiresAt)));
+        Optional.of(
+            new VerifiedRefreshTokenV3(
+                1L,
+                FAMILY,
+                expiresAt.equals(NOW) ? NOW.minusMillis(1) : NOW,
+                expiresAt,
+                TenantContext.tenant(Long.MAX_VALUE))));
   }
 
-  private static RefreshTokenRotationResult failure(RefreshTokenRotationStatus status) {
+  private static RefreshTokenV3RotationResult failure(RefreshTokenRotationStatus status) {
 
-    return new RefreshTokenRotationResult(status, Optional.empty());
+    return new RefreshTokenV3RotationResult(status, Optional.empty());
   }
 
   private void assertFailure(AuthErrorCode expected) {

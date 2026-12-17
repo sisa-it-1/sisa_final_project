@@ -49,8 +49,8 @@ IPアドレス単位およびメールアドレス単位で
 
 - ログインAPI固有のパスワード試行制限（Issue #54の対象外、#62で実装済み）
 - JWT Access Token
-- Redis Refresh Token
-- Google OAuth2 / OIDC
+- Redis Refresh Token内部管理基盤（#60・#67）。公開更新APIのIP制限は#85で実装済み。
+- Google認証API固有のIP制限（#54の対象外、#100で実装済み）
 - CAPTCHA
 - WAFおよびDDoS対策
 - システム全体のメール送信数制限
@@ -67,6 +67,10 @@ IPアドレス単位およびメールアドレス単位で
 | POST        | /api/auth/verify-email             | 30回 / 1分 | 10回 / 10分 |
 | POST        | /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST | /api/auth/login | 30回 / 1分 | 5回 / 5分 |
+| POST | /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST | /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST | /api/auth/google/login | 30回 / 1分 | 対象外 |
+| POST | /api/auth/logout | 60回 / 1分 | 対象外 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -218,6 +222,10 @@ auth:rate-limit:email:{endpoint}:{identifierHash}
 | メール認証       | verify-email             |
 | 認証コード再発行 | resend-verification-code |
 | Localログイン | login |
+| Google Challenge発行 | google-challenge |
+| Googleログイン | google-login |
+| Refresh Token更新 | refresh |
+| ログアウト | logout |
 
 ### 8.3 Redisデータ
 
@@ -938,3 +946,57 @@ Key：`auth:rate-limit:ip:login:{identifierHash}` / `auth:rate-limit:email:login
 Issue #62のRate Limiting関連テスト：229件成功（9クラス、ローカルXML）。第17章のIssue #54計測値は保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
+
+## 25. Issue #85：Refresh APIへの適用
+
+POST /api/auth/refreshはIPのみ60回/1分（`app.auth.rate-limit.refresh.ip`）。`IpOnlyEndpointPolicy` を用い、メール単位制限は設定・実行しない。IP制限はCSRF・Cookie検証より先に適用する。Keyは `auth:rate-limit:ip:refresh:{identifierHash}`。制限超過は429とRetry-After、Redis通信障害は503 `AUTH_RATE_LIMIT_UNAVAILABLE` でRotationを行わない。
+
+実Redis・MySQL統合テストおよび既存Redis障害試験の拡張により検証済み。最新の集計は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
+
+## 26. Issue #92：Logout APIへの適用
+
+`POST /api/auth/logout` はIP専用のRate Limiting対象とする。
+
+| 項目 | 設定 |
+| --- | --- |
+| Endpoint | LOGOUT |
+| 設定Prefix | app.auth.rate-limit.logout.ip |
+| Max Requests | 60 |
+| Window | 1m |
+| Email Scope | 対象外 |
+
+Key: `auth:rate-limit:ip:logout:{identifierHash}`
+
+Login、Refreshとは独立したCounterを使用する。
+既存Fixed Window、HMAC、信頼Proxyの処理を再利用する。
+
+Cookieの欠落や不正にかかわらず、
+CSRF・Family失効処理より先にIP制限を適用する。
+
+429時はRetry-After、Redis通信障害時は503
+`AUTH_RATE_LIMIT_UNAVAILABLE` を返す。
+LogoutServiceを呼び出さず、Refresh Cookieを削除しない。
+
+実RedisのTimeoutおよびConnection Failureを
+AuthRateLimitRedisFailureIntegrationTestで検証する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
+
+## 27. Issue #100：Google認証APIへの適用
+
+両APIは `IpOnlyEndpointPolicy` を使用する。各IP・各Endpointで独立したFixed Window（30回/1分）を管理する。未検証ID Tokenのメールアドレスは制限識別子に使用しない。既存HMAC-SHA256、信頼Proxy、Redis Lua Scriptを再利用し、CSRFより先に実行する。
+
+| Endpoint | 設定Prefix | Redis Key |
+| --- | --- | --- |
+| GOOGLE_CHALLENGE | app.auth.rate-limit.google-challenge.ip | auth:rate-limit:ip:google-challenge:{identifierHash} |
+| GOOGLE_LOGIN | app.auth.rate-limit.google-login.ip | auth:rate-limit:ip:google-login:{identifierHash} |
+
+制限超過は429とRetry-After、Redis通信障害は503 `AUTH_RATE_LIMIT_UNAVAILABLE`。認証・Challenge発行を実行しない。GoogleとLocalログインのカウンター分離、異なるIPの分離、CSRF前の制限、実Redis障害を統合テストで検証済み。共有NAT下の利用状況・本番負荷を踏まえた閾値調整は後続課題。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

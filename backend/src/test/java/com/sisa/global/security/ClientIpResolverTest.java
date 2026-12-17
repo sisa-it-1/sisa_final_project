@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.IpOnlyEndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
 import java.time.Duration;
 import java.util.List;
@@ -28,10 +29,17 @@ class ClientIpResolverTest {
       new EndpointPolicy(
           new LimitPolicy(10, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(10)));
 
+  private static final IpOnlyEndpointPolicy REFRESH_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
+  private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
+
   private ClientIpResolver resolver;
 
   @BeforeEach
   void setUp() {
+
     resolver = createResolver(List.of(TRUSTED_PROXY));
   }
 
@@ -134,6 +142,7 @@ class ClientIpResolverTest {
     MockHttpServletRequest request = createRequest(TRUSTED_PROXY);
 
     request.addHeader("X-Real-IP", CLIENT_IP);
+
     request.addHeader("X-Real-IP", "198.51.100.10");
 
     assertThat(resolver.resolve(request)).isEqualTo(TRUSTED_PROXY);
@@ -243,8 +252,17 @@ class ClientIpResolverTest {
   private static ClientIpResolver createResolver(List<String> trustedProxies) {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(SECRET, trustedProxies, POLICY, POLICY, POLICY, POLICY);
-
+        new AuthRateLimitProperties(
+            SECRET,
+            trustedProxies,
+            POLICY,
+            POLICY,
+            POLICY,
+            POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
     return new ClientIpResolver(properties);
   }
 

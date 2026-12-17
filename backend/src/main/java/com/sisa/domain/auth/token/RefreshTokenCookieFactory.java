@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class RefreshTokenCookieFactory {
 
-  private static final String COOKIE_NAME = "refresh_token";
+  static final String COOKIE_NAME = "refresh_token";
 
   private static final String COOKIE_PATH = "/api/auth";
 
@@ -54,12 +54,22 @@ public class RefreshTokenCookieFactory {
       throw new IllegalStateException("Refresh token has insufficient remaining lifetime.");
     }
 
-    return ResponseCookie.from(COOKIE_NAME, issuedToken.tokenValue())
+    return createCookieBuilder(issuedToken.tokenValue())
+        .maxAge(Duration.ofSeconds(remainingSeconds))
+        .build();
+  }
+
+  public ResponseCookie createDeletionCookie() {
+
+    return createCookieBuilder("").maxAge(Duration.ZERO).build();
+  }
+
+  private ResponseCookie.ResponseCookieBuilder createCookieBuilder(String value) {
+
+    return ResponseCookie.from(COOKIE_NAME, value)
         .httpOnly(true)
         .secure(properties.secure())
         .sameSite(SAME_SITE)
-        .path(COOKIE_PATH)
-        .maxAge(Duration.ofSeconds(remainingSeconds))
-        .build();
+        .path(COOKIE_PATH);
   }
 }

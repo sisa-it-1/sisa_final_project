@@ -2,17 +2,19 @@ package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenRotationResult;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3RotationResult;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
-import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenState;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
+import com.sisa.domain.auth.token.RotatedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.ClosedChannelException;
@@ -40,7 +42,7 @@ public class RefreshTokenService {
 
   private final RefreshTokenHasher hasher;
 
-  private final RefreshTokenV2Repository repository;
+  private final RefreshTokenV3Repository repository;
 
   private final Clock clock;
 
@@ -48,7 +50,7 @@ public class RefreshTokenService {
       RefreshTokenProperties properties,
       RefreshTokenGenerator generator,
       RefreshTokenHasher hasher,
-      RefreshTokenV2Repository repository,
+      RefreshTokenV3Repository repository,
       @Qualifier("jwtClock") Clock clock) {
 
     this.properties = properties;
@@ -76,9 +78,15 @@ public class RefreshTokenService {
 
         Instant expiresAt = issuedAt.plus(properties.ttl());
 
-        RefreshTokenFamilyMetadata family =
-            new RefreshTokenFamilyMetadata(
-                userId, familyId, RefreshTokenFamilyStatus.ACTIVE, tokenHash, issuedAt, expiresAt);
+        RefreshTokenV3FamilyMetadata family =
+            new RefreshTokenV3FamilyMetadata(
+                userId,
+                familyId,
+                RefreshTokenFamilyStatus.ACTIVE,
+                tokenHash,
+                issuedAt,
+                expiresAt,
+                TenantContext.account());
 
         RefreshTokenRecord token =
             new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
@@ -111,11 +119,11 @@ public class RefreshTokenService {
     }
   }
 
-  public VerifiedRefreshToken verifyRefreshToken(String tokenValue) {
+  public VerifiedRefreshTokenV3 verifyRefreshToken(String tokenValue) {
 
     validateTokenFormat(tokenValue);
 
-    Optional<VerifiedRefreshToken> result;
+    Optional<VerifiedRefreshTokenV3> result;
 
     try {
 
@@ -134,11 +142,11 @@ public class RefreshTokenService {
     return result.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
   }
 
-  public IssuedRefreshToken rotateRefreshToken(String tokenValue) {
+  public RotatedRefreshToken rotateRefreshToken(String tokenValue) {
 
     validateTokenFormat(tokenValue);
 
-    Optional<IssuedRefreshToken> result;
+    Optional<RotatedRefreshToken> result;
 
     try {
 
@@ -152,7 +160,7 @@ public class RefreshTokenService {
     return result.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
   }
 
-  private Optional<IssuedRefreshToken> rotateInternal(String tokenValue) {
+  private Optional<RotatedRefreshToken> rotateInternal(String tokenValue) {
 
     String oldHash = hasher.hash(tokenValue);
 
@@ -162,20 +170,23 @@ public class RefreshTokenService {
 
       String nextHash = hasher.hash(nextValue);
 
-      RefreshTokenRotationResult result = repository.rotate(oldHash, nextHash, clock.instant());
+      RefreshTokenV3RotationResult result = repository.rotate(oldHash, nextHash, clock.instant());
 
       switch (result.status()) {
         case ROTATED -> {
-          VerifiedRefreshToken token = result.token().orElseThrow();
+          VerifiedRefreshTokenV3 token = result.token().orElseThrow();
 
           if (!isValidAt(token.issuedAt(), token.expiresAt(), clock.instant())) {
 
             throw new IllegalStateException("Refresh token expired during rotation.");
           }
 
-          return Optional.of(
+          IssuedRefreshToken issued =
               new IssuedRefreshToken(
-                  nextValue, token.familyId(), token.issuedAt(), token.expiresAt()));
+                  nextValue, token.familyId(), token.issuedAt(), token.expiresAt());
+
+          return Optional.of(
+              new RotatedRefreshToken(token.userId(), issued, token.tenantContext()));
         }
 
         case TOKEN_COLLISION -> {
