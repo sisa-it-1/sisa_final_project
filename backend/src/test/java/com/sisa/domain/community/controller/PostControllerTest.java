@@ -174,6 +174,18 @@ class PostControllerTest {
         .andExpect(status().isUnauthorized());
   }
 
+  @Test
+  void hidesPostOfOtherTenant() throws Exception {
+    Long postId = createPost("会議のお知らせ");
+    Long otherTenantId = tenantRepository.saveAndFlush(Tenant.create("B社")).getId();
+
+    mockMvc
+        .perform(
+            get("/api/posts/{postId}", postId).with(loginAs(TenantContext.tenant(otherTenantId))))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("COM_NOT_FOUND"));
+  }
+
   // ===== 準備用の道具 =====
 
   /** 田中としてログインした状態にする。context で選択中の会社を決める */

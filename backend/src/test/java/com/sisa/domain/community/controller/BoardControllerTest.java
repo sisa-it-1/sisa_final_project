@@ -1,7 +1,9 @@
 package com.sisa.domain.community.controller;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -27,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
@@ -102,6 +105,19 @@ class BoardControllerTest {
   void rejectsOtherBranchBoard() throws Exception {
     mockMvc
         .perform(get("/api/boards/{boardId}", shibuyaBoardId).with(loginAsStaff()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("ORG_MEMBERSHIP_REQUIRED"));
+  }
+
+  @Test
+  void rejectsPostToOtherBranchBoard() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/boards/{boardId}/posts", shibuyaBoardId)
+                .with(loginAsStaff())
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"題名\",\"content\":\"本文\"}"))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("ORG_MEMBERSHIP_REQUIRED"));
   }
