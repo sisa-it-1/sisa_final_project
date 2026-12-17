@@ -10,6 +10,7 @@ import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.BoardRepository;
 import com.sisa.domain.community.repository.CommentRepository;
 import com.sisa.domain.organization.entity.Tenant;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.translation.client.FakeTranslationClient;
 import com.sisa.domain.translation.error.TranslationErrorCode;
@@ -71,7 +72,8 @@ class CommunityTranslationServiceTest {
 
   @Test
   void translatesPostTitleAndContent() {
-    PostTranslationResponse response = translationService.translatePost(tenantAId, postId, "ko");
+    PostTranslationResponse response =
+        translationService.translatePost(tenantAId, writerId, postId, "ko");
 
     assertThat(response.postId()).isEqualTo(String.valueOf(postId));
     assertThat(response.sourceVersion()).isZero();
@@ -85,7 +87,8 @@ class CommunityTranslationServiceTest {
   void returnsVersionOfEditedPost() {
     postService.edit(tenantAId, writerId, postId, 0L, "会議の変更", null);
 
-    PostTranslationResponse response = translationService.translatePost(tenantAId, postId, "en");
+    PostTranslationResponse response =
+        translationService.translatePost(tenantAId, writerId, postId, "en");
 
     assertThat(response.sourceVersion()).isEqualTo(1L);
     assertThat(response.translatedTitle()).isEqualTo("[en] 会議の変更");
@@ -96,7 +99,7 @@ class CommunityTranslationServiceTest {
     Long commentId = commentService.create(tenantAId, writerId, postId, "了解です").getId();
 
     CommentTranslationResponse response =
-        translationService.translateComment(tenantAId, commentId, "en");
+        translationService.translateComment(tenantAId, writerId, commentId, "en");
 
     assertThat(response.commentId()).isEqualTo(String.valueOf(commentId));
     assertThat(response.sourceVersion()).isZero();
@@ -105,7 +108,7 @@ class CommunityTranslationServiceTest {
 
   @Test
   void rejectsPostOfOtherTenantBeforeCallingTranslator() {
-    assertThatThrownBy(() -> translationService.translatePost(tenantBId, postId, "ko"))
+    assertThatThrownBy(() -> translationService.translatePost(tenantBId, writerId, postId, "ko"))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
@@ -116,7 +119,7 @@ class CommunityTranslationServiceTest {
   void rejectsDeletedPost() {
     postService.delete(tenantAId, writerId, postId, 0L);
 
-    assertThatThrownBy(() -> translationService.translatePost(tenantAId, postId, "ko"))
+    assertThatThrownBy(() -> translationService.translatePost(tenantAId, writerId, postId, "ko"))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
@@ -128,7 +131,8 @@ class CommunityTranslationServiceTest {
     Long commentId = commentService.create(tenantAId, writerId, postId, "了解です").getId();
     postService.delete(tenantAId, writerId, postId, 0L);
 
-    assertThatThrownBy(() -> translationService.translateComment(tenantAId, commentId, "ko"))
+    assertThatThrownBy(
+            () -> translationService.translateComment(tenantAId, writerId, commentId, "ko"))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
@@ -136,7 +140,7 @@ class CommunityTranslationServiceTest {
 
   @Test
   void rejectsUnsupportedLanguage() {
-    assertThatThrownBy(() -> translationService.translatePost(tenantAId, postId, "fr"))
+    assertThatThrownBy(() -> translationService.translatePost(tenantAId, writerId, postId, "fr"))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(TranslationErrorCode.LANGUAGE_UNSUPPORTED);
@@ -147,13 +151,24 @@ class CommunityTranslationServiceTest {
   void keepsPostWhenTranslationFails() {
     fakeClient.willFail();
 
-    assertThatThrownBy(() -> translationService.translatePost(tenantAId, postId, "ko"))
+    assertThatThrownBy(() -> translationService.translatePost(tenantAId, writerId, postId, "ko"))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(TranslationErrorCode.PROVIDER_UNAVAILABLE);
 
     assertThat(postService.get(tenantAId, postId).getTitle()).isEqualTo("会議のお知らせ");
     assertThat(postService.get(tenantAId, postId).getVersion()).isZero();
+  }
+
+  @Test
+  void rejectsNonMemberBeforeCallingTranslator() {
+    Long outsiderId = createUser("outsider@example.com");
+
+    assertThatThrownBy(() -> translationService.translatePost(tenantAId, outsiderId, postId, "ko"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+    assertThat(fakeClient.getCallCount()).isZero();
   }
 
   private Long createUser(String email) {
