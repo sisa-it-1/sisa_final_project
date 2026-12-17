@@ -1,5 +1,7 @@
 # ログアウトAPI設計・実装ガイド
 
+> Issue #116対応：現在のv3 Family失効を記載する。第14章の計測値はIssue #92当時の履歴であり、現在のv3の計測結果とは区別する。
+
 - プロジェクト: Tsunagu-Work
 - 関連Issue: #92
 - 実装対象: ログアウトAPI、Refresh Token Family失効、Cookie削除
@@ -12,7 +14,7 @@ LocalログインおよびRefresh Token更新によって確立された
 認証セッションを安全に終了する。
 
 Refresh Token Cookieから対象Familyを特定し、
-既存のRedis v2 Family失効処理を利用する。
+Redis v3 Family失効処理を利用する。ACCOUNT / TENANTの両方を対象とし、会社所属の再検証は要求しない。
 
 本Issueでは以下を実装する。
 
@@ -160,12 +162,12 @@ LogoutServiceには `Propagation.NEVER` を設定する。
 
 ## 5. Redis Family失効
 
-既存のRefresh Token v2データ構造を利用する。
+現在のRefresh Token v3データ構造を利用する。
 
 | Key | 内容 |
 | --- | --- |
-| `auth:refresh-token:v2:{tokenHash}` | Token状態・Family ID・発行時刻・絶対期限 |
-| `auth:refresh-family:v2:{familyId}` | 会員ID・Family状態・現在Hash・絶対期限 |
+| `auth:refresh-token:v3:{tokenHash}` | Token状態・Family ID・発行時刻・絶対期限 |
+| `auth:refresh-family:v3:{familyId}` | 会員ID・Family ID・Family状態・現在Hash・作成時刻・絶対期限・scope・tenantId |
 
 Refresh Token原文は32バイトの乱数をBase64 URL-safe形式に
 エンコードした43文字のOpaque Tokenである。
@@ -174,9 +176,9 @@ Redisへアクセスする際はSHA-256 Hashを利用する。
 Token原文をMySQLやRedisへ保存しない。
 
 既存の `RefreshTokenService.revokeRefreshToken` および
-`RefreshTokenV2Repository.revokeFamily` を利用する。
+`RefreshTokenV3Repository.revokeFamily` を利用する。
 
-`revoke-refresh-family-v2.lua` によって、
+v3 RepositoryのFamily失効用Lua Scriptによって、
 対象Familyの状態を原子的にREVOKEDへ変更する。
 
 TokenがUSEDの場合でもFamilyの失効を許可する。
@@ -190,6 +192,7 @@ TokenがUSEDの場合でもFamilyの失効を許可する。
 - 発行時刻
 - Familyの絶対有効期限
 - Redisの絶対有効期限
+- scopeとtenantId
 
 FamilyをREVOKEDに変更するため、
 Token RecordがRedisに残っていても認証・更新には利用できない。
@@ -199,8 +202,7 @@ RotationおよびLogoutによって延長しない。
 
 別のFamilyは同じ会員に属する場合でも失効しない。
 
-新しいRedis Key、Lua Script、Flyway Migrationは追加しない。
-Rate Limitingについては既存Key構造にlogout Endpointを追加する。
+Issue #92では新しいToken用Key・Lua Script・Flyway Migrationを追加せず、既存Rate Limiting Key構造にlogout Endpointを追加した。Issue #116でv3 Namespaceへ切り替えた。v2 TokenでのLogoutはv3に存在しないTokenとして204とCookie削除を返し、v2 Keyは変更しない。会社所属を失った会員も対象Familyを終了できる。
 
 ## 6. RefreshとLogoutの並行実行
 
@@ -336,14 +338,14 @@ FrontendはLogout操作に伴いメモリ上のAccess Tokenを破棄する。
 | RefreshTokenCookieResolver | Cookieの取得・形式・重複検証 |
 | RefreshTokenCookieFactory | 発行用・削除用Cookie生成 |
 | RefreshTokenService | 既存Family失効処理および障害分類 |
-| RefreshTokenV2Repository | RedisおよびLua Scriptの実行 |
+| RefreshTokenV3Repository | Redis v3およびLua Scriptの実行 |
 | PublicApiEndpoints | 公開APIのMethod・Path |
 | AuthRateLimitFilter | Logout IP制限 |
 | AuthRateLimitProperties | IP専用の制限設定 |
 | AuthRateLimitService | Endpoint別制限ポリシー |
 | AuthErrorCode | Logout関連エラーコード |
 
-## 12. Frontend連携指針（未実装）
+## 12. Frontend連携指針（Backend契約に基づく指針）
 
 既存のFrontend認証機構へ組み込む際の指針とする。
 
@@ -520,7 +522,7 @@ CI結果はPull Requestで別途確認する。
 ## 15. 制約事項・後続課題
 
 - Access Tokenの即時失効および全端末失効
-- Google OAuth2 / OIDCログイン・手動アカウント連携
+- Googleアカウント手動連携・外部IdPのログアウト（Googleログインは#100で実装済み）
 - FrontendのRefresh・Logout実装と実ブラウザー検証
 - 複数タブ・通信障害・応答順序への追加対策
 - テナント・店舗および業務リソースの認可
@@ -540,3 +542,11 @@ CI結果はPull Requestで別途確認する。
 - [認証関連API Rate Limiting設計・実装ガイド](rate-limiting.md)
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Googleログイン後のLogout
+
+既存 `POST /api/auth/logout` はGoogleログインで発行したFamilyにも適用する。同じ会員の異なるLocalセッションは独立する。Google自体からのサインアウトやGoogleアカウント連携解除は行わない。発行済みAccess Tokenの即時失効は行わない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

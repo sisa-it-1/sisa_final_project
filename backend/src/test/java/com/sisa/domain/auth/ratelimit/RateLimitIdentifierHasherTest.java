@@ -182,8 +182,16 @@ class RateLimitIdentifierHasherTest {
 
     AuthRateLimitProperties properties =
         new AuthRateLimitProperties(
-            secret, List.of(), POLICY, POLICY, POLICY, POLICY, REFRESH_POLICY, LOGOUT_POLICY);
-
+            secret,
+            List.of(),
+            POLICY,
+            POLICY,
+            POLICY,
+            POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            REFRESH_POLICY,
+            LOGOUT_POLICY);
     return new RateLimitIdentifierHasher(properties);
   }
 }

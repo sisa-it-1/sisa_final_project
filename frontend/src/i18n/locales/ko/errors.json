@@ -34,7 +34,8 @@
     "refreshTokenUnavailable": "현재 로그인 상태를 갱신할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "refreshTokenOperationFailed": "로그인 상태를 갱신하지 못했습니다.",
     "loginFailed": "이메일 주소 또는 비밀번호가 올바르지 않습니다.",
-    "loginOperationFailed": "로그인 처리에 실패했습니다. 잠시 후 다시 시도해 주세요."
+    "loginOperationFailed": "로그인 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+    "logoutOperationFailed": "서버에서 로그아웃이 완료되었는지 확인할 수 없습니다."
   },
   "mail": {
     "sendFailed": "이메일을 보내지 못했습니다."

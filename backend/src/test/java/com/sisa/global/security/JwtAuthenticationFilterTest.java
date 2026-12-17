@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthenticatedUserService;
@@ -23,6 +24,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,7 +65,13 @@ class JwtAuthenticationFilterTest {
   private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
 
   private static final VerifiedAccessToken VERIFIED_TOKEN =
-      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+      new VerifiedAccessToken(
+          USER_ID,
+          "test-token-id",
+          ISSUED_AT,
+          ISSUED_AT.plusSeconds(900),
+          new AccessTokenContext(
+              TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
   private static final AuthenticatedUser PRINCIPAL =
       new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
@@ -162,7 +170,15 @@ class JwtAuthenticationFilterTest {
 
               assertThat(authentication.isAuthenticated()).isTrue();
 
-              assertThat(authentication.getPrincipal()).isSameAs(PRINCIPAL);
+              assertThat(authentication.getPrincipal()).isEqualTo(PRINCIPAL).isNotSameAs(PRINCIPAL);
+
+              AuthenticatedUser principal = (AuthenticatedUser) authentication.getPrincipal();
+
+              assertThat(principal.scope()).isEqualTo(AuthScope.ACCOUNT);
+
+              assertThat(principal.tenantId()).isNull();
+
+              principal.requireAccountScope();
 
               assertThat(authentication.getName()).isEqualTo(USER_ID.toString());
 
@@ -386,7 +402,8 @@ class JwtAuthenticationFilterTest {
     doAnswer(
             invocation -> {
               assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal())
-                  .isSameAs(PRINCIPAL);
+                  .isEqualTo(PRINCIPAL)
+                  .isNotSameAs(PRINCIPAL);
 
               return null;
             })
@@ -419,6 +436,242 @@ class JwtAuthenticationFilterTest {
     verify(filterChain).doFilter(secondRequest, secondResponse);
 
     verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService, filterChain);
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {1L, Long.MAX_VALUE})
+  @DisplayName("検証済みJWTのTENANT認証コンテキストをPrincipalに伝播する")
+  void propagatesVerifiedTenantContext(long tenantId) throws Exception {
+
+    VerifiedAccessToken tenantToken = createTenantAccessToken(tenantId);
+
+    when(jwtTokenProvider.verifyAccessToken(TOKEN)).thenReturn(tenantToken);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(PRINCIPAL);
+
+    MockHttpServletRequest request = createAuthorizedRequest();
+
+    // クライアント指定値は認証済み会社IDとして使用しない。
+    request.addHeader("X-Tenant-Id", "999");
+    request.addParameter("tenantId", "999");
+
+    doAnswer(
+            invocation -> {
+              Authentication authentication =
+                  SecurityContextHolder.getContext().getAuthentication();
+
+              assertThat(authentication)
+                  .isNotNull()
+                  .isInstanceOf(UsernamePasswordAuthenticationToken.class);
+
+              assertThat(authentication.isAuthenticated()).isTrue();
+
+              AuthenticatedUser principal = (AuthenticatedUser) authentication.getPrincipal();
+
+              assertThat(principal).isNotSameAs(PRINCIPAL);
+
+              assertThat(principal.userId()).isEqualTo(USER_ID);
+
+              assertThat(principal.email()).isEqualTo(EMAIL);
+
+              assertThat(principal.displayName()).isEqualTo(DISPLAY_NAME);
+
+              assertThat(principal.status()).isEqualTo(UserStatus.ACTIVE);
+
+              assertThat(principal.scope()).isEqualTo(AuthScope.TENANT);
+
+              assertThat(principal.tenantId()).isEqualTo(tenantId);
+
+              assertThat(principal.requireTenantId()).isEqualTo(tenantId);
+
+              assertThat(principal.tenantContext()).isEqualTo(TenantContext.tenant(tenantId));
+
+              assertThatThrownBy(principal::requireAccountScope)
+                  .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+              assertThat(authentication.getName()).isEqualTo(USER_ID.toString());
+
+              assertThat(authentication.getCredentials()).isNull();
+
+              assertThat(authentication.getAuthorities()).isEmpty();
+
+              assertThat(authentication.toString()).doesNotContain(TOKEN, EMAIL, DISPLAY_NAME);
+
+              assertThat(request.getSession(false)).isNull();
+
+              return null;
+            })
+        .when(filterChain)
+        .doFilter(request, response);
+
+    filter.doFilter(request, response, filterChain);
+
+    InOrder order = inOrder(jwtTokenProvider, authenticatedUserService, filterChain);
+
+    order.verify(jwtTokenProvider).verifyAccessToken(TOKEN);
+
+    order.verify(authenticatedUserService).load(USER_ID);
+
+    order.verify(filterChain).doFilter(request, response);
+
+    order.verifyNoMoreInteractions();
+
+    verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService, filterChain);
+
+    assertThat(response.getStatus()).isEqualTo(200);
+
+    // DB取得時のPrincipalを変更しない。
+    assertThat(PRINCIPAL.scope()).isEqualTo(AuthScope.ACCOUNT);
+
+    assertThat(PRINCIPAL.tenantId()).isNull();
+
+    assertNoAuthentication();
+  }
+
+  @Test
+  @DisplayName("DB側の認証コンテキストより検証済みJWTを優先する")
+  void usesVerifiedContextInsteadOfLoadedContext() throws Exception {
+
+    AuthenticatedUser loadedUser =
+        new AuthenticatedUser(
+            USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE, TenantContext.tenant(999L));
+
+    when(jwtTokenProvider.verifyAccessToken(TOKEN)).thenReturn(VERIFIED_TOKEN);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(loadedUser);
+
+    MockHttpServletRequest request = createAuthorizedRequest();
+
+    doAnswer(
+            invocation -> {
+              AuthenticatedUser principal =
+                  (AuthenticatedUser)
+                      SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+
+              assertThat(principal).isEqualTo(PRINCIPAL).isNotSameAs(loadedUser);
+
+              assertThat(principal.scope()).isEqualTo(AuthScope.ACCOUNT);
+
+              assertThat(principal.tenantId()).isNull();
+
+              assertThatThrownBy(principal::requireTenantId)
+                  .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+              return null;
+            })
+        .when(filterChain)
+        .doFilter(request, response);
+
+    filter.doFilter(request, response, filterChain);
+
+    verify(jwtTokenProvider).verifyAccessToken(TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+
+    verify(filterChain).doFilter(request, response);
+
+    verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService, filterChain);
+
+    assertThat(loadedUser.tenantId()).isEqualTo(999L);
+
+    assertNoAuthentication();
+  }
+
+  @Test
+  @DisplayName("JWTとDBの会員IDが一致しない場合はFail Closedとする")
+  void rejectsMismatchedAuthenticatedUser() throws Exception {
+
+    setExistingAuthentication();
+
+    AuthenticatedUser differentUser =
+        new AuthenticatedUser(USER_ID + 1, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
+
+    when(jwtTokenProvider.verifyAccessToken(TOKEN)).thenReturn(createTenantAccessToken(101L));
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(differentUser);
+
+    filter.doFilter(createAuthorizedRequest(), response, filterChain);
+
+    assertFailure(CommonErrorCode.INTERNAL_SERVER_ERROR);
+
+    verify(jwtTokenProvider).verifyAccessToken(TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+
+    verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("TENANT JWTでも無効な会員は認証しない")
+  void rejectsTenantTokenForInvalidUser() throws Exception {
+
+    setExistingAuthentication();
+
+    when(jwtTokenProvider.verifyAccessToken(TOKEN)).thenReturn(createTenantAccessToken(101L));
+
+    when(authenticatedUserService.load(USER_ID))
+        .thenThrow(new BusinessException(AuthErrorCode.ACCESS_TOKEN_INVALID));
+
+    filter.doFilter(createAuthorizedRequest(), response, filterChain);
+
+    assertFailure(AuthErrorCode.ACCESS_TOKEN_INVALID);
+
+    verify(jwtTokenProvider).verifyAccessToken(TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+
+    verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("TENANT認証後の後続処理例外でもSecurityContextをクリアする")
+  void clearsTenantContextAfterDownstreamFailure() throws Exception {
+
+    when(jwtTokenProvider.verifyAccessToken(TOKEN)).thenReturn(createTenantAccessToken(101L));
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(PRINCIPAL);
+
+    MockHttpServletRequest request = createAuthorizedRequest();
+
+    ServletException downstream = new ServletException("Downstream processing failed.");
+
+    doAnswer(
+            invocation -> {
+              AuthenticatedUser principal =
+                  (AuthenticatedUser)
+                      SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+
+              assertThat(principal.requireTenantId()).isEqualTo(101L);
+
+              throw downstream;
+            })
+        .when(filterChain)
+        .doFilter(request, response);
+
+    assertThatThrownBy(() -> filter.doFilter(request, response, filterChain)).isSameAs(downstream);
+
+    verify(jwtTokenProvider).verifyAccessToken(TOKEN);
+
+    verify(authenticatedUserService).load(USER_ID);
+
+    verify(filterChain).doFilter(request, response);
+
+    verifyNoMoreInteractions(jwtTokenProvider, authenticatedUserService, filterChain);
+
+    assertThat(response.getContentAsString()).isEmpty();
+
+    assertNoAuthentication();
+  }
+
+  private static VerifiedAccessToken createTenantAccessToken(long tenantId) {
+
+    return new VerifiedAccessToken(
+        USER_ID,
+        VERIFIED_TOKEN.tokenId(),
+        ISSUED_AT,
+        ISSUED_AT.plusSeconds(900),
+        new AccessTokenContext(
+            TenantContext.tenant(tenantId), VERIFIED_TOKEN.context().sessionId()));
   }
 
   private void mockSuccessfulAuthentication() {

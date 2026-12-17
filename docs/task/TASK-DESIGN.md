@@ -52,25 +52,25 @@ notificationsは担当4と共同で仕様および実装担当を協議する。
 
 支店ごとの業務割当を管理するテーブル。
 
-| カラム | データ型 | 説明 |
-|---|---|---|
-| id | BIGINT | 主キー |
-| tenant_id | BIGINT | 会社ID |
-| task_id | BIGINT | 業務ID |
-| branch_id | BIGINT | 支店ID |
-| assignee_membership_id | BIGINT | 担当従業員の所属ID |
-| assigned_by | BIGINT | 割当実行者 |
-| status | VARCHAR(24) | 業務進捗状態 |
-| assigned_at | DATETIME(6) | 割当日時 |
-| created_at | DATETIME(6) | 作成日時 |
-| updated_at | DATETIME(6) | 更新日時 |
-| version | BIGINT | 楽観的ロック用 |
+| カラム                  | データ型 | 説明             |
+|----------------------|---|----------------|
+| id                   | BIGINT | 主キー            |
+| tenant_id            | BIGINT | 会社ID           |
+| task_id              | BIGINT | 業務ID           |
+| branch_id            | BIGINT | 支店ID           |
+| tenant_membership_id | BIGINT | 担当従業員の所属ID     |
+| assigned_by          | BIGINT | 割当実行者のusers.id |
+| status               | VARCHAR(24) | 業務進捗状態         |
+| assigned_at          | DATETIME(6) | 割当日時           |
+| created_at           | DATETIME(6) | 作成日時           |
+| updated_at           | DATETIME(6) | 更新日時           |s
+| version              | BIGINT | 楽観的ロック用        |
 
 ### 3.3 制約および注意事項
 
 - tenant_idによって会社単位のデータ分離を行う。
 - task_assignmentsは1業務につき1支店1レコードを基本とする。
-- assignee_membership_idがNULLの場合は支店共通業務とする。
+- tenant_membership_idがNULLの場合は支店共通業務とする。
 - 外部キーはV2組織DBの反映後に調整する。
 - 実際のMigration番号はチームリーダーと協議する。
 
@@ -94,28 +94,27 @@ notificationsは担当4と共同で仕様および実装担当を協議する。
 
 ## 5. API設計
 
+TASK-API-01〜09 は認証済みの `TENANT` スコープを要求する。処理にはトークンの選択中テナントを使用し、パスの `tenantId` と異なる場合は `403 TASK_ACCESS_DENIED` を返す。
+
 | API ID | Method | Endpoint | 機能 |
 |---|---|---|---|
-| TASK-API-01 | POST | /api/tasks | 業務登録 |
-| TASK-API-02 | GET | /api/tasks | 業務一覧 |
-| TASK-API-03 | GET | /api/tasks/{taskId} | 業務詳細 |
-| TASK-API-04 | PATCH | /api/tasks/{taskId} | 業務更新 |
-| TASK-API-05 | POST | /api/tasks/{taskId}/publish | 業務配布 |
-| TASK-API-06 | POST | /api/tasks/{taskId}/cancel | 業務キャンセル |
-| TASK-API-07 | PATCH | /api/assignments/{assignmentId}/assignee | 担当者指定 |
-| TASK-API-08 | GET | /api/assignments | 割当一覧 |
-| TASK-API-09 | GET | /api/assignments/{assignmentId} | 割当詳細 |
-| TASK-API-10 | GET | /api/dashboard/tasks | 業務ダッシュボード |
+| TASK-API-01 | POST | /api/tenants/{tenantId}/tasks | 業務登録 |
+| TASK-API-02 | GET | /api/tenants/{tenantId}/tasks | 業務一覧 |
+| TASK-API-03 | GET | /api/tenants/{tenantId}/tasks/{taskId} | 業務詳細 |
+| TASK-API-04 | PATCH | /api/tenants/{tenantId}/tasks/{taskId} | 業務更新 |
+| TASK-API-05 | POST | /api/tenants/{tenantId}/tasks/{taskId}/publish | 業務配布 |
+| TASK-API-06 | POST | /api/tenants/{tenantId}/tasks/{taskId}/cancel | 業務キャンセル |
+| TASK-API-07 | PATCH | /api/tenants/{tenantId}/assignments/{assignmentId}/assignee | 担当者指定 |
+| TASK-API-08 | GET | /api/tenants/{tenantId}/assignments | 割当一覧 |
+| TASK-API-09 | GET | /api/tenants/{tenantId}/assignments/{assignmentId} | 割当詳細 |
+| TASK-API-10 | GET | /api/dashboard/tasks | 業務ダッシュボード（予定） |
 
 ## 6. 権限・連携契約
 
 ### 担当1（キム・ジフン）との連携
 
-- Actor
-- CurrentActorProvider
-- BaseTimeEntity
-
-認証済みユーザー情報を取得するための共通契約を利用する。
+- `AuthenticatedUser` の `userId()` と `requireTenantId()` を利用する。
+- 監査日時は `BaseTimeEntity` を使用する。
 
 ### 担当2（チャン・ウンジ）との連携
 
@@ -149,7 +148,8 @@ public interface AssignmentTransitions {
 
 - 業務原本の登録・更新・配布・キャンセル：HQ_ADMIN
 - 業務一覧・詳細：会社および役割の権限範囲内
-- 担当者指定：HQまたは管理権限を持つMANAGER（要協議）
+- 業務配布（`DISTRIBUTE_TASK`）：HQ_ADMIN。対象店舗の個別所属は不要。
+- 担当者指定（`ASSIGN_TASK`）：対象店舗に有効な所属を持つ HQ_ADMIN または対象店舗の MANAGER。担当者にも対象会社と店舗の有効な所属が必要。
 - STAFF：所属支店の共通業務または本人指定業務を参照
 - 他社データへのアクセスは禁止する。
 

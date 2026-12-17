@@ -43,6 +43,13 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
   private static final RequestMatcher LOGOUT_MATCHER =
       PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/logout");
 
+  private static final RequestMatcher GOOGLE_CHALLENGE_MATCHER =
+      PathPatternRequestMatcher.withDefaults()
+          .matcher(HttpMethod.POST, "/api/auth/google/challenge");
+
+  private static final RequestMatcher GOOGLE_LOGIN_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/google/login");
+
   private final AuthRateLimitService rateLimitService;
 
   private final ClientIpResolver clientIpResolver;
@@ -117,6 +124,16 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     if (LOGIN_MATCHER.matches(request)) {
 
       return AuthRateLimitEndpoint.LOGIN;
+    }
+
+    if (GOOGLE_CHALLENGE_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.GOOGLE_CHALLENGE;
+    }
+
+    if (GOOGLE_LOGIN_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.GOOGLE_LOGIN;
     }
 
     if (REFRESH_MATCHER.matches(request)) {

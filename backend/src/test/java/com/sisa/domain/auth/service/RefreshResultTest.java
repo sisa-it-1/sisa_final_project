@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.sisa.domain.auth.dto.response.LoginUserResponse;
 import com.sisa.domain.auth.dto.response.RefreshResponse;
 import com.sisa.domain.user.entity.UserStatus;
+import com.sisa.global.security.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseCookie;
@@ -23,7 +24,8 @@ class RefreshResultTest {
   private final LoginUserResponse user =
       new LoginUserResponse(1L, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
 
-  private final RefreshResponse response = new RefreshResponse(ACCESS_TOKEN, "Bearer", 899L, user);
+  private final RefreshResponse response =
+      new RefreshResponse(ACCESS_TOKEN, "Bearer", 899L, user, TenantContext.account());
 
   private final ResponseCookie refreshTokenCookie =
       ResponseCookie.from("refresh_token", REFRESH_TOKEN)
