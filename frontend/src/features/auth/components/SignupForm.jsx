@@ -42,7 +42,7 @@ function showSignupError(error, setError) {
   setError("root.server", { type: "server", message, seconds: error.retryAfterSeconds })
 }
 
-export function SignupForm({ onSuccess }) {
+export function SignupForm({ onSuccess, blocked, onBusy }) {
   const { t } = useTranslation()
   const { signup } = useAuth()
   const active = useRef(null)
@@ -58,10 +58,11 @@ export function SignupForm({ onSuccess }) {
   async function submit(event) {
     event.preventDefault()
     // Lock before the resolver runs, including same-tick Enter and click events.
-    if (active.current) return
+    if (blocked || active.current) return
     const controller = new AbortController()
     const { signal } = controller
     active.current = controller
+    onBusy(true)
     try {
       await handleSubmit(async ({ email, password, displayName }) => {
         if (signal.aborted) return
@@ -77,6 +78,7 @@ export function SignupForm({ onSuccess }) {
         onSuccess(result.verificationDeliveryStatus)
       })()
     } finally {
+      onBusy(false)
       active.current = null
     }
   }
@@ -149,7 +151,7 @@ export function SignupForm({ onSuccess }) {
       {serverError && (
         <FieldError message={t(serverError.message, { seconds: serverError.seconds })} />
       )}
-      <Button type="submit" className="h-11 w-full" disabled={isSubmitting}>
+      <Button type="submit" className="h-11 w-full" disabled={blocked || isSubmitting}>
         <span role="status">{t(isSubmitting ? "signup.submitting" : "signup.submit")}</span>
       </Button>
     </form>

@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next"
 import { Link, useLocation } from "react-router"
 import { AuthLayout } from "@/components/layout/AuthLayout"
 import { Button } from "@/components/ui/button"
+import { GoogleAuthSection } from "@/features/auth/components/GoogleAuthSection"
+import { useGoogleAuth } from "@/features/auth/hooks/useGoogleAuth"
 import { LoginForm } from "@/features/auth/components/LoginForm"
 import { useAuth } from "@/features/auth/hooks/useAuth"
 import { cn } from "@/lib/utils"
@@ -11,6 +13,7 @@ import { cn } from "@/lib/utils"
 export default function LoginPage() {
   const { t } = useTranslation()
   const { notice: reason, logoutNotice, detail, seconds } = useAuth()
+  const google = useGoogleAuth()
   const { state } = useLocation()
   const notice = useRef(null)
   const message = logoutNotice ?? reason ?? (state?.loginRequired ? "auth.required" : null)
@@ -64,7 +67,8 @@ export default function LoginPage() {
           </span>
         </p>
       )}
-      <LoginForm />
+      <LoginForm blocked={google.blocked} onBusy={google.setLocalBusy} onNavigate={google.cancel} />
+      <GoogleAuthSection {...google.section} />
     </AuthLayout>
   )
 }

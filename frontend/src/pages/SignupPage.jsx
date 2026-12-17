@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from "react"
-import { Link } from "react-router"
+import { Link, useBlocker } from "react-router"
 import { useTranslation } from "react-i18next"
 import { CircleCheck } from "lucide-react"
 import { AuthLayout } from "@/components/layout/AuthLayout"
 import { Button } from "@/components/ui/button"
+import { GoogleAuthSection } from "@/features/auth/components/GoogleAuthSection"
+import { useGoogleAuth } from "@/features/auth/hooks/useGoogleAuth"
 import { SignupForm } from "@/features/auth/components/SignupForm"
 
 export default function SignupPage() {
   const { t } = useTranslation()
   const [delivery, setDelivery] = useState(null)
+  const google = useGoogleAuth(!delivery)
+  useBlocker(() => {
+    google.cancel()
+    return false
+  })
   const heading = useRef(null)
 
   useEffect(() => {
@@ -47,7 +54,10 @@ export default function SignupPage() {
           </p>
         </div>
       ) : (
-        <SignupForm onSuccess={setDelivery} />
+        <>
+          <SignupForm onSuccess={setDelivery} blocked={google.blocked} onBusy={google.setLocalBusy} />
+          <GoogleAuthSection {...google.section} signup />
+        </>
       )}
     </AuthLayout>
   )
