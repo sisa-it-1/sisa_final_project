@@ -56,7 +56,16 @@ public class BranchService {
 
   @Transactional(readOnly = true)
   public Page<BranchResponse> list(Long userId, Long tenantId, int page, int size) {
+    return list(userId, tenantId, OrganizationStatus.ACTIVE, page, size);
+  }
+
+  @Transactional(readOnly = true)
+  public Page<BranchResponse> list(
+      Long userId, Long tenantId, OrganizationStatus status, int page, int size) {
     TenantMembership membership = requireActiveTenantMembership(userId, tenantId);
+    if (status != OrganizationStatus.ACTIVE) {
+      return Page.empty(PageRequest.of(page, size));
+    }
 
     if (membership.getRole() == TenantRole.HQ_ADMIN) {
       PageRequest pageable = PageRequest.of(page, size, Sort.by("id").ascending());
