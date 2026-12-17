@@ -86,9 +86,8 @@ public class CommentService {
   private Comment findForChange(Long tenantId, Long userId, Long commentId, Long version) {
     Long postId =
         commentRepository
-            .findActive(tenantId, commentId)
-            .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND))
-            .getPostId();
+            .findActivePostId(tenantId, commentId)
+            .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
     lockActivePost(tenantId, postId);
     Comment comment =
         commentRepository

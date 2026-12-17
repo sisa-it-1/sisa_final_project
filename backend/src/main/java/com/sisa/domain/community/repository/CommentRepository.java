@@ -33,6 +33,14 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
           + " and c.deletedAt is null and p.deletedAt is null")
   Optional<Comment> findActive(@Param("tenantId") Long tenantId, @Param("id") Long id);
 
+  /** 修正・削除の前に、親の投稿 ID だけを取得する。Comment を持たないので、後の findForUpdate が最新の version を読む */
+  @Query(
+      "select c.postId from Comment c"
+          + " join Post p on p.id = c.postId and p.tenantId = c.tenantId"
+          + " where c.tenantId = :tenantId and c.id = :id"
+          + " and c.deletedAt is null and p.deletedAt is null")
+  Optional<Long> findActivePostId(@Param("tenantId") Long tenantId, @Param("id") Long id);
+
   /** 更新・削除用。行をロックして探す(親の投稿の確認も含む) */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
