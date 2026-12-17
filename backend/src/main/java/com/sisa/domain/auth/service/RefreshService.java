@@ -3,6 +3,7 @@ package com.sisa.domain.auth.service;
 import com.sisa.domain.auth.dto.response.LoginUserResponse;
 import com.sisa.domain.auth.dto.response.RefreshResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.IssuedAccessToken;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
@@ -69,14 +70,19 @@ public class RefreshService {
               authenticated.displayName(),
               authenticated.status());
 
-      IssuedAccessToken accessToken = jwtTokenProvider.issueAccessToken(authenticated.userId());
+      AccessTokenContext context =
+          new AccessTokenContext(rotated.tenantContext(), refreshToken.familyId());
+
+      IssuedAccessToken accessToken =
+          jwtTokenProvider.issueAccessToken(authenticated.userId(), context);
 
       ResponseCookie refreshTokenCookie = refreshTokenCookieFactory.create(refreshToken);
 
       long expiresIn = remainingAccessTokenSeconds(accessToken);
 
       RefreshResponse response =
-          new RefreshResponse(accessToken.tokenValue(), TOKEN_TYPE, expiresIn, user);
+          new RefreshResponse(
+              accessToken.tokenValue(), TOKEN_TYPE, expiresIn, user, context.tenantContext());
 
       return new RefreshResult(response, refreshTokenCookie);
 

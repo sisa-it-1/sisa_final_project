@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.dto.response.RefreshResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.IssuedAccessToken;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
@@ -18,7 +19,9 @@ import com.sisa.domain.auth.token.RotatedRefreshToken;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
+import com.sisa.global.security.AuthScope;
 import com.sisa.global.security.AuthenticatedUser;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -68,7 +71,7 @@ class RefreshServiceTest {
       new IssuedRefreshToken(NEW_REFRESH_TOKEN, FAMILY_ID, NOW, NOW.plusSeconds(480));
 
   private static final RotatedRefreshToken ROTATED_TOKEN =
-      new RotatedRefreshToken(USER_ID, REFRESH_TOKEN);
+      new RotatedRefreshToken(USER_ID, REFRESH_TOKEN, TenantContext.account());
 
   private static final ResponseCookie COOKIE =
       ResponseCookie.from("refresh_token", NEW_REFRESH_TOKEN)
@@ -101,7 +104,9 @@ class RefreshServiceTest {
 
     mockSuccessfulRotationAndAuthentication();
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenReturn(ACCESS_TOKEN);
 
     when(refreshTokenCookieFactory.create(REFRESH_TOKEN)).thenReturn(COOKIE);
 
@@ -112,6 +117,10 @@ class RefreshServiceTest {
     assertThat(response.accessToken()).isEqualTo(ACCESS_TOKEN_VALUE);
 
     assertThat(response.tokenType()).isEqualTo("Bearer");
+
+    assertThat(response.scope()).isEqualTo(AuthScope.ACCOUNT);
+
+    assertThat(response.tenantId()).isNull();
 
     assertThat(response.expiresIn()).isEqualTo(900L);
 
@@ -150,7 +159,9 @@ class RefreshServiceTest {
 
     order.verify(authenticatedUserService).load(USER_ID);
 
-    order.verify(jwtTokenProvider).issueAccessToken(USER_ID);
+    order
+        .verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     order.verify(refreshTokenCookieFactory).create(REFRESH_TOKEN);
 
@@ -168,7 +179,9 @@ class RefreshServiceTest {
 
     mockSuccessfulRotationAndAuthentication();
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenReturn(ACCESS_TOKEN);
 
     when(refreshTokenCookieFactory.create(REFRESH_TOKEN)).thenReturn(COOKIE);
 
@@ -298,7 +311,8 @@ class RefreshServiceTest {
 
     mockSuccessfulRotationAndAuthentication();
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID))
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
         .thenThrow(new IllegalStateException("JWT issuance error. " + ACCESS_TOKEN_VALUE));
 
     when(refreshTokenService.revokeRefreshToken(NEW_REFRESH_TOKEN)).thenReturn(true);
@@ -311,7 +325,9 @@ class RefreshServiceTest {
 
     order.verify(authenticatedUserService).load(USER_ID);
 
-    order.verify(jwtTokenProvider).issueAccessToken(USER_ID);
+    order
+        .verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     order.verify(refreshTokenService).revokeRefreshToken(NEW_REFRESH_TOKEN);
 
@@ -329,7 +345,9 @@ class RefreshServiceTest {
 
     mockSuccessfulRotationAndAuthentication();
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenReturn(ACCESS_TOKEN);
 
     when(refreshTokenCookieFactory.create(REFRESH_TOKEN))
         .thenThrow(new IllegalStateException("Cookie creation error. " + NEW_REFRESH_TOKEN));
@@ -398,7 +416,9 @@ class RefreshServiceTest {
 
     mockSuccessfulRotationAndAuthentication();
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenReturn(ACCESS_TOKEN);
 
     when(refreshTokenCookieFactory.create(REFRESH_TOKEN)).thenReturn(COOKIE);
 
@@ -457,5 +477,39 @@ class RefreshServiceTest {
                       DISPLAY_NAME,
                       FAMILY_ID.toString());
             });
+  }
+
+  @Test
+  @DisplayName("Refresh時にRedisのTENANT認証コンテキストを維持する")
+  void preservesTenantContextInRefreshResponse() {
+
+    TenantContext tenantContext = TenantContext.tenant(Long.MAX_VALUE);
+
+    RotatedRefreshToken rotated = new RotatedRefreshToken(USER_ID, REFRESH_TOKEN, tenantContext);
+
+    when(refreshTokenService.rotateRefreshToken(OLD_REFRESH_TOKEN)).thenReturn(rotated);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(AUTHENTICATED_USER);
+
+    AccessTokenContext expectedContext = new AccessTokenContext(tenantContext, FAMILY_ID);
+
+    when(jwtTokenProvider.issueAccessToken(USER_ID, expectedContext)).thenReturn(ACCESS_TOKEN);
+
+    when(refreshTokenCookieFactory.create(REFRESH_TOKEN)).thenReturn(COOKIE);
+
+    RefreshResult result = service.refresh(OLD_REFRESH_TOKEN);
+
+    assertThat(result.response().scope()).isEqualTo(AuthScope.TENANT);
+
+    assertThat(result.response().tenantId()).isEqualTo(Long.toString(Long.MAX_VALUE));
+
+    assertThat(result.response().accessToken()).isEqualTo(ACCESS_TOKEN_VALUE);
+
+    assertThat(result.refreshTokenCookie()).isSameAs(COOKIE);
+
+    verify(jwtTokenProvider).issueAccessToken(USER_ID, expectedContext);
+
+    verifyNoMoreInteractions(
+        refreshTokenService, authenticatedUserService, jwtTokenProvider, refreshTokenCookieFactory);
   }
 }

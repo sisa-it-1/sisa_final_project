@@ -1,8 +1,10 @@
 package com.sisa.domain.auth.token;
 
+import com.sisa.global.security.TenantContext;
 import java.util.Objects;
 
-public record RotatedRefreshToken(long userId, IssuedRefreshToken refreshToken) {
+public record RotatedRefreshToken(
+    long userId, IssuedRefreshToken refreshToken, TenantContext tenantContext) {
 
   public RotatedRefreshToken {
 
@@ -12,6 +14,7 @@ public record RotatedRefreshToken(long userId, IssuedRefreshToken refreshToken) 
     }
 
     Objects.requireNonNull(refreshToken, "Refresh token must not be null.");
+    Objects.requireNonNull(tenantContext, "Tenant context must not be null.");
   }
 
   @Override

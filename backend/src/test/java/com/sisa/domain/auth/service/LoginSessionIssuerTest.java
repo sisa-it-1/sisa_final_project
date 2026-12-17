@@ -11,12 +11,15 @@ import static org.mockito.Mockito.when;
 import com.sisa.domain.auth.dto.response.LoginResponse;
 import com.sisa.domain.auth.dto.response.LoginUserResponse;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.IssuedAccessToken;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.AuthScope;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -102,6 +105,10 @@ class LoginSessionIssuerTest {
 
     assertThat(response.tokenType()).isEqualTo("Bearer");
 
+    assertThat(response.scope()).isEqualTo(AuthScope.ACCOUNT);
+
+    assertThat(response.tenantId()).isNull();
+
     assertThat(response.expiresIn()).isEqualTo(900L);
 
     assertThat(response.user()).isEqualTo(USER);
@@ -114,9 +121,11 @@ class LoginSessionIssuerTest {
 
     InOrder order = inOrder(jwtTokenProvider, refreshTokenService, refreshTokenCookieFactory);
 
-    order.verify(jwtTokenProvider).issueAccessToken(USER_ID);
-
     order.verify(refreshTokenService).issueRefreshToken(USER_ID);
+
+    order
+        .verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     order.verify(refreshTokenCookieFactory).create(REFRESH_TOKEN);
 
@@ -124,21 +133,38 @@ class LoginSessionIssuerTest {
   }
 
   @Test
-  @DisplayName("Access Token発行失敗時はRefresh Tokenを発行しない")
+  @DisplayName("Access Token発行失敗時はRefresh Familyを失効させる")
   void stopsWhenAccessTokenIssuanceFails() {
 
     IllegalStateException failure =
         new IllegalStateException("Simulated access token issuance failure.");
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenThrow(failure);
+    when(refreshTokenService.issueRefreshToken(USER_ID)).thenReturn(REFRESH_TOKEN);
+
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenThrow(failure);
 
     assertThatThrownBy(() -> issuer.issue(USER)).isSameAs(failure);
 
-    verify(jwtTokenProvider).issueAccessToken(USER_ID);
+    verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     verifyNoMoreInteractions(jwtTokenProvider);
 
-    verifyNoInteractions(refreshTokenService, refreshTokenCookieFactory);
+    InOrder compensationOrder = inOrder(refreshTokenService, jwtTokenProvider);
+
+    compensationOrder.verify(refreshTokenService).issueRefreshToken(USER_ID);
+
+    compensationOrder
+        .verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
+
+    compensationOrder.verify(refreshTokenService).revokeRefreshToken(REFRESH_TOKEN_VALUE);
+
+    verifyNoMoreInteractions(refreshTokenService, jwtTokenProvider);
+
+    verifyNoInteractions(refreshTokenCookieFactory);
   }
 
   @ParameterizedTest
@@ -150,19 +176,15 @@ class LoginSessionIssuerTest {
 
     BusinessException failure = new BusinessException(errorCode);
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
-
     when(refreshTokenService.issueRefreshToken(USER_ID)).thenThrow(failure);
 
     assertThatThrownBy(() -> issuer.issue(USER)).isSameAs(failure);
-
-    verify(jwtTokenProvider).issueAccessToken(USER_ID);
 
     verify(refreshTokenService).issueRefreshToken(USER_ID);
 
     verifyNoMoreInteractions(jwtTokenProvider, refreshTokenService);
 
-    verifyNoInteractions(refreshTokenCookieFactory);
+    verifyNoInteractions(jwtTokenProvider, refreshTokenCookieFactory);
   }
 
   @Test
@@ -172,19 +194,15 @@ class LoginSessionIssuerTest {
     IllegalStateException failure =
         new IllegalStateException("Simulated refresh token issuance failure.");
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
-
     when(refreshTokenService.issueRefreshToken(USER_ID)).thenThrow(failure);
 
     assertThatThrownBy(() -> issuer.issue(USER)).isSameAs(failure);
-
-    verify(jwtTokenProvider).issueAccessToken(USER_ID);
 
     verify(refreshTokenService).issueRefreshToken(USER_ID);
 
     verifyNoMoreInteractions(jwtTokenProvider, refreshTokenService);
 
-    verifyNoInteractions(refreshTokenCookieFactory);
+    verifyNoInteractions(jwtTokenProvider, refreshTokenCookieFactory);
   }
 
   @ParameterizedTest
@@ -261,7 +279,8 @@ class LoginSessionIssuerTest {
 
     assertThat(result.refreshTokenCookie()).isSameAs(COOKIE);
 
-    verify(jwtTokenProvider).issueAccessToken(USER_ID);
+    verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     verify(refreshTokenService).issueRefreshToken(USER_ID);
 
@@ -299,7 +318,9 @@ class LoginSessionIssuerTest {
 
   private void mockSuccessfulTokenIssuance() {
 
-    when(jwtTokenProvider.issueAccessToken(USER_ID)).thenReturn(ACCESS_TOKEN);
+    when(jwtTokenProvider.issueAccessToken(
+            USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID)))
+        .thenReturn(ACCESS_TOKEN);
 
     when(refreshTokenService.issueRefreshToken(USER_ID)).thenReturn(REFRESH_TOKEN);
   }
@@ -308,9 +329,11 @@ class LoginSessionIssuerTest {
 
     InOrder order = inOrder(jwtTokenProvider, refreshTokenService, refreshTokenCookieFactory);
 
-    order.verify(jwtTokenProvider).issueAccessToken(USER_ID);
-
     order.verify(refreshTokenService).issueRefreshToken(USER_ID);
+
+    order
+        .verify(jwtTokenProvider)
+        .issueAccessToken(USER_ID, new AccessTokenContext(TenantContext.account(), FAMILY_ID));
 
     order.verify(refreshTokenCookieFactory).create(REFRESH_TOKEN);
 

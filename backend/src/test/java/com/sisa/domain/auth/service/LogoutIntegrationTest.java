@@ -14,10 +14,10 @@ import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
@@ -100,9 +100,9 @@ class LogoutIntegrationTest {
 
   private static final String IP_B = "192.0.2.162";
 
-  private static final String TOKEN_PREFIX = "auth:refresh-token:v2:";
+  private static final String TOKEN_PREFIX = "auth:refresh-token:v3:";
 
-  private static final String FAMILY_PREFIX = "auth:refresh-family:v2:";
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v3:";
 
   private static final String RATE_LIMIT_PREFIX = "auth:rate-limit:";
 
@@ -139,7 +139,7 @@ class LogoutIntegrationTest {
 
   @Autowired private PlatformTransactionManager transactionManager;
 
-  @MockitoSpyBean private RefreshTokenV2Repository refreshTokenRepository;
+  @MockitoSpyBean private RefreshTokenV3Repository refreshTokenRepository;
 
   @BeforeEach
   void captureOriginalRedisState() {
@@ -191,7 +191,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     VerifiedAccessToken accessBefore = jwtTokenProvider.verifyAccessToken(tokens.accessToken());
 
@@ -253,15 +253,15 @@ class LogoutIntegrationTest {
 
     SessionTokens independent = login(user, IP_B);
 
-    VerifiedRefreshToken initialMetadata =
+    VerifiedRefreshTokenV3 initialMetadata =
         refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
-    VerifiedRefreshToken independentMetadata =
+    VerifiedRefreshTokenV3 independentMetadata =
         refreshTokenService.verifyRefreshToken(independent.refreshToken());
 
     SessionTokens rotated = refresh(initial.refreshToken(), IP_A);
 
-    VerifiedRefreshToken rotatedMetadata =
+    VerifiedRefreshTokenV3 rotatedMetadata =
         refreshTokenService.verifyRefreshToken(rotated.refreshToken());
 
     assertThat(initialMetadata.familyId())
@@ -342,7 +342,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     assertLogoutSuccess(performLogout(tokens.refreshToken(), IP_A));
 
@@ -378,7 +378,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     FamilySnapshot before = snapshot(tokens.refreshToken(), metadata.familyId());
 
@@ -449,7 +449,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     String tokenKey = tokenKey(tokens.refreshToken());
 
@@ -480,7 +480,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     FamilySnapshot before = snapshot(tokens.refreshToken(), metadata.familyId());
 
@@ -510,7 +510,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     FamilySnapshot before = snapshot(tokens.refreshToken(), metadata.familyId());
 
@@ -552,7 +552,8 @@ class LogoutIntegrationTest {
 
     SessionTokens initial = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 metadata =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
     Set<String> tokenKeysBefore = keys(TOKEN_PREFIX);
 
@@ -655,7 +656,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     FamilySnapshot before = snapshot(tokens.refreshToken(), metadata.familyId());
 
@@ -687,7 +688,7 @@ class LogoutIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     FamilySnapshot before = snapshot(tokens.refreshToken(), metadata.familyId());
 
@@ -994,7 +995,7 @@ class LogoutIntegrationTest {
         .andExpect(jsonPath("$.status").value("ACTIVE"));
   }
 
-  private void assertFamilyRevoked(VerifiedRefreshToken metadata) {
+  private void assertFamilyRevoked(VerifiedRefreshTokenV3 metadata) {
 
     String familyKey = familyKey(metadata.familyId());
 

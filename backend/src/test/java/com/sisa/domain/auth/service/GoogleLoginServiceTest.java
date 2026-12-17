@@ -17,6 +17,7 @@ import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.security.AuthenticatedUser;
+import com.sisa.global.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -220,7 +221,8 @@ class GoogleLoginServiceTest {
 
   private static LoginResult createLoginResult() {
 
-    LoginResponse response = new LoginResponse("test-access-token", "Bearer", 899L, LOGIN_USER);
+    LoginResponse response =
+        new LoginResponse("test-access-token", "Bearer", 899L, LOGIN_USER, TenantContext.account());
 
     ResponseCookie cookie =
         ResponseCookie.from("refresh_token", "test-refresh-token")

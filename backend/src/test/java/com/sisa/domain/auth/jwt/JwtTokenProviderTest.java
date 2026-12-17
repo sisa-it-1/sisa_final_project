@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import com.sisa.domain.auth.config.JwtConfig;
 import com.sisa.domain.auth.config.JwtProperties;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -73,7 +74,11 @@ class JwtTokenProviderTest {
   @DisplayName("正常なAccess Tokenを発行する")
   void issuesValidAccessToken() {
 
-    IssuedAccessToken result = provider.issueAccessToken(1L);
+    IssuedAccessToken result =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     assertThat(result.tokenValue()).isNotBlank();
 
@@ -104,7 +109,9 @@ class JwtTokenProviderTest {
     assertThat(decoded.getId()).isEqualTo(UUID.fromString(decoded.getId()).toString());
 
     assertThat(decoded.getClaims())
-        .containsOnlyKeys("sub", "iss", "aud", "iat", "exp", "jti", "token_use");
+        .containsOnlyKeys("sub", "iss", "aud", "iat", "exp", "jti", "token_use", "scope", "sid")
+        .containsEntry("scope", "ACCOUNT")
+        .containsEntry("sid", "550e8400-e29b-41d4-a716-446655440000");
   }
 
   @Test
@@ -116,7 +123,11 @@ class JwtTokenProviderTest {
     JwtTokenProvider fractionalProvider =
         new JwtTokenProvider(encoder, decoder, properties, fractionalClock);
 
-    IssuedAccessToken result = fractionalProvider.issueAccessToken(1L);
+    IssuedAccessToken result =
+        fractionalProvider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     assertThat(result.issuedAt()).isEqualTo(NOW);
 
@@ -143,7 +154,11 @@ class JwtTokenProviderTest {
     JwtTokenProvider customProvider =
         new JwtTokenProvider(encoder, customDecoder, customProperties, CLOCK);
 
-    IssuedAccessToken result = customProvider.issueAccessToken(1L);
+    IssuedAccessToken result =
+        customProvider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     assertThat(result.expiresAt()).isEqualTo(NOW.plus(customTtl));
 
@@ -158,7 +173,11 @@ class JwtTokenProviderTest {
   @DisplayName("最大のLong値を会員IDとして使用できる")
   void acceptsMaximumUserId() {
 
-    IssuedAccessToken result = provider.issueAccessToken(Long.MAX_VALUE);
+    IssuedAccessToken result =
+        provider.issueAccessToken(
+            Long.MAX_VALUE,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     Jwt decoded = decoder.decode(result.tokenValue());
 
@@ -169,9 +188,17 @@ class JwtTokenProviderTest {
   @DisplayName("同一会員への同時刻の発行でも異なるJWT IDを生成する")
   void generatesUniqueTokenIds() {
 
-    IssuedAccessToken first = provider.issueAccessToken(1L);
+    IssuedAccessToken first =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
-    IssuedAccessToken second = provider.issueAccessToken(1L);
+    IssuedAccessToken second =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     Jwt firstJwt = decoder.decode(first.tokenValue());
 
@@ -198,7 +225,13 @@ class JwtTokenProviderTest {
 
     JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, decoder, properties, CLOCK);
 
-    assertThatThrownBy(() -> mockProvider.issueAccessToken(userId))
+    assertThatThrownBy(
+            () ->
+                mockProvider.issueAccessToken(
+                    userId,
+                    new AccessTokenContext(
+                        TenantContext.account(),
+                        UUID.fromString("550e8400-e29b-41d4-a716-446655440000"))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("User ID must be a positive integer.");
 
@@ -217,7 +250,14 @@ class JwtTokenProviderTest {
 
     JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, decoder, properties, CLOCK);
 
-    assertThatThrownBy(() -> mockProvider.issueAccessToken(1L)).isSameAs(failure);
+    assertThatThrownBy(
+            () ->
+                mockProvider.issueAccessToken(
+                    1L,
+                    new AccessTokenContext(
+                        TenantContext.account(),
+                        UUID.fromString("550e8400-e29b-41d4-a716-446655440000"))))
+        .isSameAs(failure);
 
     verify(mockEncoder).encode(any());
 
@@ -228,12 +268,52 @@ class JwtTokenProviderTest {
   @DisplayName("発行結果の文字列表現にJWTを出力しない")
   void hidesTokenValueInToString() {
 
-    IssuedAccessToken result = provider.issueAccessToken(1L);
+    IssuedAccessToken result =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     assertThat(result.toString())
         .contains("tokenValue=REDACTED")
         .contains(result.issuedAt().toString())
         .contains(result.expiresAt().toString())
         .doesNotContain(result.tokenValue());
+  }
+
+  @Test
+  @DisplayName("認証コンテキストなしではJWTを発行しない")
+  void rejectsMissingAccessTokenContext() {
+
+    JwtEncoder mockEncoder = mock(JwtEncoder.class);
+
+    JwtTokenProvider mockProvider = new JwtTokenProvider(mockEncoder, decoder, properties, CLOCK);
+
+    assertThatThrownBy(() -> mockProvider.issueAccessToken(1L, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Access token context must not be null.");
+
+    verifyNoInteractions(mockEncoder);
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {1L, Long.MAX_VALUE})
+  @DisplayName("TENANT ScopeとSession IDを署名済みJWTに含める")
+  void issuesTenantAccessToken(long tenantId) {
+
+    UUID familyId = UUID.randomUUID();
+
+    AccessTokenContext expected = new AccessTokenContext(TenantContext.tenant(tenantId), familyId);
+
+    IssuedAccessToken issued = provider.issueAccessToken(1L, expected);
+
+    Jwt decoded = decoder.decode(issued.tokenValue());
+
+    assertThat(decoded.getClaims())
+        .containsEntry("scope", "TENANT")
+        .containsEntry("tenant_id", Long.toString(tenantId))
+        .containsEntry("sid", familyId.toString());
+
+    assertThat(AccessTokenContext.fromClaims(decoded.getClaims())).isEqualTo(expected);
   }
 }
