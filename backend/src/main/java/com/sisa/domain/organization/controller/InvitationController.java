@@ -1,6 +1,8 @@
 package com.sisa.domain.organization.controller;
 
+import com.sisa.domain.organization.dto.request.InvitationAcceptRequest;
 import com.sisa.domain.organization.dto.request.InvitationCreateRequest;
+import com.sisa.domain.organization.dto.response.InvitationAcceptanceResponse;
 import com.sisa.domain.organization.dto.response.InvitationResponse;
 import com.sisa.domain.organization.dto.response.InvitationSummary;
 import com.sisa.domain.organization.dto.response.OrganizationPageResponse;
@@ -46,6 +48,15 @@ public class InvitationController {
     return ResponseEntity.status(HttpStatus.CREATED)
         .cacheControl(CacheControl.noStore())
         .body(result);
+  }
+
+  @PostMapping("/accept")
+  public ResponseEntity<InvitationAcceptanceResponse> accept(
+      @AuthenticationPrincipal AuthenticatedUser principal,
+      @Valid @RequestBody InvitationAcceptRequest request) {
+    InvitationAcceptanceResponse result =
+        invitationService.accept(principal.userId(), request.token());
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
   }
 
   @GetMapping
