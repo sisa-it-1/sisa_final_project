@@ -1,5 +1,7 @@
 # JWT Access Token設計・実装ガイド
 
+> Issue #116対応：現在のJWT発行・検証仕様を記載する。第11章の計測値および過去Issueの実装経緯は当時の記録である。
+
 ## 1. 基本情報
 
 | 項目 | 内容 |
@@ -13,9 +15,9 @@
 
 ## 2. 目的と実装範囲
 
-LocalログインおよびGoogle OAuth2 / OIDC認証から将来共通利用するAccess Tokenの発行・検証基盤を提供する。Spring Bootの依存関係管理を使用し、`spring-security-oauth2-jose` のバージョンは個別指定しない。
+LocalログインおよびGoogle OAuth2 / OIDC認証から共通利用するAccess Tokenの発行・検証基盤を提供する。Spring Bootの依存関係管理を使用し、`spring-security-oauth2-jose` のバージョンは個別指定しない。
 
-本Issueは内部コンポーネントに限定する。ログインAPI、Refresh Token、JWT認証Filter、SecurityContextへの登録、ログアウト、Google OAuth2 / OIDCおよびテナント・店舗の認可は対象外である。既存のCSRF設定を変更しない。
+Issue #56は内部コンポーネントの実装を対象とした。Issue #116でACCOUNT / TENANT ScopeとTenant Contextを追加した。会社選択・切替・解除APIおよびAccess Tokenの即時失効は未実装である。会社所属・店舗権限は業務側で検証する。既存CSRF設定は維持する。
 
 ## 3. JWTポリシー
 
@@ -30,10 +32,10 @@ LocalログインおよびGoogle OAuth2 / OIDC認証から将来共通利用す�
 | Subject | 正のLong会員IDの文字列 |
 | JWT ID | UUID正規文字列（小文字） |
 | Token Use | access |
-| 伝送方式（後続実装） | Authorization: Bearer |
+| 伝送方式 | Authorization: Bearer |
 | MySQL / RedisへのAccess Token保存 | なし |
 
-JWTは署名されるが暗号化されない。メールアドレス、パスワード、認証コード、秘密鍵、テナント・店舗IDおよび権限を発行時のClaimに含めない。
+JWTは署名されるが暗号化されない。TENANTの場合のみ現在の会社IDを `tenant_id` に含める。メールアドレス、パスワード、認証コード、秘密鍵、店舗IDおよび役割・業務権限はClaimに含めない。
 
 ### 3.1 Header
 
@@ -55,8 +57,11 @@ JWTは署名されるが暗号化されない。メールアドレス、パス�
 | exp | NumericDate | 有効期限（秒） |
 | jti | String | JWT ID |
 | token_use | String | access固定 |
+| scope | String | ACCOUNT / TENANT |
+| sid | String | Refresh Token Family ID（正規UUID小文字） |
+| tenant_id | String（TENANTのみ） | 正規化された正のLong会社ID |
 
-検証時のAudienceは設定値を含むことを要求する。複数のAudienceを含むJWTも許容する。発行するJWTのPayloadは上記7項目のみとする。
+検証時のAudienceは設定値を含むことを要求する。複数のAudienceを含むJWTも許容する。発行PayloadはACCOUNTで9項目、TENANTで10項目。ACCOUNTでは `tenant_id` Claim自体が存在してはならず、nullも拒否する。TENANTでは正のLongの正規文字列を必須とする。scope・sidの欠落や不正値、旧形式のJWTは拒否する。jtiは発行ごとに変わり、sidは同一Family内で維持する。
 
 ## 4. 設定および秘密鍵
 
@@ -94,7 +99,8 @@ JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
 | auth.jwt | JwtTokenProvider | 発行・検証および例外変換 |
 | auth.jwt | AccessTokenClaimsValidator | Header・Claim・時刻検証 |
 | auth.jwt | IssuedAccessToken | Token原文、発行日時、有効期限 |
-| auth.jwt | VerifiedAccessToken | 会員ID、JWT ID、発行日時、有効期限（Token原文なし） |
+| auth.jwt | AccessTokenContext | TenantContextとUUIDのsessionId |
+| auth.jwt | VerifiedAccessToken | 会員ID、JWT ID、発行日時、有効期限、検証済みAccessTokenContext（Token原文なし） |
 | auth.error | AuthErrorCode | JWT関連のエラーコード |
 
 `JwtConfig` は `NimbusJwtEncoder` と `NimbusJwtDecoder` をHS256に固定し、`JwtTimestampValidator` と `AccessTokenClaimsValidator` を組み合わせる。Claim変換前にiat・expの存在を確認する。
@@ -103,8 +109,8 @@ JWT_ACCESS_TOKEN_SECRET=生成した秘密鍵
 
 ```mermaid
 flowchart TD
-    A["呼び出し元（Localログイン処理等）"] --> B["issueAccessToken(userId)"]
-    B --> C["正の会員IDを検証"]
+    A["呼び出し元（Localログイン処理等）"] --> B["issueAccessToken(userId, context)"]
+    B --> C["正の会員IDと認証コンテキストを検証"]
     C --> D["UTC時刻を秒単位に正規化・expとUUIDを設定"]
     D --> E["JwtEncoder / HS256"]
     E --> F["IssuedAccessToken"]
@@ -130,7 +136,7 @@ flowchart TD
     F --> G["401 不正Token / 500 内部エラー"]
 ```
 
-DecoderがJWT形式および署名を検証する。Headerのalg・typ、Issuer、Audience、正のLongのSubject、正規UUIDのjti、token_use、iat・expの存在および時間条件を検証する。検証成功後にSubjectをLongへ変換する。Token原文はVerifiedAccessTokenに格納しない。
+DecoderがJWT形式および署名を検証する。Headerのalg・typ、Issuer、Audience、正のLongのSubject、正規UUIDのjti、token_use、iat・expの存在および時間条件を検証する。scope・sid・tenant_idの整合性も厳格に検証する。検証成功後にSubjectをLongへ変換し、検証済みAccessTokenContextを返す。Token原文はVerifiedAccessTokenに格納しない。
 
 検証成功はTokenの有効性のみを示す。実際の会員の存在、ACTIVE状態、所属・権限を保証しない。DB照会やSecurityContext登録は後続処理の責務である。
 
@@ -224,7 +230,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 ## 12. 制約事項・後続課題
 
 - Refresh Token公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。Redis Refresh Token内部基盤はIssue #60、LocalログインはIssue #62、v2 Rotation・Reuse Detection・Family単位の失効はIssue #67で実装済み。Family失効は既発行Access Tokenを即時失効させない。
-- テナント・店舗単位の認可。JWT認証Filter、会員状態確認、SecurityContextはIssue #64で実装済み。
+- Scope認可とPrincipalへのTenant Context伝播はIssue #116で実装済み。会社・店舗の実際の所属と操作権限は業務側の責務である。
 - Access Tokenの即時失効機構は未実装。期限とClock Skew内では、鍵変更等を行わない限り有効なTokenが再利用され得る。
 - JWT秘密鍵のRotation・管理基盤、HTTPS、ブラウザにおけるToken保管およびCSRF方針の検討。
 - ログインの試行制限はIssue #62で実装済み。アカウント列挙への追加対策、安全な所有権回復等。
@@ -245,7 +251,7 @@ N/Aは対象分岐がないことを示す。カバレッジが高いことは�
 
 ## 14. Issue #62との連携
 
-Local認証成功後に `LoginService` が `JwtTokenProvider.issueAccessToken` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証FilterはIssue #64で実装済み。第11章はIssue #56時点の計測記録として保持する。
+現在はLocal・Google認証成功後に `LoginSessionIssuer` がv3 Refresh Familyを先に発行し、そのFamily IDをsidとするACCOUNTの `JwtTokenProvider.issueAccessToken(Long userId, AccessTokenContext context)` を呼び出す。Access TokenはJSONで返し、DB・Redisへ保存しない。JWT認証FilterはIssue #64で実装済み。第11章はIssue #56時点の計測記録として保持する。
 
 - [Localログイン設計・実装ガイド](local-login.md)
 
@@ -277,3 +283,11 @@ FrontendはLogout操作後にメモリ上のAccess Tokenを破棄する。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## Issue #100：Google認証での利用
+
+Google ID TokenはGoogle専用RS256 Decoderで検証する。アプリケーションのHS256 Access Tokenとは別のTokenであり、Google ID Tokenを保護APIの認証に使用しない。Local・Googleの両方式は認証後に共通LoginSessionIssuerで既存JWTを発行する。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
