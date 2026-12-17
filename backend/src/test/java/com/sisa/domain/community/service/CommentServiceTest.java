@@ -8,6 +8,7 @@ import com.sisa.domain.community.entity.Comment;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.BoardRepository;
 import com.sisa.domain.organization.entity.Tenant;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.repository.UserRepository;
@@ -66,7 +67,7 @@ class CommentServiceTest {
     Long first = createComment("了解です");
     Long second = createComment("何時からですか");
 
-    List<Comment> comments = commentService.list(tenantAId, postId, 0, 20).getContent();
+    List<Comment> comments = commentService.list(tenantAId, writerId, postId, 0, 20).getContent();
     assertThat(comments).extracting(Comment::getId).containsExactly(first, second);
     assertThat(comments.get(0).getAuthorId()).isEqualTo(writerId);
   }
@@ -103,7 +104,7 @@ class CommentServiceTest {
   void rejectsListForOtherTenant() {
     createComment("了解です");
 
-    assertThatThrownBy(() -> commentService.list(tenantBId, postId, 0, 20))
+    assertThatThrownBy(() -> commentService.list(tenantBId, writerId, postId, 0, 20))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
@@ -159,9 +160,29 @@ class CommentServiceTest {
 
     commentService.delete(tenantAId, writerId, removed, 0L);
 
-    List<Comment> comments = commentService.list(tenantAId, postId, 0, 20).getContent();
+    List<Comment> comments = commentService.list(tenantAId, writerId, postId, 0, 20).getContent();
     assertThat(comments).extracting(Comment::getId).containsExactly(kept);
     assertThat(commentService.countActive(tenantAId, postId)).isEqualTo(comments.size());
+  }
+
+  @Test
+  void rejectsCommentByNonMember() {
+    Long outsiderId = createUser("outsider@example.com");
+
+    assertThatThrownBy(() -> commentService.create(tenantAId, outsiderId, postId, "失礼します"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+  }
+
+  @Test
+  void rejectsListByNonMember() {
+    Long outsiderId = createUser("outsider@example.com");
+
+    assertThatThrownBy(() -> commentService.list(tenantAId, outsiderId, postId, 0, 20))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   // ===== 準備用の道具 =====
