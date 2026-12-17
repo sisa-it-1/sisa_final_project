@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useBlocker } from "react-router"
+import { Link } from "react-router"
 import { useTranslation } from "react-i18next"
 import { CircleCheck } from "lucide-react"
 import { AuthLayout } from "@/components/layout/AuthLayout"
@@ -12,10 +12,6 @@ export default function SignupPage() {
   const { t } = useTranslation()
   const [delivery, setDelivery] = useState(null)
   const google = useGoogleAuth(!delivery)
-  useBlocker(() => {
-    google.cancel()
-    return false
-  })
   const heading = useRef(null)
 
   useEffect(() => {
@@ -55,7 +51,12 @@ export default function SignupPage() {
         </div>
       ) : (
         <>
-          <SignupForm onSuccess={setDelivery} blocked={google.blocked} onBusy={google.setLocalBusy} />
+          <SignupForm
+            onSuccess={setDelivery}
+            blocked={google.blocked}
+            onBusy={google.setLocalBusy}
+            onNavigate={google.onNavigate}
+          />
           <GoogleAuthSection {...google.section} signup />
         </>
       )}

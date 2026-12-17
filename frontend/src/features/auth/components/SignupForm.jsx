@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react"
+import { useLayoutEffect, useRef } from "react"
+import { useBlocker } from "react-router"
 import { useTranslation } from "react-i18next"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -42,7 +43,7 @@ function showSignupError(error, setError) {
   setError("root.server", { type: "server", message, seconds: error.retryAfterSeconds })
 }
 
-export function SignupForm({ onSuccess, blocked, onBusy }) {
+export function SignupForm({ onSuccess, blocked, onBusy, onNavigate }) {
   const { t } = useTranslation()
   const { signup } = useAuth()
   const active = useRef(null)
@@ -53,7 +54,13 @@ export function SignupForm({ onSuccess, blocked, onBusy }) {
     defaultValues: { displayName: "", email: "", password: "", passwordConfirmation: "" },
   })
 
-  useEffect(() => () => active.current?.abort(), [])
+  // Match LoginForm: validation may complete before the route unmounts.
+  useBlocker(() => {
+    active.current?.abort()
+    onNavigate()
+    return false
+  })
+  useLayoutEffect(() => () => active.current?.abort(), [])
 
   async function submit(event) {
     event.preventDefault()

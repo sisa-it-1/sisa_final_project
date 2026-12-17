@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { FieldError } from "@/components/common/FieldError"
 import { Button } from "@/components/ui/button"
 
-export function GoogleAuthSection({ view, controls, snapshot, read, signup = false }) {
+export function GoogleAuthSection({ view, controls, snapshot, canAct, signup = false }) {
   const { t, i18n } = useTranslation()
   const button = useRef(null)
   const language = i18n.resolvedLanguage
@@ -32,19 +32,21 @@ export function GoogleAuthSection({ view, controls, snapshot, read, signup = fal
           : t(message.key)} />
       )}
       {view.prepare && (
-        <Button type="button" variant="outline" className={action} onClick={() => controls.prepare(snapshot)}>
+        <Button type="button" variant="outline" className={action} onClick={() => {
+          if (canAct()) controls.prepare(snapshot)
+        }}>
           {t(signup ? "googleAuth.signup" : "googleAuth.login")}
         </Button>
       )}
       {view.ready && <div data-google-button ref={button} className="min-w-0 overflow-x-auto" />}
       {view.cancel && (
-        <Button type="button" variant="ghost" className={action} onClick={controls.cancel}>
+        <Button type="button" variant="ghost" className={action} onClick={() => controls.cancel()}>
           {t("googleAuth.cancel")}
         </Button>
       )}
       {view.reload && (
         <Button type="button" variant="outline" className={action} onClick={() => {
-          if (read() === snapshot) window.location.reload()
+          if (canAct()) window.location.reload()
         }}>
           {t("googleAuth.reload")}
         </Button>

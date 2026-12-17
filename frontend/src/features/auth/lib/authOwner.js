@@ -262,6 +262,18 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     }
   }
 
+  // A rendered guest action can outlive both the render and its session state.
+  function canStartGuestAction() {
+    if (disposed || !coordinator) return false
+    try {
+      coordinator.reconcile()
+      requireGuest()
+      return !["pending", "uncertain", "unavailable"].includes(coordinator.controlStatus)
+    } catch {
+      return false
+    }
+  }
+
   async function executeLogin(begin, signal) {
     requireGuest(signal)
     const pending = { ...anonymous, status: "authenticating" }
@@ -353,6 +365,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       return () => listeners.delete(listener)
     },
     actions: {
+      canStartGuestAction,
       get google() { return coordinator?.google.actions ?? null },
       signIn: (credentials, signal) => executeLogin(waiting => coordinator.login(credentials, waiting), signal),
       signOut,

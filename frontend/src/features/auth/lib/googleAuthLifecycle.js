@@ -34,6 +34,7 @@ function failureOf(error, stage) {
 function removeButton(attempt) {
   const button = attempt.button
   attempt.button = null
+  attempt.host = null
   try {
     button?.remove()
   } catch {
@@ -138,6 +139,11 @@ export function createGoogleAuthLifecycle({ browser, env }, auth) {
     }
   }
 
+  function validHost(element) {
+    return element instanceof browser.HTMLDivElement && element.ownerDocument === document &&
+      element.isConnected && element.hasAttribute("data-google-button")
+  }
+
   function receive(attempt, response) {
     if (active !== attempt || !attempt.held || attempt.retired || attempt.consumed ||
       snapshot.status !== "ready" || !attempt.button) return
@@ -147,7 +153,9 @@ export function createGoogleAuthLifecycle({ browser, env }, auth) {
     attempt.callback.revoke()
     attempt.stage = "callback"
     try {
-      if (!attempt.button.isConnected) throw new ApiError("cancelled")
+      if (!validHost(attempt.host) || !attempt.button.isConnected || attempt.button.parentNode !== attempt.host) {
+        throw new ApiError("cancelled")
+      }
       removeButton(attempt)
       guest(attempt)
       if (!response || typeof response !== "object" || Array.isArray(response)) throw new ApiError("validation")
@@ -311,7 +319,12 @@ export function createGoogleAuthLifecycle({ browser, env }, auth) {
       expiresAt: lastTime + preparationMs, deadline: lastTick + preparationMs,
     }
     attempt.finished.promise.catch(() => {})
-    attempt.cancel = () => retire(attempt)
+    // Abort publishes settling synchronously. Retain only this known UI failure,
+    // never arbitrary caller-supplied abort details.
+    attempt.cancel = () => {
+      const rendering = snapshot.status === "ready" && signal.reason === "rendering"
+      retire(attempt, rendering ? new ApiError("rendering") : undefined)
+    }
     signal?.addEventListener("abort", attempt.cancel, { once: true })
     active = attempt
     attempt.timer = setTimeout(() => retire(attempt, new ApiError("timeout")), preparationMs)
@@ -330,13 +343,11 @@ export function createGoogleAuthLifecycle({ browser, env }, auth) {
     if (!attempt || snapshot.status !== "ready" || attempt.consumed || attempt.retired) return false
     try {
       guest(attempt)
-      if (!(element instanceof browser.HTMLDivElement) || element.ownerDocument !== document ||
-        !element.isConnected || !element.hasAttribute("data-google-button") || !["ja", "ko"].includes(locale)) {
-        return false
-      }
-      if (attempt.button) return attempt.button.parentNode === element
+      if (!validHost(element) || !["ja", "ko"].includes(locale)) return false
+      if (attempt.button) return attempt.host === element && attempt.button.parentNode === element
       if (element.hasChildNodes()) return false
       const button = document.createElement("div")
+      attempt.host = element
       attempt.button = button
       element.appendChild(button)
       guest(attempt)

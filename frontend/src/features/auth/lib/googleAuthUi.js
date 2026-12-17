@@ -62,8 +62,8 @@ export function googleControls(google, report) {
   let controller
   let pending
   let target
-  function cancel() {
-    controller?.abort()
+  function cancel(reason) {
+    controller?.abort(reason)
     target = null
     controller = null
     pending = null
@@ -92,7 +92,7 @@ export function googleControls(google, report) {
       if (!controller || target === element || google.getSnapshot() !== snapshot) return
       target = element
       if (!google.renderButton(element, googleLocale(language)) && google.getSnapshot() === snapshot) {
-        cancel()
+        cancel("rendering")
         if (google.getSnapshot() === snapshot) {
           report({ snapshot, message: googleMessage({ kind: "rendering" }) })
         }

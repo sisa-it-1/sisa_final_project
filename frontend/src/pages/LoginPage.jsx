@@ -67,7 +67,7 @@ export default function LoginPage() {
           </span>
         </p>
       )}
-      <LoginForm blocked={google.blocked} onBusy={google.setLocalBusy} onNavigate={google.cancel} />
+      <LoginForm blocked={google.blocked} onBusy={google.setLocalBusy} onNavigate={google.onNavigate} />
       <GoogleAuthSection {...google.section} />
     </AuthLayout>
   )

@@ -54,6 +54,11 @@ async function post(path, body, schema, signal, status, beforePost) {
   return withCsrfToken(signal, async ({ headerName, token }) => {
     beforePost?.()
     const response = await api.post(path, body, { headers: { [headerName]: token }, signal })
+    // Axios can parse JSON-looking text from a non-JSON response. Such a
+    // response cannot establish that the Google login issued a session.
+    if (path === "/auth/google/login" && !/^application\/json(?:;|$)/i.test(response.headers.get("content-type"))) {
+      throw new ApiError("invalidResponse")
+    }
     return readResult(response, schema, status, signal)
   })
 }

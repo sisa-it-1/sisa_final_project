@@ -113,12 +113,15 @@ function createCoordinator(owner, api, tokens, options) {
     const { candidate, user } = login
       ? await dispatchLogin(login, transaction)
       : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
+    // Acceptance also authorizes an exact-target logout queued during login.
+    // Validate the Google identity before acknowledging a dispatched response.
+    const googleUser = login?.method === "google" ? profile(user) : null
     transaction?.received()
     if (login) flight.accepted = true
     check(expected)
     if (signal.aborted) throw new ApiError("cancelled")
     store.requireAccessToken(candidate)
-    const refreshed = profile(user)
+    const refreshed = googleUser ?? profile(user)
     flight.confirming = true
     let me
     try {
