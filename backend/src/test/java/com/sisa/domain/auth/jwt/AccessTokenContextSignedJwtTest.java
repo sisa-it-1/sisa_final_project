@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -110,7 +111,13 @@ class AccessTokenContextSignedJwtTest {
         "missing-tenant-id",
         "numeric-scope",
         "numeric-tenant-id",
-        "invalid-sid"
+        "invalid-sid",
+        "account-tenant-id",
+        "unknown-scope",
+        "noncanonical-tenant-id",
+        "overflow-tenant-id",
+        "uppercase-sid",
+        "array-sid"
       })
   @DisplayName("正しい署名でも不正な認証コンテキストを拒否する")
   void rejectsInvalidSignedContext(String scenario) {
@@ -134,17 +141,25 @@ class AccessTokenContextSignedJwtTest {
 
             case "invalid-sid" -> claims.put("sid", "invalid-uuid");
 
+            case "account-tenant-id" -> claims.put("scope", "ACCOUNT");
+
+            case "unknown-scope" -> claims.put("scope", "UNKNOWN");
+
+            case "noncanonical-tenant-id" -> claims.put("tenant_id", "01");
+
+            case "overflow-tenant-id" -> claims.put("tenant_id", "9223372036854775808");
+
+            case "uppercase-sid" ->
+                claims.put("sid", SESSION_ID.toString().toUpperCase(java.util.Locale.ROOT));
+
+            case "array-sid" -> claims.put("sid", List.of(SESSION_ID.toString()));
+
             default -> throw new IllegalArgumentException("Unknown test scenario.");
           }
         });
 
-    // 既存のDecoderによる署名・基本Claim検証を実行する。
-    Jwt decoded = encodeAndDecode(builder.build());
-
-    // 新しい認証コンテキストの検証を実行する。
-    assertThatThrownBy(() -> AccessTokenContext.fromClaims(decoded.getClaims()))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Invalid access token context.");
+    // 正しい署名であっても認証コンテキストが不正なら拒否する。
+    assertThatThrownBy(() -> encodeAndDecode(builder.build())).isInstanceOf(BadJwtException.class);
   }
 
   private static JwtClaimsSet.Builder validClaims() {

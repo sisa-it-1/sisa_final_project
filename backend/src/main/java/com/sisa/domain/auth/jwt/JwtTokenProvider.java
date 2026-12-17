@@ -45,9 +45,14 @@ public class JwtTokenProvider {
     this.clock = clock;
   }
 
-  public IssuedAccessToken issueAccessToken(Long userId) {
+  public IssuedAccessToken issueAccessToken(Long userId, AccessTokenContext context) {
 
     validateUserId(userId);
+
+    if (context == null) {
+
+      throw new IllegalArgumentException("Access token context must not be null.");
+    }
 
     Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
 
@@ -55,7 +60,7 @@ public class JwtTokenProvider {
 
     JwsHeader header = createHeader();
 
-    JwtClaimsSet claims = createClaims(userId, issuedAt, expiresAt);
+    JwtClaimsSet claims = createClaims(userId, issuedAt, expiresAt, context);
 
     Jwt jwt = jwtEncoder.encode(JwtEncoderParameters.from(header, claims));
 
@@ -73,8 +78,14 @@ public class JwtTokenProvider {
 
       Jwt jwt = jwtDecoder.decode(tokenValue);
 
+      AccessTokenContext context = AccessTokenContext.fromClaims(jwt.getClaims());
+
       return new VerifiedAccessToken(
-          Long.valueOf(jwt.getSubject()), jwt.getId(), jwt.getIssuedAt(), jwt.getExpiresAt());
+          Long.valueOf(jwt.getSubject()),
+          jwt.getId(),
+          jwt.getIssuedAt(),
+          jwt.getExpiresAt(),
+          context);
 
     } catch (BadJwtException exception) {
 
@@ -95,17 +106,20 @@ public class JwtTokenProvider {
     return JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();
   }
 
-  private JwtClaimsSet createClaims(Long userId, Instant issuedAt, Instant expiresAt) {
+  private JwtClaimsSet createClaims(
+      Long userId, Instant issuedAt, Instant expiresAt, AccessTokenContext context) {
 
-    return JwtClaimsSet.builder()
-        .issuer(properties.issuer())
-        .audience(List.of(properties.audience()))
-        .subject(userId.toString())
-        .issuedAt(issuedAt)
-        .expiresAt(expiresAt)
-        .id(UUID.randomUUID().toString())
-        .claim(TOKEN_USE_CLAIM, ACCESS_TOKEN_USE)
-        .build();
+    JwtClaimsSet.Builder builder =
+        JwtClaimsSet.builder()
+            .issuer(properties.issuer())
+            .audience(List.of(properties.audience()))
+            .subject(userId.toString())
+            .issuedAt(issuedAt)
+            .expiresAt(expiresAt)
+            .id(UUID.randomUUID().toString())
+            .claim(TOKEN_USE_CLAIM, ACCESS_TOKEN_USE);
+
+    return context.writeTo(builder).build();
   }
 
   private static void validateUserId(Long userId) {
