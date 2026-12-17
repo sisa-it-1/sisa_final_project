@@ -1,139 +1,111 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { QueryClient } from "@tanstack/react-query"
+import { ApiError } from "../src/api/errors.js"
 import {
-  mockAcceptanceTokens,
-  createMockAcceptanceInvitations,
-  acceptMockInvitation,
-} from "../src/features/organization/mocks/invitationAcceptance.js"
+  acceptInvitation,
+  invitationAcceptanceErrorKey,
+} from "../src/features/organization/api/acceptInvitation.js"
+import { myTenantsQueryOptions } from "../src/features/organization/api/myTenantsQuery.js"
 
-function createTestContext() {
-  const now = Date.now()
-
-  return {
-    now,
-    tenants: [],
-    invitations: createMockAcceptanceInvitations(now),
-  }
+const invitationToken = "a".repeat(43)
+const response = {
+  tenantId: "9007199254740993",
+  membershipId: "42",
+  branchId: "31",
+  status: "ACCEPTED",
 }
 
-test("accepts valid invitation", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.pending, context)
-
-  assert.equal(result.ok, true)
-  assert.equal(result.data.tenantId, "30")
-  assert.equal(result.data.branchId, "31")
-  assert.equal(result.data.status, "ACCEPTED")
-  assert.equal(context.tenants.length, 1)
-
-  assert.equal(context.tenants[0].role, "MEMBER")
-  assert.equal(context.tenants[0].membershipId, result.data.membershipId)
-})
-
-test("rejects missing or malformed token", () => {
-  const context = createTestContext()
-
-  for (const token of [null, "", "invalid-token"]) {
-    const result = acceptMockInvitation(token, context)
-
-    assert.equal(result.ok, false)
-    assert.equal(result.reason, "ORG_INVITATION_INVALID")
+test("posts the token in the body once and invalidates only the invitee's tenant list", async t => {
+  const client = new QueryClient()
+  t.after(() => client.clear())
+  const { signal } = new AbortController()
+  const requests = []
+  const api = {
+    async post(...args) {
+      requests.push(args)
+      return response
+    },
   }
+  const mine = myTenantsQueryOptions(api, 5)
+  const other = myTenantsQueryOptions(api, 6)
+  client.setQueryData(mine.queryKey, [])
+  client.setQueryData(other.queryKey, [])
 
-  assert.equal(context.tenants.length, 0)
-})
-
-test("rejects unknown token", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(`mock_${"z".repeat(38)}`, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_INVALID")
-})
-
-test("rejects expired invitation", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.expired, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_INVALID")
-  assert.equal(context.tenants.length, 0)
-})
-
-test("rejects revoked invitation", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.revoked, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_INVALID")
-  assert.equal(context.tenants.length, 0)
-})
-
-test("rejects previously accepted invitation", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.accepted, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_INVALID")
-  assert.equal(context.tenants.length, 0)
-})
-
-test("rejects invitation for another email", () => {
-  const context = createTestContext()
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.forbidden, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_FORBIDDEN")
-  assert.equal(context.tenants.length, 0)
-})
-
-test("rejects existing active tenant membership", () => {
-  const context = createTestContext()
-
-  context.tenants.push({
-    tenantId: "10",
-    name: "株式会社つなぐ",
-    membershipId: "101",
-    role: "HQ_ADMIN",
+  const result = await acceptInvitation({
+    protectedApi: api, queryClient: client, userId: 5, token: invitationToken, signal,
   })
 
-  const result = acceptMockInvitation(mockAcceptanceTokens.conflict, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_MEMBERSHIP_CONFLICT")
-  assert.equal(context.tenants.length, 1)
+  assert.deepEqual(result, response)
+  assert.deepEqual(requests, [["/invitations/accept", { token: invitationToken }, { signal }]])
+  assert.equal(client.getQueryState(mine.queryKey).isInvalidated, true)
+  assert.equal(client.getQueryState(other.queryKey).isInvalidated, false)
+  assert.equal(client.getMutationCache().getAll().length, 0)
 })
 
-test("rejects repeated invitation acceptance", () => {
-  const context = createTestContext()
+test("accepts a company-only invitation with a null branch ID", async t => {
+  const client = new QueryClient()
+  t.after(() => client.clear())
+  const expected = { ...response, branchId: null }
 
-  const first = acceptMockInvitation(mockAcceptanceTokens.pending, context)
+  const result = await acceptInvitation({
+    protectedApi: { post: async () => expected },
+    queryClient: client, userId: 5, token: invitationToken,
+  })
 
-  const second = acceptMockInvitation(mockAcceptanceTokens.pending, context)
-
-  assert.equal(first.ok, true)
-  assert.equal(second.ok, false)
-  assert.equal(second.reason, "ORG_INVITATION_INVALID")
-  assert.equal(context.tenants.length, 1)
+  assert.deepEqual(result, expected)
 })
 
-test("rejects invitation at exact expiration time", () => {
-  const context = createTestContext()
+test("rejects invalid tokens without sending a request", async t => {
+  const client = new QueryClient()
+  t.after(() => client.clear())
+  const api = { post: () => assert.fail("unexpected POST") }
 
-  const invitation = context.invitations.find(
-    invitation => invitation.token === mockAcceptanceTokens.pending,
-  )
-
-  context.now = Date.parse(invitation.expiresAt)
-
-  const result = acceptMockInvitation(mockAcceptanceTokens.pending, context)
-
-  assert.equal(result.ok, false)
-  assert.equal(result.reason, "ORG_INVITATION_INVALID")
+  for (const token of [null, "", "invalid", "+".repeat(43)]) {
+    await assert.rejects(
+      acceptInvitation({ protectedApi: api, queryClient: client, userId: 5, token }),
+      { code: "ORG_INVITATION_INVALID" },
+    )
+  }
 })
+
+for (const [status, code, message] of [
+  [400, "ORG_INVITATION_INVALID", "invalid"],
+  [403, "ORG_INVITATION_FORBIDDEN", "forbidden"],
+  [409, "ORG_MEMBERSHIP_CONFLICT", "conflict"],
+]) {
+  test(`shows the localized ${message} error with no retry`, async t => {
+    const client = new QueryClient()
+    t.after(() => client.clear())
+    const failure = Object.assign(new ApiError("http", { status, code }), { dispatched: true })
+    let calls = 0
+    const api = { post: async () => { calls += 1; throw failure } }
+
+    await assert.rejects(acceptInvitation({
+      protectedApi: api, queryClient: client, userId: 5, token: invitationToken,
+    }), error => invitationAcceptanceErrorKey(error) === `organization.invitations.accept.errors.${message}`)
+    assert.equal(calls, 1)
+  })
+}
+
+for (const [label, post] of [
+  ["network error after dispatch", async () => {
+    throw Object.assign(new ApiError("network"), { dispatched: true })
+  }],
+  ["invalid success response", async () => ({ ...response, status: "PENDING" })],
+]) {
+  test(`asks the user to check the company list when the result is uncertain: ${label}`, async t => {
+    const client = new QueryClient()
+    t.after(() => client.clear())
+    let calls = 0
+    const api = { post: async () => { calls += 1; return post() } }
+    const { queryKey } = myTenantsQueryOptions(api, 5)
+    client.setQueryData(queryKey, [])
+
+    await assert.rejects(acceptInvitation({
+      protectedApi: api, queryClient: client, userId: 5, token: invitationToken,
+    }), error => invitationAcceptanceErrorKey(error) === "organization.invitations.accept.errors.unconfirmed")
+    assert.equal(calls, 1)
+    assert.equal(client.getQueryState(queryKey).isInvalidated, true)
+  })
+}

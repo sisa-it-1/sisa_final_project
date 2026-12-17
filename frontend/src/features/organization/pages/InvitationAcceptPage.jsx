@@ -1,18 +1,15 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { CheckCircle, Mail } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { useTranslation } from "react-i18next"
+import { protectedApi } from "@/api/protectedApi"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { FieldError } from "@/components/common/FieldError"
 import { Button } from "@/components/ui/button"
+import { useAuth } from "@/features/auth/hooks/useAuth"
+import { acceptInvitation, invitationAcceptanceErrorKey } from "../api/acceptInvitation"
 import { extractInvitationToken } from "../lib/invitationToken"
-import { acceptMockInvitation } from "../mocks/invitationAcceptance"
-
-const acceptanceErrorKeys = {
-  ORG_INVITATION_INVALID: "organization.invitations.accept.errors.invalid",
-  ORG_INVITATION_FORBIDDEN: "organization.invitations.accept.errors.forbidden",
-  ORG_MEMBERSHIP_CONFLICT: "organization.invitations.accept.errors.conflict",
-}
 
 export default function InvitationAcceptPage() {
   const location = useLocation()
@@ -55,38 +52,36 @@ export default function InvitationAcceptPage() {
 
 function InvitationAcceptanceContent({ token }) {
   const { t } = useTranslation()
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
 
-  const submitting = useRef(false)
+  const inFlight = useRef(null)
   const [status, setStatus] = useState(token ? "idle" : "missing")
   const [errorKey, setErrorKey] = useState(null)
 
-  function handleAccept() {
-    if (!token || submitting.current || status !== "idle") {
+  useEffect(() => () => inFlight.current?.abort(), [])
+
+  async function handleAccept() {
+    if (!token || !user || inFlight.current || status !== "idle") {
       return
     }
 
-    submitting.current = true
+    const request = new AbortController()
+    inFlight.current = request
     setStatus("submitting")
 
     try {
-      const result = acceptMockInvitation(token)
-
-      if (result.ok) {
-        setStatus("success")
-      } else {
-        setErrorKey(
-          acceptanceErrorKeys[result.reason] ??
-            "organization.invitations.accept.errors.failed",
-        )
-
+      await acceptInvitation({
+        protectedApi, queryClient, userId: user.userId, token, signal: request.signal,
+      })
+      if (!request.signal.aborted) setStatus("success")
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setErrorKey(invitationAcceptanceErrorKey(error))
         setStatus("error")
       }
-    } catch {
-      setErrorKey("organization.invitations.accept.errors.failed")
-
-      setStatus("error")
     } finally {
-      submitting.current = false
+      inFlight.current = null
     }
   }
 
@@ -96,10 +91,6 @@ function InvitationAcceptanceContent({ token }) {
         title={t("organization.invitations.accept.title")}
         description={t("organization.invitations.accept.description")}
       />
-
-      <p className="text-sm text-muted-foreground">
-        {t("organization.invitations.mockNotice")}
-      </p>
 
       <section className="mx-auto max-w-md space-y-5 rounded-xl border bg-card p-6 text-card-foreground">
         {status === "success" ? (
