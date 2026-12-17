@@ -1,164 +1,81 @@
-import { Building2, Check } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { Building2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { PageHeader } from "@/components/layout/PageHeader"
-import { LoadingState } from "@/components/common/LoadingState"
+import { Link } from "react-router"
+import { getApiErrorKey } from "@/api/errorMessages"
+import { protectedApi } from "@/api/protectedApi"
 import { EmptyState } from "@/components/common/EmptyState"
 import { ErrorState } from "@/components/common/ErrorState"
+import { LoadingState } from "@/components/common/LoadingState"
+import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
-import {
-  mockTenants,
-  selectMockTenant,
-  getMockSelectedTenant,
-} from "../mocks/organization"
-import { Link } from "react-router"
-
-const mockScenario = "success"
+import { useAuth } from "@/features/auth/hooks/useAuth"
+import { myTenantsQueryOptions } from "../api/myTenantsQuery"
 
 export default function TenantSelectPage() {
   const { t } = useTranslation()
-
-  const [tenants, setTenants] = useState([])
-  const [selectedTenantId, setSelectedTenantId] = useState(
-    () => getMockSelectedTenant()?.tenantId ?? null,
-  )
-  const [status, setStatus] = useState("loading")
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (mockScenario === "error" && attempt === 0) {
-        setStatus("error")
-        return
-      }
-
-      setTenants(mockScenario === "empty" ? [] : [...mockTenants])
-
-      setStatus("success")
-    }, 800)
-
-    return () => clearTimeout(timeoutId)
-  }, [attempt])
-
-  const selectedTenant = tenants.find(
-    tenant => tenant.tenantId === selectedTenantId,
-  )
-
-  function handleSelectTenant(tenantId) {
-    const result = selectMockTenant(tenantId)
-
-    if (result.ok) {
-      setSelectedTenantId(result.tenant.tenantId)
-    }
-  }
-
-  function retry() {
-    setStatus("loading")
-    setAttempt(previous => previous + 1)
-  }
+  const { user } = useAuth()
+  const { data, error, isPending, isFetching, isError, refetch } =
+    useQuery(myTenantsQueryOptions(protectedApi, user?.userId))
+  const showLoading = isPending || (isError && isFetching)
+  const showResults = !showLoading && !isError
+  const canRetry = ![401, 403, 429].includes(error?.status)
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("organization.tenants.title")}
-        description={t("organization.tenants.description")}
+        description={t("organization.tenants.membershipsDescription")}
       />
 
-      <p className="text-sm text-muted-foreground">
-        {t("organization.tenants.mockNotice")}
-      </p>
+      {showLoading && <LoadingState />}
 
-      {status === "loading" && <LoadingState />}
-
-      {status === "error" && <ErrorState onRetry={retry} />}
-
-      {status === "success" && selectedTenant && (
-        <p
-          role="status"
-          className="rounded-md border bg-primary/10 p-3 text-sm text-primary"
-        >
-          {t("organization.tenants.selectedMessage", {
-            name: selectedTenant.name,
-          })}
-        </p>
+      {!showLoading && isError && (
+        <ErrorState
+          message={t(getApiErrorKey(error))}
+          onRetry={canRetry ? () => refetch({ cancelRefetch: false }) : undefined}
+        />
       )}
 
-      {status === "success" && tenants.length === 0 && (
-        <div className="space-y-4">
-          <EmptyState
-            title={t("organization.tenants.emptyTitle")}
-            description={t("organization.tenants.emptyDescription")}
-          />
-
-          {mockTenants.length === 0 && (
-            <div className="flex justify-center">
-              <Button asChild>
-                <Link to="/tenants/new">
-                  {t("organization.tenants.create.button")}
-                </Link>
-              </Button>
-            </div>
-          )}
-        </div>
+      {showResults && data.length === 0 && (
+        <EmptyState
+          title={t("organization.tenants.emptyTitle")}
+          description={t("organization.tenants.emptyDescription")}
+          action={
+            <Button asChild>
+              <Link to="/tenants/new">
+                {t("organization.tenants.create.button")}
+              </Link>
+            </Button>
+          }
+        />
       )}
 
-      {status === "success" && tenants.length > 0 && (
+      {showResults && data.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {tenants.map(tenant => {
-            const isSelected = tenant.tenantId === selectedTenantId
+          {data.map(tenant => (
+            <li
+              key={tenant.tenantId}
+              className="flex items-start gap-3 rounded-xl border bg-card p-4 text-card-foreground"
+            >
+              <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Building2 aria-hidden="true" className="size-6" />
+              </div>
 
-            return (
-              <li
-                key={tenant.tenantId}
-                className={`space-y-4 rounded-xl border bg-card p-4 text-card-foreground ${
-                  isSelected ? "border-primary ring-1 ring-primary" : ""
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    <Building2 aria-hidden="true" className="size-6" />
-                  </div>
-
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <h2 className="font-semibold wrap-anywhere">
-                      {tenant.name}
-                    </h2>
-
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
-                        tenant.role === "HQ_ADMIN"
-                          ? "bg-primary/10 text-primary"
-                          : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {t(`organization.members.tenantRole.${tenant.role}`)}
-                    </span>
-                  </div>
-
-                  {isSelected && (
-                    <Check
-                      aria-hidden="true"
-                      className="size-5 shrink-0 text-primary"
-                    />
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  variant={isSelected ? "outline" : "default"}
-                  disabled={isSelected}
-                  className="w-full"
-                  onClick={() => handleSelectTenant(tenant.tenantId)}
+              <div className="min-w-0 flex-1 space-y-2">
+                <h2 className="font-semibold wrap-anywhere">{tenant.name}</h2>
+                <span
+                  className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                    tenant.role === "HQ_ADMIN"
+                      ? "bg-primary/10 text-primary"
+                      : "bg-muted text-muted-foreground"
+                  }`}
                 >
-                  {t(
-                    isSelected
-                      ? "organization.tenants.selected"
-                      : "organization.tenants.select",
-                  )}
-                </Button>
-              </li>
-            )
-          })}
+                  {t(`organization.members.tenantRole.${tenant.role}`)}
+                </span>
+              </div>
+            </li>
+          ))}
         </ul>
       )}
     </div>

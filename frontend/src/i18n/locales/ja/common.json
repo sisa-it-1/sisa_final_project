@@ -268,6 +268,7 @@
 "tenants": {
   "title": "会社を選択",
   "description": "利用する会社を選択してください。",
+  "membershipsDescription": "所属する会社と役割を確認できます。",
   "mockNotice": "開発用サンプルデータ",
   "select": "この会社を選択",
   "selected": "選択済み",
