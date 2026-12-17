@@ -324,12 +324,13 @@ class LoginServiceTest {
 
   private LoginService createService(Clock clock) {
 
-    return new LoginService(
-        localAuthenticationService,
-        jwtTokenProvider,
-        refreshTokenService,
-        refreshTokenCookieFactory,
-        clock);
+    // 共通セッション発行コンポーネントの実装を使用し、
+    // リファクタリング前のログイン契約を維持する。
+    LoginSessionIssuer issuer =
+        new LoginSessionIssuer(
+            jwtTokenProvider, refreshTokenService, refreshTokenCookieFactory, clock);
+
+    return new LoginService(localAuthenticationService, issuer);
   }
 
   private void mockSuccessfulAuthentication() {

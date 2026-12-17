@@ -9,7 +9,11 @@ public enum AuthRateLimitEndpoint {
   SIGNUP("signup"),
   VERIFY_EMAIL("verify-email"),
   RESEND_VERIFICATION_CODE("resend-verification-code"),
-  LOGIN("login");
+  LOGIN("login"),
+  GOOGLE_CHALLENGE("google-challenge"),
+  GOOGLE_LOGIN("google-login"),
+  REFRESH("refresh"),
+  LOGOUT("logout");
 
   private final String key;
 }

@@ -104,9 +104,14 @@ behavior. Keep application providers and routing under `src/app/`.
 
 ## API Integration
 
-- Reuse the default Axios client in `src/api/client.js`. Its base URL is
-  `/api` and its timeout is 10000 ms. Use `api.get("/auth/me")` for
-  `GET /api/auth/me`. Never repeat the `/api` prefix in client calls.
+- Use the default Axios client for public requests such as health checks.
+  Use [protectedApi](src/api/protectedApi.js) for protected business requests.
+  Pass relative paths without /api and forward AbortSignal. Never pass headers,
+  acquire CSRF manually, attach tokens or build independent refresh logic.
+  Opt into GET replay only after confirming the endpoint is safe to repeat.
+- Handle normalized ApiError. Never retry mutations automatically. If dispatched
+  is true, even cancellation may leave an unknown outcome. Verify results
+  before retrying. Scope query keys by user, tenant and branch as applicable.
 - Before implementing a request, compare `docs/auth/` with the relevant
   controller, request and response DTOs, security configuration, `ErrorCode`
   definitions, and integration tests. Report discrepancies before relying
@@ -118,34 +123,37 @@ behavior. Keep application providers and routing under `src/app/`.
 
 ## Authentication and Security
 
-Before implementing authentication, verify the latest backend contract on `main`.
-Check request and response DTOs, `SecurityConfig`, `PublicApiEndpoints`, `CsrfController`, `AuthController`,
-and the login and JWT integration tests before changing authentication.
-Preserve backend CSRF protection even for public POST endpoints.
+Before changing authentication, compare the [API design](../docs/auth/api-design.md)
+with the current backend on `main`. Check the DTOs, `SecurityConfig`,
+`PublicApiEndpoints`, `CsrfController`, `AuthController`, error codes and integration
+tests. Distinguish the source revision from the running image.
 
-### Planned frontend login flow
+### Implemented authentication flow
 
-1. Call `GET /api/auth/csrf`. Read `headerName` and `token` from the JSON body.
-   Let the browser retain the corresponding cookie.
-2. Send `email` and `password` to `POST /api/auth/login`. For login and other
-   requests requiring CSRF protection, send the JSON token under the returned
-   header name and let the browser send the matching cookie. Never assume
-   JavaScript can read the CSRF cookie or copy its raw value into the header.
-3. Keep the returned `accessToken` in memory only.
-4. Call `GET /api/auth/me` with `Authorization: Bearer <access-token>`.
-5. Confirm the authenticated user's identity and status from the response.
-6. Navigate to protected pages only after confirmation.
+1. Keep the [Auth Owner](src/app/providers/authOwner.js) outside React.
+   AuthProvider subscribes inside QueryClientProvider and outside RouterProvider.
+   Forms call useAuth actions only. Retain shared validation and submission
+   guards. Never call authApi, Me or token setters directly from feature code.
+2. Preserve coordinated CSRF, Login or Refresh, candidate validation and
+   Me identity confirmation before committing tokens. Preserve the existing
+   Web Lock, generation, epoch, pending and uncertain safeguards. Never
+   clear control metadata to bypass a failure or retry an authentication POST.
+3. Keep expired and unconfirmed users out of protected content. Preserve
+   same-session caches and clear incompatible data on loss or replacement.
+   Keep Japanese and Korean messages aligned. See the [guide](README.md).
 
 ### Credentials and permissions
 
+- Keep credentials in memory only. Never expose tokens through AuthContext.
+  Never persist passwords or verification codes. Keep credentials out of
+  router state, history, query keys, mutation caches, logs and test artifacts.
 - Never put access tokens in localStorage, sessionStorage, or any persistent
   browser storage. Use the Bearer header only for requests that require it.
   Never send credentials to unrelated external origins.
 - The backend sets the refresh token in an HttpOnly cookie. Never try to
   read the raw token in JavaScript or persist a copy in browser storage.
-- Verify refresh and logout endpoints against current controllers and tests
-  on `main`. Never assume or invent either API. Without refresh support, a full
-  reload may require another login. Keep access tokens in memory even then.
+- Backend Refresh and Logout endpoints exist. Frontend Refresh is integrated.
+  Frontend Logout is Phase B. Keep production and Preview authentication disabled.
 - Route guards improve user experience. The backend must enforce authorization
   on every protected operation. Authentication alone grants no company,
   store, or business-level permissions.
@@ -189,14 +197,14 @@ and decoration.
 - Leave the backend worktree untouched. Obtain approval before creating any
   additional worktree. Do not modify backend or Nginx configuration without
   explicit approval for a scope change.
-- Do not start a second full Docker Compose environment. Both worktrees share
-  the Compose project name `sisa_final_project`. Avoid port, network, volume,
-  and container conflicts.
-- Prefer an independent Vite development server on an available port with a
-  same-origin proxy. Vite forwards `/api/` to the existing Nginx at
-  `http://127.0.0.1:28080` by default. Set `DEV_API_PROXY_TARGET` only for a
-  different trusted Nginx address. Preserve the Nginx mapping from
-  `/api/health` to `/actuator/health`.
+- During frontend integration run Compose only from sisa_final_project_frontend.
+  Both worktrees share the sisa_final_project project and named volumes.
+  Never change shared services, images, databases or Redis without approval.
+- Verify the running image and JAR before integration tests using the
+  [verification guide](docs/integration-verification.md). Use independent
+  Vite at http://127.0.0.1:5174 only for authentication. Never substitute
+  localhost, another port or the Docker frontend. Preserve the local Nginx
+  proxy at http://127.0.0.1:28080 and its health mapping.
 
 ## Git Workflow
 
@@ -217,20 +225,26 @@ it, report results, and stop.
 
 ## Verification
 
+Run mutations in a shared environment only with explicit approval for the
+current task and only for the authorized test accounts. Before sending mail,
+verify that SMTP targets local Mailpit with no external forwarding. Search
+only for the test recipient. Report live API results separately from stubs.
+Do not delete test records or messages without explicit approval.
+
 For implementation tasks, preserve the frontend CI checks and run them from
 `frontend/` in order.
 
 ```sh
 npm ci
 npm audit --audit-level=high
+node --unhandled-rejections=strict --test test/*.test.js
 npm run lint
 npm run build
 ```
 
 When applicable, verify browser behavior, backend API integration, responsive
 layouts, loading, error and empty states, form validation, accessibility,
-and Docker and Nginx compatibility. Automated frontend test libraries are
-optional during the MVP foundation phase. Maintain quality and security
+and Docker and Nginx compatibility. Report Node tests, stubs and real browser checks separately. Maintain quality and security
 standards throughout.
 
 Documentation-only tasks need no unrelated dependency installation or runtime
