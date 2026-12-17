@@ -107,7 +107,7 @@ Challenge IDとNonceの原文をRedisに保存しない。Cookie `google_auth_ch
 
 ## 7. 共通セッション基盤
 
-`LoginSessionIssuer` によりLocal・Googleの両方式でv3 ACCOUNT Refresh Family（デフォルト絶対期限7日）を先に発行し、同じFamily IDをsidとするACCOUNT Access Token（HS256、デフォルト15分、Clock Skew 30秒）を発行する。JWT・Cookie生成等の失敗時は該当Familyの失効を試みる。会社選択・切替・解除APIとGoogleアカウント手動連携は別の後続機能である。Refresh TokenはHttpOnly Cookie（Path=/api/auth、SameSite=Lax、Secure設定共通）で配送し、JSONに含めない。`/api/auth/me` は既存Bearer認証、`/api/auth/refresh` は既存Strict Rotation、`/api/auth/logout` は対象Familyの失効を利用する。旧Refresh Token再利用時は当該Familyを失効する。Logoutで既発行Access Tokenを即時失効することはなく、外部Googleセッションも終了しない。
+`LoginSessionIssuer` によりLocal・Googleの両方式でv3 ACCOUNT Refresh Family（デフォルト絶対期限7日）を先に発行し、同じFamily IDをsidとするACCOUNT Access Token（HS256、デフォルト15分、Clock Skew 30秒）を発行する。JWT・Cookie生成等の失敗時は該当Familyの失効を試みる。会社選択・切替・解除APIはIssue #134で実装済みであり、Googleログイン後も同じACCOUNT/TENANT認証契約を利用する。Googleアカウント手動連携は別の後続機能である。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。Refresh TokenはHttpOnly Cookie（Path=/api/auth、SameSite=Lax、Secure設定共通）で配送し、JSONに含めない。`/api/auth/me` は既存Bearer認証、`/api/auth/refresh` は既存Strict Rotation、`/api/auth/logout` は対象Familyの失効を利用する。旧Refresh Token再利用時は当該Familyを失効する。Logoutで既発行Access Tokenを即時失効することはなく、外部Googleセッションも終了しない。
 
 ## 8. Security / Rate Limiting
 

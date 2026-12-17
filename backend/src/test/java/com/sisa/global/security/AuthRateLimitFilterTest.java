@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,10 +27,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -454,5 +457,103 @@ class AuthRateLimitFilterTest {
     verifyNoInteractions(authRateLimitService);
 
     verifyNoInteractions(authService);
+  }
+
+  private static final String TENANT_CONTEXT_URL = "/api/auth/tenant-context";
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキストの両メソッドに同じIP制限を一度だけ適用する")
+  void checksTenantContextBeforeCsrf(String method) throws Exception {
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    })
+                .header("X-Real-IP", "198.51.100.10"))
+        .andExpect(status().isForbidden());
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限超過時はCSRFより先に429を返す")
+  void rejectsTenantContextLimit(String method) throws Exception {
+    doThrow(new AuthRateLimitExceededException(45L))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限の基盤障害時は503を返す")
+  void rejectsTenantContextUnavailable(String method) throws Exception {
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限の内部障害時は500を返す")
+  void rejectsTenantContextUnexpectedFailure(String method) throws Exception {
+    doThrow(new IllegalStateException("internal-error"))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isInternalServerError())
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "PUT", "PATCH"})
+  @DisplayName("会社コンテキストの対象外メソッドにはIP制限を適用しない")
+  void skipsOtherTenantContextMethods(String method) throws Exception {
+    mockMvc
+        .perform(request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL).with(csrf()))
+        .andExpect(status().isUnauthorized());
+    verifyNoInteractions(authRateLimitService);
   }
 }

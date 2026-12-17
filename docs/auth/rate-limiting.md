@@ -71,6 +71,7 @@ IPアドレス単位およびメールアドレス単位で
 | POST | /api/auth/google/challenge | 30回 / 1分 | 対象外 |
 | POST | /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST | /api/auth/logout | 60回 / 1分 | 対象外 |
+| POST / DELETE | /api/auth/tenant-context（共有） | 30回 / 1分 | 対象外 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -88,7 +89,7 @@ APIごとに独立した制限を適用するため、
 - GET /actuator/health
 - GET /api/health（Nginx経由）
 - その他の認証関連API
-- 対象APIに対するPOST以外のHTTP Method
+- 対象APIに対するPOST以外のHTTP Method（`/api/auth/tenant-context` のDELETEを除く）
 
 対象外APIへのアクセス可否は
 既存のSpring Security設定に従う。
@@ -226,6 +227,7 @@ auth:rate-limit:email:{endpoint}:{identifierHash}
 | Googleログイン | google-login |
 | Refresh Token更新 | refresh |
 | ログアウト | logout |
+| 会社選択・切替・解除 | tenant-context |
 
 ### 8.3 Redisデータ
 
@@ -1000,3 +1002,7 @@ AuthRateLimitRedisFailureIntegrationTestで検証する。
 詳細：[Google認証設計・実装ガイド](google-authentication.md)。
 
 <!-- issue100-docs:v1 -->
+
+## 28. Issue #134：会社コンテキストAPIへの適用
+
+`TENANT_CONTEXT` の `app.auth.rate-limit.tenant-context.ip` は既定30回/1分。POSTとDELETEは同一IP・同一 `auth:rate-limit:ip:tenant-context:{identifierHash}` を共有する。他Endpointとは独立。メール単位制限なし。CSRF・JWT・Body検証前に評価し、超過は429 + Retry-After、Redis通信障害は503 AUTH_RATE_LIMIT_UNAVAILABLE。実Redisを用いた共有カウンターとFail Closedを検証済み。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
