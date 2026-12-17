@@ -36,12 +36,27 @@ public class AccessTokenClaimsValidator implements OAuth2TokenValidator<Jwt> {
         || !hasValidSubject(token)
         || !hasValidTokenId(token)
         || !hasValidTokenUse(token)
-        || !hasValidTimestamps(token)) {
+        || !hasValidTimestamps(token)
+        || !hasValidContext(token)) {
 
       return OAuth2TokenValidatorResult.failure(INVALID_TOKEN);
     }
 
     return OAuth2TokenValidatorResult.success();
+  }
+
+  private boolean hasValidContext(Jwt token) {
+
+    try {
+
+      AccessTokenContext.fromClaims(token.getClaims());
+
+      return true;
+
+    } catch (IllegalArgumentException exception) {
+
+      return false;
+    }
   }
 
   private boolean hasValidHeaders(Jwt token) {

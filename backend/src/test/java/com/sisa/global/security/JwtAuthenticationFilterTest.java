@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthenticatedUserService;
@@ -23,6 +24,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,7 +65,13 @@ class JwtAuthenticationFilterTest {
   private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
 
   private static final VerifiedAccessToken VERIFIED_TOKEN =
-      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+      new VerifiedAccessToken(
+          USER_ID,
+          "test-token-id",
+          ISSUED_AT,
+          ISSUED_AT.plusSeconds(900),
+          new AccessTokenContext(
+              TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
   private static final AuthenticatedUser PRINCIPAL =
       new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);

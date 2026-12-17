@@ -1562,7 +1562,7 @@ Issue #48では以下の機能を実装対象外とする。
 | Redis Refresh Token | #60で内部基盤実装済み（公開更新API未実装） |
 | Refresh Token Rotation                   | 未実装          |
 | ログアウト                               | 未実装          |
-| Google OAuth2 / OIDC                     | 未実装          |
+| Google OAuth2 / OIDC（ID Tokenログイン） | #100で実装済み |
 | Googleアカウント手動連携                 | 未実装          |
 | フロントエンド認証画面                   | 本Issueの対象外 |
 
@@ -1717,3 +1717,11 @@ Issue #48では以下の機能を実装対象外とする。
 Issue #62のLocalログインおよび試行制限の現行仕様：[Localログイン設計・実装ガイド](local-login.md)。本書の過去Issueのテスト結果・実装範囲は当時の記録として保持する。
 
 <!-- issue64-docs:v1 -->
+
+## Issue #100 補足
+
+Google ID Tokenのメール所有権検証を経た新規Google会員はACTIVEとして作成する。Local会員登録のメール認証コード発行・検証フローを変更しない。同一メールの既存Local会員に自動連携しない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

@@ -13,7 +13,7 @@
 
 会員の共通情報と認証方式固有の情報を分離し、メールアドレス・パスワード認証およびGoogle OAuth2 / OIDC認証に対応可能なデータ構造を提供する。会員は認証方式に依存しない共通の `users.id` で識別する。
 
-本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。V1の範囲外となる会員登録・メール送信・メール認証・Localログイン・JWT/Redis Token内部基盤は後続Issueで実装済みである。Googleとの通信および所属管理は別途扱う。
+本書はV1の実装済みスキーマ、JPAマッピングおよび永続化テストを記述する。V1の範囲外となる会員登録・メール送信・メール認証・Localログイン・JWT/Redis Token内部基盤は後続Issueで実装済みである。Google ID Tokenによる登録・ログインはIssue #100で実装済み。手動アカウント連携および所属管理は別途扱う。
 
 ## 2. 基本設計方針
 
@@ -151,7 +151,7 @@ erDiagram
 stateDiagram-v2
     [*] --> PENDING : メール会員登録（予定）
     PENDING --> ACTIVE : メール認証成功（予定）
-    [*] --> ACTIVE : Googleによる認証済み会員作成（予定）
+    [*] --> ACTIVE : Googleによる認証済み会員作成（#100）
     ACTIVE --> SUSPENDED : 利用停止（将来）
 ```
 
@@ -173,7 +173,7 @@ User.normalizeEmail()で前後の空白をstrip()により除去し、Locale.ROO
 | Google登録のみ           | 1件   | なし              | 1件            |
 | メール登録後にGoogle連携 | 1件   | 1件               | 1件            |
 
-- メール登録済み会員は、本人確認を伴う明示的な操作によってGoogleアカウントを連携できる。
+- メール登録済み会員のGoogleアカウント連携は、本人確認を伴う明示的な操作として後続Issueで実装する。
 - 同じメールアドレスを持つGoogleアカウントを既存会員へ自動的に統合しない。
 - Google登録のみの会員はメールアドレス・パスワード方式でログインできない。パスワード追加はMVPの対象外とする。
 - 両方の方式を連携した場合は同じusers.idで認証する。
@@ -181,7 +181,7 @@ User.normalizeEmail()で前後の空白をstrip()により除去し、Locale.ROO
 
 ### 7.3 一時的な認証データ（実装状況）
 
-メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理する。Issue #67でv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装済み。MySQLのスキーマ変更はない。公開更新APIは未実装。詳細は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照する。
+メール認証コードは6桁、有効期限5分、誤入力上限5回とし、Redisで管理する。Access TokenはJWT、Refresh TokenはRedisで管理する。Issue #67でv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装済み。MySQLのスキーマ変更はない。公開更新APIはIssue #85で実装済み。MySQLスキーマの追加変更はない。詳細は [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md) を参照する。
 
 ## 8. JPAマッピング
 
@@ -270,8 +270,9 @@ PR #32においてBackend CIおよびFrontend CIの成功を確認済み（2026-
 | 永続化テスト14件                  | 実装済み・PR #32 CI成功 |
 | メール会員登録API | #34で実装済み |
 | メール送信・Redis認証コード・再送 | #37・#39・#43・#48・#52で実装済み |
-| Localログイン・JWT・Refresh Token | #56・#60・#62・#64・#67で実装済み（公開更新APIは未実装） |
-| Google OAuth2 / OIDC・手動連携    | 未実装                  |
+| Localログイン・JWT・Refresh Token | #56・#60・#62・#64・#67・#85で実装済み |
+| Google ID Tokenによる登録・ログイン | #100で実装済み |
+| Googleアカウント手動連携 | 未実装 |
 | 組織・店舗所属との連携            | 後続ドメインで実装      |
 
 ## 13. 関連ソース
@@ -290,3 +291,15 @@ Issue #62のLocalログインおよび試行制限の現行仕様：[Localログ
 <!-- issue64-docs:v1 -->
 
 <!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
+
+## Issue #100：Google登録・ログインの永続化
+
+既存V1スキーマを使用し、新規Migrationは追加しない。新規Subjectでは正規化メールの重複を拒否し、同一DBトランザクションで `users`（ACTIVE、email_verified_at設定済み）と `oauth_accounts`（GOOGLE、検証済みsub）を作成する。`local_credentials` は作成しない。既存SubjectではDB上の会員状態を確認し、Googleから取得したメール・表示名で既存会員情報を自動更新しない。メールの重複またはSubjectの一意制約競合時はトランザクションをロールバックする。Challenge消費とセッション発行はDBトランザクションの外で行う。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

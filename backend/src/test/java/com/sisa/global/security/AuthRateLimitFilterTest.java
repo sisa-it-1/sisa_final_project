@@ -18,10 +18,8 @@ import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
 import org.junit.jupiter.api.DisplayName;
@@ -76,6 +74,12 @@ class AuthRateLimitFilterTest {
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
+
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private LogoutService logoutService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @ParameterizedTest
   @CsvSource({
@@ -355,6 +359,90 @@ class AuthRateLimitFilterTest {
         .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
 
     verifyNoInteractions(authService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証APIのIP制限をCSRF検証前に一度だけ適用する")
+  void checksGoogleRateLimitBeforeCsrf(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    }))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証のIP制限超過時は429とRetry-Afterを返す")
+  void rejectsGoogleRateLimitBeforeCsrf(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    doThrow(new AuthRateLimitExceededException(45L))
+        .when(authRateLimitService)
+        .checkIp(endpoint, CLIENT_IP);
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    }))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"))
+        .andExpect(jsonPath("$.instance").value(path));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証のRate Limiting障害時に503を返す")
+  void rejectsGoogleWhenRateLimitRedisFails(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkIp(endpoint, CLIENT_IP);
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    })
+                .with(csrf()))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("GETによるGoogle認証APIへのアクセスにはIP制限を適用しない")
+  void skipsGetGoogleRequests(String path) throws Exception {
+    mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+    verifyNoInteractions(authRateLimitService, jwtTokenProvider, authenticatedUserService);
   }
 
   @Test
