@@ -21,7 +21,7 @@
 | POST | /api/auth/google/challenge | 不要 | 必須 | 200 |
 | POST | /api/auth/google/login | 不要 | 必須 | 200 |
 
-ChallengeはBody不要。レスポンスの `nonce` と `expiresIn`（秒）を使用し、Challenge IDはHttpOnly Cookieだけで配送する。LoginはJSONの `credential`（Google ID Token、最大8192文字）およびChallenge Cookieが必要。成功時は既存Localログインと同じ `LoginResponse` を返し、Refresh Cookieを発行してChallenge Cookieを削除する。両APIはno-store。詳細なHTTP例とエラー一覧は [API設計書](api-design.md) 第23章を参照。
+ChallengeはBody不要。レスポンスの `nonce` と `expiresIn`（秒）を使用し、Challenge IDはHttpOnly Cookieだけで配送する。LoginはJSONの `credential`（Google ID Token、最大8192文字）およびChallenge Cookieが必要。成功時はLocalログインと同じ6フィールドの `LoginResponse`（accessToken、tokenType、expiresIn、user、scope、tenantId）を返す。scopeはACCOUNT、tenantIdはnull（省略しない）。Refresh Cookieを発行してChallenge Cookieを削除する。両APIはno-store。詳細なHTTP例とエラー一覧は [API設計書](api-design.md) 第23章を参照。
 
 ## 3. 全体処理フロー
 
@@ -46,8 +46,9 @@ sequenceDiagram
     B->>R: Nonce照合とChallengeの原子的消費
     B->>D: Subject検索 / 会員登録トランザクション
     D-->>B: Commit済み会員情報
-    B->>R: Refresh Token・Family発行
-    B-->>F: Access Token + user + Refresh Cookie + Challenge削除Cookie
+    B->>R: v3 ACCOUNT Refresh Token・Family発行
+    B->>B: ACCOUNT JWT発行（sid = Family ID）
+    B-->>F: Access Token + user + scope + tenantId + Refresh Cookie + Challenge削除Cookie
     F->>B: GET /api/auth/me (Bearer Access Token)
     B-->>F: 現在の会員情報
 ```
@@ -106,7 +107,7 @@ Challenge IDとNonceの原文をRedisに保存しない。Cookie `google_auth_ch
 
 ## 7. 共通セッション基盤
 
-`LoginSessionIssuer` によりLocal・Googleの両方式で共通のAccess Token（HS256、15分、Clock Skew 30秒）とRefresh Token（v2、Family絶対期限7日）を発行する。Refresh TokenはHttpOnly Cookie（Path=/api/auth、SameSite=Lax、Secure設定共通）で配送し、JSONに含めない。`/api/auth/me` は既存Bearer認証、`/api/auth/refresh` は既存Strict Rotation、`/api/auth/logout` は対象Familyの失効を利用する。旧Refresh Token再利用時は当該Familyを失効する。Logoutで既発行Access Tokenを即時失効することはなく、外部Googleセッションも終了しない。
+`LoginSessionIssuer` によりLocal・Googleの両方式でv3 ACCOUNT Refresh Family（デフォルト絶対期限7日）を先に発行し、同じFamily IDをsidとするACCOUNT Access Token（HS256、デフォルト15分、Clock Skew 30秒）を発行する。JWT・Cookie生成等の失敗時は該当Familyの失効を試みる。会社選択・切替・解除APIとGoogleアカウント手動連携は別の後続機能である。Refresh TokenはHttpOnly Cookie（Path=/api/auth、SameSite=Lax、Secure設定共通）で配送し、JSONに含めない。`/api/auth/me` は既存Bearer認証、`/api/auth/refresh` は既存Strict Rotation、`/api/auth/logout` は対象Familyの失効を利用する。旧Refresh Token再利用時は当該Familyを失効する。Logoutで既発行Access Tokenを即時失効することはなく、外部Googleセッションも終了しない。
 
 ## 8. Security / Rate Limiting
 
@@ -149,13 +150,13 @@ docker compose ps
 
 既存 `.env` を上書きしない。秘密値をGitに登録しない。Google無効時の正常なLocal認証を維持する。
 
-## 10. Frontend連携契約（今後の実装）
+## 10. Frontend連携契約（Backend基準）
 
 1. 既存CSRF取得・付与処理を使用し、同一OriginでCookieを扱う。
 2. Challenge APIを呼び出し、返されたnonceと期限を取得する。CookieをJavaScriptで読み取らない。
 3. Google Identity Servicesの初期化に設定済みClient IDと取得したnonceを使用する。Googleのcredentialを受領する。
 4. Login APIへcredentialを送信する。HttpOnly Cookieはブラウザーに委ねる。Google credentialをLocal Storage等へ保存しない。
-5. 正常応答は既存の認証状態管理へ統合し、既存Refresh・Logoutフローを再利用する。Google ID Tokenを業務Bearerに使用しない。
+5. 正常応答はscopeとtenantIdを含めて認証状態管理へ統合し、既存Refresh・Logoutフローを再利用する。Google ID Tokenを業務Bearerに使用しない。
 6. Challenge期限切れ・再利用・Nonce不一致・応答消失後の再操作では、新しいChallengeを発行しGoogle認証をやり直す。古いcredentialを無条件に再送しない。
 
 複数タブや同時Challenge発行では同名Cookieが置き換わり得るため、認証操作を多重起動しない設計を検討する。409は既存会員との自動統合を行わず、既存方式でのログイン等を案内する。429はRetry-Afterに従う。503・500・通信切断は自動無限再試行せず適切なメッセージを案内する。Google連携済み会員のテストデータは手動連携APIの完成を意味しない。
