@@ -6,6 +6,8 @@ import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
 import com.sisa.domain.auth.token.RefreshTokenState;
 import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
 import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
+import com.sisa.global.security.AuthenticatedSession;
+import com.sisa.global.security.TenantContext;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +27,8 @@ public class RefreshTokenV3Repository {
   private static final RedisScript<String> FIND_SCRIPT = script("find-refresh-token-v3.lua");
   private static final RedisScript<String> ROTATE_SCRIPT = script("rotate-refresh-token-v3.lua");
   private static final RedisScript<String> REVOKE_SCRIPT = script("revoke-refresh-family-v3.lua");
+  private static final RedisScript<String> CHANGE_CONTEXT_SCRIPT =
+      script("change-tenant-context-v3.lua");
   private static final int MAX_SNAPSHOT_LENGTH = 1024;
 
   private final StringRedisTemplate redisTemplate;
@@ -181,6 +185,82 @@ public class RefreshTokenV3Repository {
                 token.issuedAt(),
                 token.expiresAt(),
                 family.tenantContext())));
+  }
+
+  public TenantContextChangeResult changeTenantContext(
+      String oldHash,
+      String newHash,
+      Instant now,
+      AuthenticatedSession session,
+      TenantContext target) {
+    Objects.requireNonNull(session, "Authenticated session must not be null.");
+    Objects.requireNonNull(target, "Target tenant context must not be null.");
+    String oldKey = RefreshTokenV3Codec.tokenKey(oldHash);
+    String newKey = RefreshTokenV3Codec.tokenKey(newHash);
+    long nowMillis = operationTime(now);
+    TenantContext expected = session.tenantContext();
+
+    // The verified JWT sid determines the family key, never the cookie contents.
+    // No preliminary ACTIVE-token lookup: the Lua script must handle USED tokens.
+    String result =
+        redisTemplate.execute(
+            CHANGE_CONTEXT_SCRIPT,
+            List.of(oldKey, RefreshTokenV3Codec.familyKey(session.sessionId()), newKey),
+            Long.toString(nowMillis),
+            session.userId().toString(),
+            expected.scope().name(),
+            tenantValue(expected),
+            target.scope().name(),
+            tenantValue(target));
+    if (result == null || result.length() > MAX_SNAPSHOT_LENGTH) {
+      throw invalidSnapshot();
+    }
+    TenantContextChangeStatus failure =
+        switch (result) {
+          case "INVALID" -> TenantContextChangeStatus.INVALID;
+          case "EXPIRED" -> TenantContextChangeStatus.EXPIRED;
+          case "REVOKED" -> TenantContextChangeStatus.REVOKED;
+          case "REUSE_DETECTED" -> TenantContextChangeStatus.REUSE_DETECTED;
+          case "TOKEN_COLLISION" -> TenantContextChangeStatus.TOKEN_COLLISION;
+          case "CONTEXT_CONFLICT" -> TenantContextChangeStatus.CONTEXT_CONFLICT;
+          default -> null;
+        };
+    if (failure != null) {
+      return new TenantContextChangeResult(failure, Optional.empty());
+    }
+    String[] fields = result.split("\\n", -1);
+    if (fields.length != 3 || !"ROTATED".equals(fields[0])) {
+      throw invalidSnapshot();
+    }
+    RefreshTokenRecord token = RefreshTokenV3Codec.decodeToken(fields[1]);
+    RefreshTokenV3FamilyMetadata family = RefreshTokenV3Codec.decodeFamily(fields[2]);
+    Instant normalizedNow = Instant.ofEpochMilli(nowMillis);
+    // Validate the returned snapshot independently before exposing a successful result.
+    if (!session.sessionId().equals(token.familyId())
+        || !session.sessionId().equals(family.familyId())
+        || family.userId() != session.userId()
+        || token.state() != RefreshTokenState.ACTIVE
+        || !family.isActiveAt(normalizedNow)
+        || !family.currentTokenHash().equals(newHash)
+        || oldHash.equals(newHash)
+        || !token.issuedAt().equals(normalizedNow)
+        || !token.expiresAt().equals(family.expiresAt())
+        || !target.equals(family.tenantContext())) {
+      throw invalidSnapshot();
+    }
+    return new TenantContextChangeResult(
+        TenantContextChangeStatus.ROTATED,
+        Optional.of(
+            new VerifiedRefreshTokenV3(
+                family.userId(),
+                family.familyId(),
+                token.issuedAt(),
+                token.expiresAt(),
+                family.tenantContext())));
+  }
+
+  private static String tenantValue(TenantContext context) {
+    return context.tenantId() == null ? "-" : context.tenantId().toString();
   }
 
   public boolean revokeFamily(String tokenHash, Instant now) {
