@@ -1,0 +1,23 @@
+package com.sisa.domain.organization.error;
+
+import com.sisa.global.error.ErrorCode;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+
+@Getter
+@RequiredArgsConstructor
+public enum OrganizationErrorCode implements ErrorCode {
+  NOT_FOUND(
+      HttpStatus.NOT_FOUND, "ORG_NOT_FOUND", "The requested organization resource was not found."),
+
+  MEMBERSHIP_REQUIRED(
+      HttpStatus.FORBIDDEN, "ORG_MEMBERSHIP_REQUIRED", "An active membership is required."),
+
+  FORBIDDEN(
+      HttpStatus.FORBIDDEN, "ORG_FORBIDDEN", "You do not have permission to perform this action.");
+
+  private final HttpStatus status;
+  private final String code;
+  private final String message;
+}

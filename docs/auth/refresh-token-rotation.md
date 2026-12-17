@@ -5,13 +5,13 @@
 - 前提: #56、#60、#62、#64
 - 計測日: 2026-12-14（ローカルGradle XML / JaCoCo XML）
 - 計測対象Commit: `ad20ff5baaec7126e369c8efd82aee1b3d121abb`
-- 状態: 内部基盤実装・ローカル検証済み。PR CIとは区別する。
+- 状態: Issue #67内部基盤の実装・ローカル検証記録。PR CIとは区別する。公開更新APIの最新仕様は [Issue #85](refresh-api.md) を参照する。
 
 ## 1. 目的・対象範囲
 
 LocalログインのRefresh Token管理をv1からv2へ切り替え、Token Family単位の原子的Rotation、Reuse Detection、失効を提供する。Token原文はRedis・MySQLに保存しない。既存ログインAPIのレスポンス・Cookie属性・CSRF・Rate Limiting・JWT認証・MySQLスキーマを変更しない。
 
-公開更新API、ログアウトAPI、全端末失効、Access Token Blacklist、Google OAuth2 / OIDC、Redis Cluster対応、Frontend連携、AWSデプロイは対象外である。会員状態・業務認可の検証は呼び出し側の責務であり、公開更新API実装時に改めて検証する。
+Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。全端末失効、Access Token Blacklist、Redis Cluster対応、Frontend連携、AWSデプロイは本Issueの対象外である。Googleログインは#100で既存Rotation基盤と統合済み。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
 
 ## 2. TokenとFamilyのポリシー
 
@@ -71,7 +71,7 @@ Lua Script（`backend/src/main/resources/redis/`）：
 | --- | --- | --- |
 | `issueRefreshToken(Long userId)` | IssuedRefreshToken | 新FamilyとTokenを発行し、保存成功後に原文を返す |
 | `verifyRefreshToken(String tokenValue)` | VerifiedRefreshToken | ACTIVE Family、現在Hash、ACTIVE Token、期限・TTLを検証 |
-| `rotateRefreshToken(String tokenValue)` | IssuedRefreshToken | 原子的Rotation成功後に新Tokenを返す |
+| `rotateRefreshToken(String tokenValue)` | RotatedRefreshToken | 原子的Rotation成功後に会員IDと新Tokenを返す（#85） |
 | `revokeRefreshToken(String tokenValue)` | boolean | 指定TokenのFamilyをREVOKEDへ変更。今回変更した場合true |
 
 初回発行はHash衝突時に同じFamily ID、Family ID衝突時に新しいUUIDを使用し、最大3回試行する。Rotationは候補Hash衝突のみ最大3回試行する。初回発行・Rotation後の時間条件をServiceでも確認する。
@@ -209,11 +209,11 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 
 ## 9. 制約事項・後続課題
 
-- 公開Refresh API（会員状態再確認、Access Token発行、Cookie更新、CSRF・Rate Limiting方針、失敗処理）とLogout APIは未実装。
+- 公開Refresh APIはIssue #85、Logout APIはIssue #92で実装済み。
 - Refresh Tokenの自動再送信・重複更新を避けるFrontend設計、公開APIの実環境検証が必要。
 - Strict Rotationでは正常な競合・応答消失でもFamilyが失効し得る。Grace Periodは導入しない。
 - Family期限まで履歴が残るため、更新頻度に応じたRedisメモリ容量、Eviction・永続化・障害復旧・本番運用を別途検討する。Redis Clusterは対象外。
-- Access Token即時失効、全端末失効、Google連携、テナント・店舗認可、安全な所有権回復は後続課題。
+- Access Token即時失効、全端末失効、Google手動連携、テナント・店舗認可、安全な所有権回復は後続課題。
 - 本番HTTPS、Cookie、Origin、ログおよび分散攻撃対策を別途確認する。
 
 ## 10. 関連資料
@@ -228,3 +228,32 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 - [README](../../README.md)
 
 <!-- issue67-docs:v1 -->
+
+## 11. Issue #85との連携
+
+`RotatedRefreshToken` は会員IDと新しい `IssuedRefreshToken` を保持する。`RefreshService` は原子的Rotation後に現在の会員状態を再確認し、Access Token発行とCookie更新を行う。失敗時のFamily失効補償・CSRF・IP制限・HTTP応答・最新計測は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。第8章のIssue #67計測値は履歴として保持する。
+
+<!-- issue85-docs:v1 -->
+
+## 12. Issue #92との連携
+
+LogoutServiceは既存の `revokeRefreshToken` を再利用する。
+
+ACTIVE Tokenに加えてUSED Tokenからも対象Familyを失効する。
+Token Recordの即時削除やFamilyの絶対期限延長は行わない。
+別のFamilyは同一会員の場合でも維持する。
+
+新しいToken用Redis KeyやLua Scriptは追加しない。
+Strict Rotation、Reuse DetectionおよびFail Closedを維持する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
+
+## Issue #100：GoogleセッションのRotation
+
+Googleログイン後のRefresh Tokenについて、同一Family・絶対有効期限の維持、旧TokenのUSED化、再利用によるFamily失効をGoogleLoginIntegrationTestで検証済み。Local・Googleの認証方式によりRotationポリシーを変えない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

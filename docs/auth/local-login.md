@@ -136,7 +136,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 4. `GET /api/auth/csrf` のCookieを保持し、JSONのtokenを `X-XSRF-TOKEN` に設定する。Cookie値を直接ヘッダーへ転記しない。
 5. メール認証済みのテスト会員で `POST /api/auth/login` を呼び出す。200、no-store、Set-Cookie属性、401・403・429を確認する。
 
-実Tokenは文書やログに記録しない。フロントエンドではAccess Tokenのメモリ保持を推奨し、Refresh TokenはHttpOnly Cookieに委ねる。公開更新APIが未実装のため自動更新はまだ提供しない。
+実Tokenは文書やログに記録しない。フロントエンドではAccess Tokenのメモリ保持を推奨し、Refresh TokenはHttpOnly Cookieに委ねる。Issue #85で公開更新APIを実装済み。Frontend自動更新の実装は後続課題。
 
 ## 7. テスト設計
 
@@ -227,7 +227,7 @@ N/Aは計測対象なし。JaCoCoはJavaバイトコードを対象とし、Redi
 
 ## 9. 制約事項・後続課題
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。公開更新API、ログアウト、Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Googleアカウント手動連携およびテナント・店舗単位の認可は本Issueの対象外。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -257,3 +257,31 @@ Dummy Hashと統一401は列挙・時間差への対策の一部であり、完�
 - [Refresh Token v2設計・実装ガイド](refresh-token-rotation.md)
 
 <!-- issue67-docs:v1 -->
+
+現在の公開更新APIの仕様・検証結果は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。
+
+<!-- issue85-docs:v1 -->
+
+## Issue #92との連携
+
+ログインによって作成された独立したFamilyを、
+`POST /api/auth/logout` により失効できる。
+
+LogoutはLocal Credentialや会員情報を変更しない。
+発行時と同じCookieのName・Path・Domainを使用して
+Max-Age=0の削除用Cookieを返す。
+
+他のログインFamilyおよび既発行Access Tokenを
+一括失効するものではない。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
+
+## Issue #100：共通セッション発行
+
+Localログインは従来のメール・パスワード認証を維持する。認証済み会員のAccess Token発行、Refresh Token発行、Cookie生成および失敗時のRefresh Token補償処理を `LoginSessionIssuer` に分離し、Googleログインと共通利用する。DBトランザクション外でセッションを発行する。Localログインの公開API契約は変更しない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
