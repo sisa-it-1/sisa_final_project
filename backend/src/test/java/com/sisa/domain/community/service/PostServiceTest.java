@@ -8,6 +8,7 @@ import com.sisa.domain.community.entity.Post;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.BoardRepository;
 import com.sisa.domain.organization.entity.Tenant;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.repository.UserRepository;
@@ -89,7 +90,7 @@ class PostServiceTest {
     Long older = createPost("古い投稿");
     Long newer = createPost("新しい投稿");
 
-    List<Post> posts = postService.list(tenantAId, boardAId, 0, 20).getContent();
+    List<Post> posts = postService.list(tenantAId, writerId, boardAId, 0, 20).getContent();
     assertThat(posts).hasSize(2);
     assertThat(posts.get(0).getId()).isEqualTo(newer);
     assertThat(posts.get(1).getId()).isEqualTo(older);
@@ -138,6 +139,36 @@ class PostServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
+  }
+
+  @Test
+  void memberReadsOthersPost() {
+    Long postId = createPost("会議のお知らせ");
+
+    Post found = postService.read(tenantAId, otherId, postId);
+
+    assertThat(found.getId()).isEqualTo(postId);
+  }
+
+  @Test
+  void rejectsReadByNonMember() {
+    Long postId = createPost("会議のお知らせ");
+    Long outsiderId = createUser("outsider@example.com");
+
+    assertThatThrownBy(() -> postService.read(tenantAId, outsiderId, postId))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+  }
+
+  @Test
+  void rejectsCreateByNonMember() {
+    Long outsiderId = createUser("outsider@example.com");
+
+    assertThatThrownBy(() -> postService.create(tenantAId, outsiderId, boardAId, "題名", "本文"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   // ===== 準備用の道具 =====

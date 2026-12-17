@@ -3,6 +3,7 @@ package com.sisa.domain.community.service;
 import com.sisa.domain.community.entity.Post;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.PostRepository;
+import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.LocalDateTime;
@@ -32,7 +33,7 @@ public class PostService {
   /** 投稿を作成する。作成者は利用者本人 */
   @Transactional
   public Post create(Long tenantId, Long userId, Long boardId, String title, String content) {
-    boardService.getBoard(tenantId, boardId);
+    boardService.getAccessibleBoard(tenantId, userId, boardId, BranchAction.WRITE_BOARD);
     try {
       return postRepository.save(Post.create(tenantId, boardId, userId, title, content));
     } catch (IllegalArgumentException e) {
@@ -40,19 +41,26 @@ public class PostService {
     }
   }
 
-  /** 削除されていない投稿を取得する */
+  /** 削除されていない投稿を取得する。権限は確認しないため、内部の処理だけで使う */
   public Post get(Long tenantId, Long postId) {
     return postRepository
         .findByTenantIdAndIdAndDeletedAtIsNull(tenantId, postId)
         .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
   }
 
+  /** 投稿を読む権限を確認してから取得する。画面から投稿を開くときに使う */
+  public Post read(Long tenantId, Long userId, Long postId) {
+    Post post = get(tenantId, postId);
+    boardService.getAccessibleBoard(tenantId, userId, post.getBoardId(), BranchAction.READ_BOARD);
+    return post;
+  }
+
   /** 掲示板の投稿一覧。新しい順 */
-  public Page<Post> list(Long tenantId, Long boardId, int page, int size) {
+  public Page<Post> list(Long tenantId, Long userId, Long boardId, int page, int size) {
     if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
       throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
     }
-    boardService.getBoard(tenantId, boardId);
+    boardService.getAccessibleBoard(tenantId, userId, boardId, BranchAction.READ_BOARD);
     PageRequest pageable =
         PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     return postRepository.findByTenantIdAndBoardIdAndDeletedAtIsNull(tenantId, boardId, pageable);
@@ -93,6 +101,7 @@ public class PostService {
     if (!post.getAuthorId().equals(userId)) {
       throw new BusinessException(CommunityErrorCode.FORBIDDEN);
     }
+    boardService.getAccessibleBoard(tenantId, userId, post.getBoardId(), BranchAction.WRITE_BOARD);
     if (!Objects.equals(post.getVersion(), version)) {
       throw new BusinessException(CommunityErrorCode.STATE_CONFLICT);
     }
