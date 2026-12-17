@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthRateLimitService;
@@ -26,7 +27,9 @@ import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import com.sisa.global.error.GlobalExceptionHandler;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,6 +46,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -51,8 +55,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = SecurityConfigTest.TestController.class)
@@ -86,7 +93,13 @@ class SecurityConfigTest {
   private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
 
   private static final VerifiedAccessToken VERIFIED_TOKEN =
-      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+      new VerifiedAccessToken(
+          USER_ID,
+          "test-token-id",
+          ISSUED_AT,
+          ISSUED_AT.plusSeconds(900),
+          new AccessTokenContext(
+              TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
   private static final AuthenticatedUser AUTHENTICATED_USER =
       new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
@@ -651,6 +664,151 @@ class SecurityConfigTest {
     verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "GET, /api/auth/me, 200, 200",
+    "GET, /api/tenants/me, 200, 200",
+    "POST, /api/tenants, 200, 403",
+    "POST, /api/invitations/accept, 200, 200",
+    "POST, /api/auth/tenant-context, 200, 200",
+    "DELETE, /api/auth/tenant-context, 200, 200",
+    "GET, /api/tenants/current, 403, 200",
+    "PATCH, /api/tenants/current, 403, 200",
+    "GET, /api/branches, 403, 200",
+    "POST, /api/tasks, 403, 200",
+    "GET, /api/reports, 403, 200",
+    "GET, /api/community/posts, 403, 200",
+    "POST, /api/invitations, 403, 200",
+    "GET, /api/future-resource, 403, 200",
+    "POST, /api/tenants/me, 403, 200",
+    "GET, /api/invitations/accept, 403, 200",
+    "POST, /api/invitations/accept/extra, 403, 200",
+    "POST, /api/auth/me, 403, 200",
+    "GET, /api/tenants/me/extra, 403, 200"
+  })
+  @DisplayName("HTTP Methodと認証Scopeに基づいてAPIアクセスを制御する")
+  void enforcesScopeAccessPolicy(String method, String path, int accountStatus, int tenantStatus)
+      throws Exception {
+
+    assertScopeRequest(method, path, TenantContext.account(), accountStatus);
+
+    assertScopeRequest(method, path, TenantContext.tenant(101L), tenantStatus);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "GET, /api/auth/me",
+    "GET, /api/tenants/me",
+    "POST, /api/tenants",
+    "POST, /api/invitations/accept",
+    "GET, /api/branches"
+  })
+  @DisplayName("Scope保護APIへの未認証アクセスは401を返す")
+  void rejectsAnonymousScopeProtectedRequests(String method, String path) throws Exception {
+
+    mockMvc
+        .perform(request(HttpMethod.valueOf(method), path).with(csrf().asHeader()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"))
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @WithMockUser(authorities = {"SCOPE_ACCOUNT", "SCOPE_TENANT", "ROLE_HQ_ADMIN"})
+  @DisplayName("認証済みPrincipalを持たない場合はAuthorityだけで許可しない")
+  void rejectsAuthorityOnlyAuthentication() throws Exception {
+
+    mockMvc
+        .perform(get("/api/auth/me"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    mockMvc
+        .perform(get("/api/branches"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @Test
+  @DisplayName("Scope認可Managerは不正な認証情報をFail Closedとする")
+  void scopeManagerFailsClosed() {
+
+    var manager = SecurityConfig.requireScopes(AuthScope.TENANT);
+
+    var unauthenticated =
+        UsernamePasswordAuthenticationToken.unauthenticated(AUTHENTICATED_USER, null);
+
+    var incorrectPrincipal =
+        UsernamePasswordAuthenticationToken.authenticated("unexpected-principal", null, List.of());
+
+    var account =
+        UsernamePasswordAuthenticationToken.authenticated(AUTHENTICATED_USER, null, List.of());
+
+    AuthenticatedUser tenantPrincipal =
+        new AuthenticatedUser(
+            USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE, TenantContext.tenant(101L));
+
+    var tenant =
+        UsernamePasswordAuthenticationToken.authenticated(tenantPrincipal, null, List.of());
+
+    assertThat(manager.authorize(() -> null, null).isGranted()).isFalse();
+
+    assertThat(manager.authorize(() -> unauthenticated, null).isGranted()).isFalse();
+
+    assertThat(manager.authorize(() -> incorrectPrincipal, null).isGranted()).isFalse();
+
+    assertThat(manager.authorize(() -> account, null).isGranted()).isFalse();
+
+    assertThat(manager.authorize(() -> tenant, null).isGranted()).isTrue();
+  }
+
+  private void assertScopeRequest(
+      String method, String path, TenantContext tenantContext, int expectedStatus)
+      throws Exception {
+
+    VerifiedAccessToken verified =
+        new VerifiedAccessToken(
+            USER_ID,
+            VERIFIED_TOKEN.tokenId(),
+            ISSUED_AT,
+            ISSUED_AT.plusSeconds(900),
+            new AccessTokenContext(tenantContext, VERIFIED_TOKEN.context().sessionId()));
+
+    when(jwtTokenProvider.verifyAccessToken(ACCESS_TOKEN)).thenReturn(verified);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(AUTHENTICATED_USER);
+
+    ResultActions result =
+        mockMvc
+            .perform(
+                request(HttpMethod.valueOf(method), path)
+                    .with(csrf().asHeader())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
+            .andExpect(status().is(expectedStatus));
+
+    if (expectedStatus == 200) {
+
+      String expectedTenantId =
+          tenantContext.tenantId() == null ? "" : tenantContext.tenantId().toString();
+
+      result
+          .andExpect(jsonPath("$.scope").value(tenantContext.scope().name()))
+          .andExpect(jsonPath("$.tenantId").value(expectedTenantId))
+          .andExpect(jsonPath("$.userId").value(USER_ID));
+
+    } else {
+
+      result
+          .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+          .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"))
+          .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+    }
+  }
+
   private void mockJwtAuthentication() {
 
     when(jwtTokenProvider.verifyAccessToken(ACCESS_TOKEN)).thenReturn(VERIFIED_TOKEN);
@@ -661,6 +819,33 @@ class SecurityConfigTest {
   @TestComponent
   @RestController
   static class TestController {
+
+    @RequestMapping(
+        path = {
+          "/api/auth/me",
+          "/api/auth/tenant-context",
+          "/api/tenants",
+          "/api/tenants/me",
+          "/api/tenants/me/extra",
+          "/api/tenants/current",
+          "/api/invitations",
+          "/api/invitations/accept",
+          "/api/invitations/accept/extra",
+          "/api/branches",
+          "/api/tasks",
+          "/api/reports",
+          "/api/community/posts",
+          "/api/future-resource"
+        },
+        method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PATCH, RequestMethod.DELETE})
+    public Map<String, Object> scopeProtectedEndpoint(
+        @AuthenticationPrincipal AuthenticatedUser principal) {
+
+      return Map.of(
+          "userId", principal.userId(),
+          "scope", principal.scope().name(),
+          "tenantId", principal.tenantId() == null ? "" : principal.tenantId().toString());
+    }
 
     @GetMapping("/actuator/health")
     public Map<String, String> health() {

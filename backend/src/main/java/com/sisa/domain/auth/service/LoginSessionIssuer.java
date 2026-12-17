@@ -2,10 +2,12 @@ package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.dto.response.LoginResponse;
 import com.sisa.domain.auth.dto.response.LoginUserResponse;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.IssuedAccessToken;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
@@ -53,16 +55,20 @@ public class LoginSessionIssuer {
 
     try {
 
-      IssuedAccessToken accessToken = jwtTokenProvider.issueAccessToken(user.userId());
-
       refreshToken = refreshTokenService.issueRefreshToken(user.userId());
+
+      AccessTokenContext context =
+          new AccessTokenContext(TenantContext.account(), refreshToken.familyId());
+
+      IssuedAccessToken accessToken = jwtTokenProvider.issueAccessToken(user.userId(), context);
 
       ResponseCookie refreshTokenCookie = refreshTokenCookieFactory.create(refreshToken);
 
       long expiresIn = remainingAccessTokenSeconds(accessToken);
 
       LoginResponse response =
-          new LoginResponse(accessToken.tokenValue(), TOKEN_TYPE, expiresIn, user);
+          new LoginResponse(
+              accessToken.tokenValue(), TOKEN_TYPE, expiresIn, user, context.tenantContext());
 
       return new LoginResult(response, refreshTokenCookie);
 

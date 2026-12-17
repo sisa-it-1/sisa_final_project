@@ -51,7 +51,7 @@ import org.springframework.test.web.servlet.MvcResult;
 class GoogleLoginDisabledIntegrationTest {
   private static final String IP = "192.0.2.152";
   private static final List<String> SESSION_PREFIXES =
-      List.of("auth:google:challenge:v1:", "auth:refresh-token:v2:", "auth:refresh-family:v2:");
+      List.of("auth:google:challenge:v1:", "auth:refresh-token:v3:", "auth:refresh-family:v3:");
 
   @Autowired private MockMvc mockMvc;
   @Autowired private StringRedisTemplate redisTemplate;
