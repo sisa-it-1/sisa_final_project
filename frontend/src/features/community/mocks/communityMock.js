@@ -221,3 +221,23 @@ export async function translateMockPost(postId, targetLanguage, mode) {
     translatedContent: `${mark} ${post.content}`,
   }
 }
+
+// コメントの翻訳（仮）。形は api-design の TRN-API-02 に合わせている
+// 確認用：内容に「[503]」があると、翻訳サービス障害と同じ 503 を返す
+export async function translateMockComment(commentId, targetLanguage, mode) {
+  await wait(mode)
+  const comment = comments.find(item => item.id === commentId)
+  if (!comment) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+  if (!languageMark[targetLanguage]) {
+    throw new ApiError("http", { status: 400, code: "TRN_LANGUAGE_UNSUPPORTED" })
+  }
+  if (comment.content.includes("[503]")) {
+    throw new ApiError("http", { status: 503, code: "TRN_PROVIDER_UNAVAILABLE" })
+  }
+  return {
+    commentId,
+    sourceVersion: comment.version,
+    targetLanguage,
+    translatedContent: `${languageMark[targetLanguage]} ${comment.content}`,
+  }
+}
