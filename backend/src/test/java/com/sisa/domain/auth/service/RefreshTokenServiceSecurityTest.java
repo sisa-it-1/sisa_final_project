@@ -13,11 +13,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
-import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
 import com.sisa.global.error.BusinessException;
 import java.time.Clock;
 import java.time.Duration;
@@ -76,7 +76,7 @@ class RefreshTokenServiceSecurityTest {
 
     RefreshTokenHasher hasher = mock(RefreshTokenHasher.class);
 
-    RefreshTokenV2Repository repository = mock(RefreshTokenV2Repository.class);
+    RefreshTokenV3Repository repository = mock(RefreshTokenV3Repository.class);
 
     RefreshTokenService service =
         new RefreshTokenService(PROPERTIES, generator, hasher, repository, CLOCK);
@@ -102,7 +102,7 @@ class RefreshTokenServiceSecurityTest {
             when(generator.generate()).thenReturn(TOKEN_VALUE);
 
             when(repository.saveInitial(
-                    any(RefreshTokenFamilyMetadata.class), any(RefreshTokenRecord.class)))
+                    any(RefreshTokenV3FamilyMetadata.class), any(RefreshTokenRecord.class)))
                 .thenThrow(failure);
 
             yield () -> service.issueRefreshToken(1L);
@@ -194,7 +194,7 @@ class RefreshTokenServiceSecurityTest {
 
     RefreshTokenHasher hasher = mock(RefreshTokenHasher.class);
 
-    RefreshTokenV2Repository repository = mock(RefreshTokenV2Repository.class);
+    RefreshTokenV3Repository repository = mock(RefreshTokenV3Repository.class);
 
     RefreshTokenService service =
         new RefreshTokenService(PROPERTIES, generator, hasher, repository, CLOCK);

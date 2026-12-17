@@ -19,10 +19,8 @@ import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
-import com.sisa.domain.auth.service.AuthRateLimitService;
-import com.sisa.domain.auth.service.AuthService;
-import com.sisa.domain.auth.service.AuthenticatedUserService;
-import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.*;
+import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
 import com.sisa.domain.auth.verification.VerificationDeliveryStatus;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
@@ -102,6 +100,12 @@ class AuthControllerTest {
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
 
   @MockitoBean private LoginService loginService;
+
+  @MockitoBean private RefreshService refreshService;
+
+  @MockitoBean private LogoutService logoutService;
+
+  @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @ParameterizedTest
   @EnumSource(VerificationDeliveryStatus.class)
