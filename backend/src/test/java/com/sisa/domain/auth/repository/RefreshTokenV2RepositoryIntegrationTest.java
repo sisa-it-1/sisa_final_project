@@ -100,14 +100,23 @@ class RefreshTokenV2RepositoryIntegrationTest {
   @DisplayName("TokenとFamilyを発行して同じ絶対有効期限を設定する")
   void issuesAndFindsToken() {
     issue();
+
     assertThat(repository.findActive(hash, start))
         .contains(new VerifiedRefreshToken(1L, id, start, end));
-    assertThat(template.getExpire(tokenKey, TimeUnit.MILLISECONDS))
-        .isPositive()
-        .isLessThanOrEqualTo(60000L);
-    assertThat(template.getExpire(familyKey, TimeUnit.MILLISECONDS))
-        .isPositive()
-        .isLessThanOrEqualTo(60000L);
+
+    assertThat(template.getExpire(tokenKey, TimeUnit.MILLISECONDS)).isPositive();
+
+    assertThat(template.getExpire(familyKey, TimeUnit.MILLISECONDS)).isPositive();
+
+    DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+
+    script.setScriptText("return redis.call('PEXPIRETIME', KEYS[1])");
+
+    script.setResultType(Long.class);
+
+    assertThat(template.execute(script, List.of(tokenKey))).isEqualTo(end.toEpochMilli());
+
+    assertThat(template.execute(script, List.of(familyKey))).isEqualTo(end.toEpochMilli());
   }
 
   @Test

@@ -68,6 +68,80 @@ class RefreshTokenCookieFactoryTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("設定に従った削除用Cookieを生成する")
+  void createsDeletionCookieWithExpectedAttributes(boolean secure) {
+
+    RefreshTokenCookieFactory factory = createFactory(secure);
+
+    ResponseCookie cookie = factory.createDeletionCookie();
+
+    assertThat(cookie.getName()).isEqualTo("refresh_token");
+
+    assertThat(cookie.getValue()).isEmpty();
+
+    assertThat(cookie.isHttpOnly()).isTrue();
+
+    assertThat(cookie.isSecure()).isEqualTo(secure);
+
+    assertThat(cookie.getSameSite()).isEqualTo("Lax");
+
+    assertThat(cookie.getPath()).isEqualTo("/api/auth");
+
+    assertThat(cookie.getDomain()).isNullOrEmpty();
+
+    assertThat(cookie.getMaxAge()).isEqualTo(Duration.ZERO);
+
+    assertThat(cookie.toString())
+        .startsWith("refresh_token=;")
+        .contains("HttpOnly", "SameSite=Lax", "Path=/api/auth", "Max-Age=0")
+        .doesNotContain("Domain=");
+
+    if (secure) {
+
+      assertThat(cookie.toString()).contains("; Secure");
+
+    } else {
+
+      assertThat(cookie.toString()).doesNotContain("; Secure");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("発行用Cookieと削除用Cookieの共通属性が一致する")
+  void usesConsistentAttributesForIssuedAndDeletionCookies(boolean secure) {
+
+    RefreshTokenCookieFactory factory = createFactory(secure);
+
+    IssuedRefreshToken issued = createIssuedToken(NOW, NOW.plus(Duration.ofDays(7)));
+
+    ResponseCookie issuedCookie = factory.create(issued);
+
+    ResponseCookie deletionCookie = factory.createDeletionCookie();
+
+    assertThat(deletionCookie.getName()).isEqualTo(issuedCookie.getName());
+
+    assertThat(deletionCookie.getPath()).isEqualTo(issuedCookie.getPath());
+
+    assertThat(deletionCookie.getDomain()).isEqualTo(issuedCookie.getDomain());
+
+    assertThat(deletionCookie.isHttpOnly()).isEqualTo(issuedCookie.isHttpOnly());
+
+    assertThat(deletionCookie.isSecure()).isEqualTo(issuedCookie.isSecure());
+
+    assertThat(deletionCookie.getSameSite()).isEqualTo(issuedCookie.getSameSite());
+
+    assertThat(issuedCookie.getValue()).isEqualTo(TOKEN_VALUE);
+
+    assertThat(issuedCookie.getMaxAge()).isEqualTo(Duration.ofDays(7));
+
+    assertThat(deletionCookie.getValue()).isEmpty();
+
+    assertThat(deletionCookie.getMaxAge()).isEqualTo(Duration.ZERO);
+  }
+
   @Test
   @DisplayName("Tokenの残存有効期間をMax-Ageに設定する")
   void usesRemainingTokenLifetime() {

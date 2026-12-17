@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useLocation } from "react-router"
 import { Dialog } from "radix-ui"
 import { Menu, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { LogoutButton } from "@/features/auth/components/LogoutButton"
 import { AppNavigation } from "./AppNavigation"
 
 // Keep this in sync with Tailwind's lg breakpoint.
@@ -12,6 +13,7 @@ const desktop = "(min-width: 64rem)"
 export function MobileNavigation({ navigation }) {
   const { t } = useTranslation()
   const { key } = useLocation()
+  const trigger = useRef(null)
   const [openedAt, setOpenedAt] = useState(null)
   const open = openedAt === key
 
@@ -30,6 +32,11 @@ export function MobileNavigation({ navigation }) {
   }, [open])
 
   function restoreFocus(event) {
+    // After logout the destination owns focus, including on a breakpoint change.
+    if (!trigger.current?.isConnected) {
+      event.preventDefault()
+      return
+    }
     if (window.matchMedia(desktop).matches) {
       event.preventDefault()
       document.getElementById("main-content")?.focus({ preventScroll: true })
@@ -39,7 +46,7 @@ export function MobileNavigation({ navigation }) {
   return (
     <Dialog.Root open={open} onOpenChange={next => setOpenedAt(next ? key : null)}>
       <Dialog.Trigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="size-11" aria-label={t("layout.openMenu")}>
+        <Button ref={trigger} type="button" variant="ghost" size="icon" className="size-11" aria-label={t("layout.openMenu")}>
           <Menu aria-hidden="true" className="size-5" />
         </Button>
       </Dialog.Trigger>
@@ -58,8 +65,11 @@ export function MobileNavigation({ navigation }) {
               </Button>
             </Dialog.Close>
           </div>
-          <div className="overflow-y-auto overscroll-contain p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
             <AppNavigation navigation={navigation} onSelect={() => setOpenedAt(null)} />
+          </div>
+          <div className="shrink-0 border-t p-4">
+            <LogoutButton />
           </div>
         </Dialog.Content>
       </Dialog.Portal>

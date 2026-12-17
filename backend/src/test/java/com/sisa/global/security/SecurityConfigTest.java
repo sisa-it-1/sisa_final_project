@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthRateLimitService;
@@ -27,10 +28,12 @@ import com.sisa.global.error.CommonErrorCode;
 import com.sisa.global.error.GlobalExceptionHandler;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -85,7 +88,13 @@ class SecurityConfigTest {
   private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
 
   private static final VerifiedAccessToken VERIFIED_TOKEN =
-      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+      new VerifiedAccessToken(
+          USER_ID,
+          "test-token-id",
+          ISSUED_AT,
+          ISSUED_AT.plusSeconds(900),
+          new AccessTokenContext(
+              TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
   private static final AuthenticatedUser AUTHENTICATED_USER =
       new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
@@ -257,13 +266,12 @@ class SecurityConfigTest {
   }
 
   @Test
-  @DisplayName("ログインAPIの公開後も更新APIには認証が必要である")
-  void doesNotExposeOtherAuthenticationEndpoints() throws Exception {
+  @DisplayName("未認証ユーザーは有効なCSRFトークンで更新APIにアクセスできる")
+  void permitsRefreshWithoutAccessToken() throws Exception {
 
-    mockMvc
-        .perform(post("/api/auth/refresh").with(csrf().asHeader()))
-        .andExpect(status().isUnauthorized())
-        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
+    mockMvc.perform(post("/api/auth/refresh").with(csrf().asHeader())).andExpect(status().isOk());
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
   }
 
   @Test
@@ -464,7 +472,11 @@ class SecurityConfigTest {
     "POST, /api/auth/signup",
     "POST, /api/auth/verify-email",
     "POST, /api/auth/resend-verification-code",
-    "POST, /api/auth/login"
+    "POST, /api/auth/login",
+    "POST, /api/auth/google/challenge",
+    "POST, /api/auth/google/login",
+    "POST, /api/auth/refresh",
+    "POST, /api/auth/logout"
   })
   @DisplayName("公開APIでは不正なJWTが付与されてもJWT認証を実行しない")
   void skipsJwtAuthenticationOnPublicEndpoints(String method, String path) throws Exception {
@@ -486,7 +498,11 @@ class SecurityConfigTest {
     "GET, /api/auth/signup",
     "GET, /api/auth/verify-email",
     "GET, /api/auth/resend-verification-code",
-    "GET, /api/auth/login"
+    "GET, /api/auth/login",
+    "GET, /api/auth/google/challenge",
+    "GET, /api/auth/google/login",
+    "GET, /api/auth/refresh",
+    "GET, /api/auth/logout"
   })
   @DisplayName("公開対象外のHTTP MethodにはJWT認証を適用する")
   void rejectsInvalidJwtOnNonPublicHttpMethods(String method, String path) throws Exception {
@@ -510,6 +526,58 @@ class SecurityConfigTest {
         .perform(post(PROTECTED_URL).header(HttpHeaders.AUTHORIZATION, "Bearer " + ACCESS_TOKEN))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("未認証ユーザーは有効なCSRFトークンでGoogle認証APIにアクセスできる")
+  void allowsUnauthenticatedGoogleAuthenticationWithCsrf(String path) throws Exception {
+
+    mockMvc
+        .perform(post(path).with(csrf().asHeader()))
+        .andExpect(status().isOk())
+        .andExpect(content().string("OK"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("CSRFトークンがないGoogle認証リクエストを拒否する")
+  void rejectsGoogleAuthenticationWithoutCsrf(String path) throws Exception {
+
+    mockMvc
+        .perform(post(path))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("不正なCSRFトークンによるGoogle認証リクエストを拒否する")
+  void rejectsGoogleAuthenticationWithInvalidCsrf(String path) throws Exception {
+
+    mockMvc
+        .perform(post(path).with(csrf().asHeader().useInvalidToken()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("GETメソッドによるGoogle認証APIへの未認証アクセスを拒否する")
+  void rejectsGetGoogleAuthenticationWithoutAuthentication(String path) throws Exception {
+
+    mockMvc
+        .perform(get(path))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("SECURITY_UNAUTHORIZED"));
 
     verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
   }
@@ -657,6 +725,24 @@ class SecurityConfigTest {
 
     @PostMapping({"/api/auth/signup", "/api/auth/verify-email"})
     public String publicAuthenticationEndpoint() {
+
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/refresh")
+    public String refresh() {
+
+      return "OK";
+    }
+
+    @PostMapping("/api/auth/logout")
+    public String logout() {
+
+      return "OK";
+    }
+
+    @PostMapping({"/api/auth/google/challenge", "/api/auth/google/login"})
+    public String googleAuthentication() {
 
       return "OK";
     }

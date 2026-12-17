@@ -25,6 +25,7 @@ const codeKeys = {
   AUTH_REFRESH_TOKEN_OPERATION_FAILED: "errors.auth.refreshTokenOperationFailed",
   AUTH_LOGIN_FAILED: "errors.auth.loginFailed",
   AUTH_LOGIN_OPERATION_FAILED: "errors.auth.loginOperationFailed",
+  AUTH_LOGOUT_OPERATION_FAILED: "errors.auth.logoutOperationFailed",
   MAIL_SEND_FAILED: "errors.mail.sendFailed",
 }
 

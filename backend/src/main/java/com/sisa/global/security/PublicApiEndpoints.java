@@ -16,7 +16,13 @@ final class PublicApiEndpoints {
               .matcher(HttpMethod.POST, "/api/auth/verify-email"),
           PathPatternRequestMatcher.withDefaults()
               .matcher(HttpMethod.POST, "/api/auth/resend-verification-code"),
-          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"));
+          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"),
+          PathPatternRequestMatcher.withDefaults()
+              .matcher(HttpMethod.POST, "/api/auth/google/challenge"),
+          PathPatternRequestMatcher.withDefaults()
+              .matcher(HttpMethod.POST, "/api/auth/google/login"),
+          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh"),
+          PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/logout"));
 
   private PublicApiEndpoints() {}
 }
