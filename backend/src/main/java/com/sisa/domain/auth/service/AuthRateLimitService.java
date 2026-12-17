@@ -2,6 +2,7 @@ package com.sisa.domain.auth.service;
 
 import com.sisa.domain.auth.config.AuthRateLimitProperties;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.EndpointPolicy;
+import com.sisa.domain.auth.config.AuthRateLimitProperties.IpOnlyEndpointPolicy;
 import com.sisa.domain.auth.config.AuthRateLimitProperties.LimitPolicy;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.error.AuthRateLimitExceededException;
@@ -82,23 +83,14 @@ public class AuthRateLimitService {
 
       case LOGIN -> resolveEndpointScope(properties.login(), scope);
 
-      case REFRESH -> {
-        if (scope != RateLimitScope.IP) {
+      case GOOGLE_CHALLENGE ->
+          resolveIpOnlyEndpointScope(properties.googleChallenge(), scope, endpoint);
 
-          throw new IllegalArgumentException("Refresh endpoint supports IP rate limiting only.");
-        }
+      case GOOGLE_LOGIN -> resolveIpOnlyEndpointScope(properties.googleLogin(), scope, endpoint);
 
-        yield properties.refresh().ip();
-      }
+      case REFRESH -> resolveIpOnlyEndpointScope(properties.refresh(), scope, endpoint);
 
-      case LOGOUT -> {
-        if (scope != RateLimitScope.IP) {
-
-          throw new IllegalArgumentException("Logout endpoint supports IP rate limiting only.");
-        }
-
-        yield properties.logout().ip();
-      }
+      case LOGOUT -> resolveIpOnlyEndpointScope(properties.logout(), scope, endpoint);
     };
   }
 
@@ -109,6 +101,27 @@ public class AuthRateLimitService {
 
       case EMAIL -> policy.email();
     };
+  }
+
+  private static LimitPolicy resolveIpOnlyEndpointScope(
+      IpOnlyEndpointPolicy policy, RateLimitScope scope, AuthRateLimitEndpoint endpoint) {
+
+    if (scope != RateLimitScope.IP) {
+
+      String endpointName =
+          switch (endpoint) {
+            case GOOGLE_CHALLENGE -> "Google Challenge";
+            case GOOGLE_LOGIN -> "Google Login";
+            case REFRESH -> "Refresh";
+            case LOGOUT -> "Logout";
+            default -> endpoint.getKey();
+          };
+
+      throw new IllegalArgumentException(
+          endpointName + " endpoint supports IP rate limiting only.");
+    }
+
+    return policy.ip();
   }
 
   private RateLimitResult consume(

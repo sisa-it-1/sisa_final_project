@@ -1,6 +1,9 @@
 package com.sisa.domain.auth.config;
 
+import com.nimbusds.jose.JWSObject;
 import com.sisa.domain.auth.jwt.AccessTokenClaimsValidator;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
+import java.text.ParseException;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.Map;
@@ -13,6 +16,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -76,6 +80,21 @@ public class JwtConfig {
           return defaultConverter.convert(claims);
         });
 
-    return decoder;
+    return tokenValue -> {
+      Jwt jwt = decoder.decode(tokenValue);
+
+      // Claim変換時のnull除去などによる検証漏れを防ぐため、
+      // 署名検証済みJWTの元のPayloadも確認する。
+      try {
+
+        AccessTokenContext.fromClaims(JWSObject.parse(tokenValue).getPayload().toJSONObject());
+
+      } catch (ParseException | IllegalArgumentException exception) {
+
+        throw new BadJwtException("Invalid access token context.");
+      }
+
+      return jwt;
+    };
   }
 }

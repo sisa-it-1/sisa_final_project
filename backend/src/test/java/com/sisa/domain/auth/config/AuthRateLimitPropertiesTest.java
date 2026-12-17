@@ -38,6 +38,12 @@ class AuthRateLimitPropertiesTest {
       new EndpointPolicy(
           new LimitPolicy(30, Duration.ofMinutes(1)), new LimitPolicy(5, Duration.ofMinutes(5)));
 
+  private static final IpOnlyEndpointPolicy GOOGLE_CHALLENGE_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(30, Duration.ofMinutes(1)));
+
+  private static final IpOnlyEndpointPolicy GOOGLE_LOGIN_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(30, Duration.ofMinutes(1)));
+
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
@@ -85,6 +91,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -151,11 +159,20 @@ class AuthRateLimitPropertiesTest {
   void rejectsMissingEndpointPolicies() {
 
     AuthRateLimitProperties properties =
-        new AuthRateLimitProperties(SECRET, List.of(), null, null, null, null, null, null);
+        new AuthRateLimitProperties(
+            SECRET, List.of(), null, null, null, null, null, null, null, null);
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
-        .contains("signup", "verifyEmail", "resendVerificationCode", "login", "refresh", "logout");
+        .contains(
+            "signup",
+            "verifyEmail",
+            "resendVerificationCode",
+            "login",
+            "googleChallenge",
+            "googleLogin",
+            "refresh",
+            "logout");
   }
 
   @Test
@@ -184,6 +201,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -204,6 +223,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -224,6 +245,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -244,6 +267,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -275,6 +300,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -298,6 +325,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -316,6 +345,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -350,6 +381,8 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             invalidLoginPolicy,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             LOGOUT_POLICY);
 
@@ -421,12 +454,66 @@ class AuthRateLimitPropertiesTest {
             ENDPOINT_POLICY,
             ENDPOINT_POLICY,
             LOGIN_POLICY,
+            GOOGLE_CHALLENGE_POLICY,
+            GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
             new IpOnlyEndpointPolicy(new LimitPolicy(0, Duration.ZERO)));
 
     assertThat(validator.validate(properties))
         .extracting(violation -> violation.getPropertyPath().toString())
         .contains("logout.ip.maxRequests", "logout.ip.windowValid");
+  }
+
+  @Test
+  @DisplayName("正常なGoogle認証IP制限設定を許可する")
+  void acceptsGoogleIpPolicies() {
+    AuthRateLimitProperties properties = createProperties();
+
+    assertThat(validator.validate(properties)).isEmpty();
+    assertThat(properties.googleChallenge().ip().maxRequests()).isEqualTo(30);
+    assertThat(properties.googleChallenge().ip().window()).isEqualTo(Duration.ofMinutes(1));
+    assertThat(properties.googleLogin().ip().maxRequests()).isEqualTo(30);
+    assertThat(properties.googleLogin().ip().window()).isEqualTo(Duration.ofMinutes(1));
+    assertThat(properties.toString())
+        .contains("googleChallenge=", "googleLogin=", "hmacSecret=REDACTED")
+        .doesNotContain(SECRET);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"googleChallenge", "googleLogin"})
+  @DisplayName("Google認証の必須IP制限設定の欠落を拒否する")
+  void rejectsMissingGoogleIpPolicy(String field) {
+    AuthRateLimitProperties properties = googlePolicies(field, new IpOnlyEndpointPolicy(null));
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .containsExactly(field + ".ip");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"googleChallenge", "googleLogin"})
+  @DisplayName("Google認証IP制限の不正な回数と期間を拒否する")
+  void rejectsInvalidGoogleIpPolicy(String field) {
+    AuthRateLimitProperties properties =
+        googlePolicies(field, new IpOnlyEndpointPolicy(new LimitPolicy(0, Duration.ZERO)));
+
+    assertThat(validator.validate(properties))
+        .extracting(violation -> violation.getPropertyPath().toString())
+        .containsExactlyInAnyOrder(field + ".ip.maxRequests", field + ".ip.windowValid");
+  }
+
+  private static AuthRateLimitProperties googlePolicies(String field, IpOnlyEndpointPolicy policy) {
+    return new AuthRateLimitProperties(
+        SECRET,
+        List.of(),
+        ENDPOINT_POLICY,
+        ENDPOINT_POLICY,
+        ENDPOINT_POLICY,
+        LOGIN_POLICY,
+        "googleChallenge".equals(field) ? policy : GOOGLE_CHALLENGE_POLICY,
+        "googleLogin".equals(field) ? policy : GOOGLE_LOGIN_POLICY,
+        REFRESH_POLICY,
+        LOGOUT_POLICY);
   }
 
   private static AuthRateLimitProperties createProperties() {
@@ -438,6 +525,8 @@ class AuthRateLimitPropertiesTest {
         ENDPOINT_POLICY,
         ENDPOINT_POLICY,
         LOGIN_POLICY,
+        GOOGLE_CHALLENGE_POLICY,
+        GOOGLE_LOGIN_POLICY,
         REFRESH_POLICY,
         LOGOUT_POLICY);
   }
