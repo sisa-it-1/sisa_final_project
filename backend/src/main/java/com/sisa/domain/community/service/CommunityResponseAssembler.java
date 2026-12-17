@@ -1,12 +1,17 @@
 package com.sisa.domain.community.service;
 
 import com.sisa.domain.community.dto.response.AuthorResponse;
+import com.sisa.domain.community.dto.response.BoardResponse;
 import com.sisa.domain.community.dto.response.CommentResponse;
 import com.sisa.domain.community.dto.response.PageResponse;
 import com.sisa.domain.community.dto.response.PostResponse;
 import com.sisa.domain.community.dto.response.PostSummaryResponse;
+import com.sisa.domain.community.entity.Board;
+import com.sisa.domain.community.entity.BoardScope;
 import com.sisa.domain.community.entity.Comment;
 import com.sisa.domain.community.entity.Post;
+import com.sisa.domain.organization.entity.Branch;
+import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.repository.UserRepository;
 import java.util.Collection;
@@ -30,6 +35,19 @@ public class CommunityResponseAssembler {
 
   private final UserRepository userRepository;
   private final CommentService commentService;
+  private final BranchRepository branchRepository;
+
+  /** 掲示板の応答。店舗掲示板には現在の店舗名を付ける */
+  public BoardResponse toBoardResponse(Board board) {
+    String branchName =
+        board.getScope() == BoardScope.BRANCH
+            ? branchRepository
+                .findByTenantIdAndId(board.getTenantId(), board.getBranchId())
+                .map(Branch::getName)
+                .orElse(null)
+            : null;
+    return BoardResponse.from(board, branchName);
+  }
 
   /** 投稿の詳細・作成・修正の応答 */
   public PostResponse toPostResponse(Post post) {
