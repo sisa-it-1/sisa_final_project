@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sisa.domain.auth.config.AuthRateLimitConfig;
 import com.sisa.domain.auth.error.AuthErrorCode;
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.service.AuthRateLimitService;
@@ -27,6 +28,7 @@ import com.sisa.global.error.CommonErrorCode;
 import com.sisa.global.error.GlobalExceptionHandler;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,7 +88,13 @@ class SecurityConfigTest {
   private static final Instant ISSUED_AT = Instant.parse("2026-12-13T10:00:00Z");
 
   private static final VerifiedAccessToken VERIFIED_TOKEN =
-      new VerifiedAccessToken(USER_ID, "test-token-id", ISSUED_AT, ISSUED_AT.plusSeconds(900));
+      new VerifiedAccessToken(
+          USER_ID,
+          "test-token-id",
+          ISSUED_AT,
+          ISSUED_AT.plusSeconds(900),
+          new AccessTokenContext(
+              TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
   private static final AuthenticatedUser AUTHENTICATED_USER =
       new AuthenticatedUser(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);

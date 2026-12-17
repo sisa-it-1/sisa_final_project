@@ -18,6 +18,7 @@ import com.sisa.domain.auth.repository.LocalCredentialRepository;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.domain.user.repository.UserRepository;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
@@ -77,8 +78,8 @@ class GoogleLoginIntegrationTest {
   private static final String CHALLENGE_COOKIE = "google_auth_challenge";
   private static final String REFRESH_COOKIE = "refresh_token";
   private static final String CHALLENGE_PREFIX = "auth:google:challenge:v1:";
-  private static final String REFRESH_PREFIX = "auth:refresh-token:v2:";
-  private static final String FAMILY_PREFIX = "auth:refresh-family:v2:";
+  private static final String REFRESH_PREFIX = "auth:refresh-token:v3:";
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v3:";
   private static final String RATE_PREFIX = "auth:rate-limit:";
   private static final List<String> PREFIXES =
       List.of(CHALLENGE_PREFIX, REFRESH_PREFIX, FAMILY_PREFIX, RATE_PREFIX);
@@ -613,6 +614,16 @@ class GoogleLoginIntegrationTest {
 
     String accessToken = JsonPath.read(json, "$.accessToken");
 
+    assertThat((String) JsonPath.read(json, "$.scope")).isEqualTo("ACCOUNT");
+
+    java.util.Map<String, Object> responseBody = JsonPath.read(json, "$");
+
+    assertThat(responseBody)
+        .containsKey("tenantId")
+        .doesNotContainKeys("tenantContext", "sid", "sessionId", "familyId");
+
+    assertThat(responseBody.get("tenantId")).isNull();
+
     Number expiresIn = JsonPath.read(json, "$.expiresIn");
 
     String refreshHeader = cookieHeader(result, REFRESH_COOKIE);
@@ -735,6 +746,16 @@ class GoogleLoginIntegrationTest {
             .andReturn();
     String json = result.getResponse().getContentAsString();
     String access = JsonPath.read(json, "$.accessToken");
+
+    assertThat((String) JsonPath.read(json, "$.scope")).isEqualTo("ACCOUNT");
+
+    java.util.Map<String, Object> responseBody = JsonPath.read(json, "$");
+
+    assertThat(responseBody)
+        .containsKey("tenantId")
+        .doesNotContainKeys("tenantContext", "sid", "sessionId", "familyId");
+
+    assertThat(responseBody.get("tenantId")).isNull();
     Number id = JsonPath.read(json, "$.user.userId");
     Number expires = JsonPath.read(json, "$.expiresIn");
     String refreshHeader = cookieHeader(result, REFRESH_COOKIE);
@@ -756,6 +777,12 @@ class GoogleLoginIntegrationTest {
     var refresh = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
     assertThat(access.userId()).isEqualTo(tokens.userId());
     assertThat(refresh.userId()).isEqualTo(tokens.userId());
+
+    assertThat(access.context().sessionId()).isEqualTo(refresh.familyId());
+
+    assertThat(access.context().tenantContext())
+        .isEqualTo(TenantContext.account())
+        .isEqualTo(refresh.tenantContext());
     assertThat(Duration.between(access.issuedAt(), access.expiresAt()).toSeconds()).isEqualTo(900);
     assertThat(Duration.between(refresh.issuedAt(), refresh.expiresAt()).toSeconds())
         .isEqualTo(604800);

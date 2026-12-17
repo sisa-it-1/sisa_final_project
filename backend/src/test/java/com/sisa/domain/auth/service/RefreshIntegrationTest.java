@@ -21,12 +21,13 @@ import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
@@ -104,9 +105,9 @@ class RefreshIntegrationTest {
 
   private static final String IP_B = "192.0.2.152";
 
-  private static final String TOKEN_PREFIX = "auth:refresh-token:v2:";
+  private static final String TOKEN_PREFIX = "auth:refresh-token:v3:";
 
-  private static final String FAMILY_PREFIX = "auth:refresh-family:v2:";
+  private static final String FAMILY_PREFIX = "auth:refresh-family:v3:";
 
   private static final String RATE_LIMIT_PREFIX = "auth:rate-limit:";
 
@@ -147,7 +148,7 @@ class RefreshIntegrationTest {
 
   @Autowired private PlatformTransactionManager transactionManager;
 
-  @MockitoSpyBean private RefreshTokenV2Repository refreshTokenRepository;
+  @MockitoSpyBean private RefreshTokenV3Repository refreshTokenRepository;
 
   @MockitoSpyBean private RefreshTokenCookieFactory refreshTokenCookieFactory;
 
@@ -201,11 +202,12 @@ class RefreshIntegrationTest {
 
     SessionTokens initial = login(user, IP_A);
 
-    VerifiedRefreshToken original = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 original =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
     SessionTokens first = refresh(user, initial.refreshToken(), IP_A);
 
-    VerifiedRefreshToken firstMetadata =
+    VerifiedRefreshTokenV3 firstMetadata =
         refreshTokenService.verifyRefreshToken(first.refreshToken());
 
     assertRotation(initial, first, original, firstMetadata);
@@ -214,7 +216,7 @@ class RefreshIntegrationTest {
 
     SessionTokens second = refresh(user, first.refreshToken(), IP_A);
 
-    VerifiedRefreshToken secondMetadata =
+    VerifiedRefreshTokenV3 secondMetadata =
         refreshTokenService.verifyRefreshToken(second.refreshToken());
 
     assertRotation(first, second, firstMetadata, secondMetadata);
@@ -254,9 +256,10 @@ class RefreshIntegrationTest {
 
     SessionTokens independent = login(user, IP_B);
 
-    VerifiedRefreshToken original = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 original =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
-    VerifiedRefreshToken independentMetadata =
+    VerifiedRefreshTokenV3 independentMetadata =
         refreshTokenService.verifyRefreshToken(independent.refreshToken());
 
     SessionTokens rotated = refresh(user, initial.refreshToken(), IP_A);
@@ -291,7 +294,7 @@ class RefreshIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     assertThat(jdbcTemplate.update("UPDATE users SET status = 'SUSPENDED' WHERE id = ?", user.id()))
         .isEqualTo(1);
@@ -318,7 +321,7 @@ class RefreshIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     String key = tokenKey(tokens.refreshToken());
 
@@ -348,7 +351,8 @@ class RefreshIntegrationTest {
 
     SessionTokens initial = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 metadata =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
     CsrfPair firstCsrf = issueCsrf();
 
@@ -441,7 +445,7 @@ class RefreshIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     String key = tokenKey(tokens.refreshToken());
 
@@ -480,7 +484,8 @@ class RefreshIntegrationTest {
 
     SessionTokens initial = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 metadata =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
     String invalidToken = refreshTokenGenerator.generate();
 
@@ -535,7 +540,8 @@ class RefreshIntegrationTest {
 
     SessionTokens initial = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(initial.refreshToken());
+    VerifiedRefreshTokenV3 metadata =
+        refreshTokenService.verifyRefreshToken(initial.refreshToken());
 
     String sensitiveMarker = "SENSITIVE-REFRESH-TEST-DETAIL";
 
@@ -568,7 +574,7 @@ class RefreshIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
 
@@ -591,7 +597,7 @@ class RefreshIntegrationTest {
 
     SessionTokens tokens = login(user, IP_A);
 
-    VerifiedRefreshToken metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(tokens.refreshToken());
 
     doThrow(new RedisConnectionFailureException("Test Redis failure"))
         .when(refreshTokenRepository)
@@ -760,6 +766,16 @@ class RefreshIntegrationTest {
 
     String accessToken = JsonPath.read(body, "$.accessToken");
 
+    assertThat((String) JsonPath.read(body, "$.scope")).isEqualTo("ACCOUNT");
+
+    java.util.Map<String, Object> responseBody = JsonPath.read(body, "$");
+
+    assertThat(responseBody)
+        .containsKey("tenantId")
+        .doesNotContainKeys("tenantContext", "sid", "sessionId", "familyId");
+
+    assertThat(responseBody.get("tenantId")).isNull();
+
     Number expiresIn = JsonPath.read(body, "$.expiresIn");
 
     List<String> cookieHeaders =
@@ -799,8 +815,8 @@ class RefreshIntegrationTest {
   private void assertRotation(
       SessionTokens previous,
       SessionTokens current,
-      VerifiedRefreshToken oldMetadata,
-      VerifiedRefreshToken newMetadata) {
+      VerifiedRefreshTokenV3 oldMetadata,
+      VerifiedRefreshTokenV3 newMetadata) {
 
     assertThat(current.refreshToken().equals(previous.refreshToken())).isFalse();
 
@@ -815,6 +831,15 @@ class RefreshIntegrationTest {
     assertThat(newMetadata.userId()).isEqualTo(oldMetadata.userId());
 
     assertThat(newMetadata.familyId()).isEqualTo(oldMetadata.familyId());
+
+    assertThat(oldAccess.context().sessionId()).isEqualTo(oldMetadata.familyId());
+
+    assertThat(newAccess.context().sessionId()).isEqualTo(newMetadata.familyId());
+
+    assertThat(newAccess.context().tenantContext())
+        .isEqualTo(oldAccess.context().tenantContext())
+        .isEqualTo(newMetadata.tenantContext())
+        .isEqualTo(TenantContext.account());
 
     assertThat(newMetadata.expiresAt()).isEqualTo(oldMetadata.expiresAt());
 
