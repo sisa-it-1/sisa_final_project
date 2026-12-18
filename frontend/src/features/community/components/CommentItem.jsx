@@ -25,6 +25,9 @@ export function CommentItem({ comment, postId }) {
   const { t } = useTranslation()
   const { user } = useAuth()
   const [editing, setEditing] = useState(false)
+  // 編集を始めたときの version。編集中に一覧が再取得されても変えない
+  const [editVersion, setEditVersion] = useState(comment.version)
+  const [conflict, setConflict] = useState(false)
   const updateComment = useUpdateComment(postId)
   const deleteComment = useDeleteComment(postId)
   const mine = String(user?.userId) === comment.author.id
@@ -34,6 +37,8 @@ export function CommentItem({ comment, postId }) {
 
   function startEdit() {
     reset({ content: comment.content })
+    setEditVersion(comment.version)
+    setConflict(false)
     setEditing(true)
   }
 
@@ -42,10 +47,11 @@ export function CommentItem({ comment, postId }) {
       await updateComment.mutateAsync({
         commentId: comment.id,
         content: values.content,
-        version: comment.version,
+        version: editVersion,
       })
       setEditing(false)
     } catch (error) {
+      if (error?.code === "COM_STATE_CONFLICT") setConflict(true)
       setCommunityServerErrors(error, setError, { content: "content" }, t)
     }
   }
@@ -86,6 +92,13 @@ export function CommentItem({ comment, postId }) {
           {errors.root?.server?.message && (
             <p role="alert" className="text-sm text-destructive">{errors.root.server.message}</p>
           )}
+          {conflict && (
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={startEdit}>
+                {t("community.comments.loadLatest")}
+              </Button>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => setEditing(false)}>
               {t("community.comments.cancel")}
@@ -98,7 +111,7 @@ export function CommentItem({ comment, postId }) {
       ) : (
         <>
           <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{comment.content}</p>
-          <CommentTranslation key={comment.version} commentId={comment.id} />
+          <CommentTranslation key={comment.version} commentId={comment.id} sourceVersion={comment.version} />
         </>
       )}
     </li>
