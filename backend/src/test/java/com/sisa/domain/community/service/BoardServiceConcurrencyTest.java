@@ -1,22 +1,20 @@
 package com.sisa.domain.community.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.sisa.domain.community.entity.Board;
-import com.sisa.domain.community.entity.BoardScope;
-import com.sisa.domain.community.error.CommunityErrorCode;
-import com.sisa.domain.community.repository.BoardRepository;
 import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
-import com.sisa.global.error.BusinessException;
 import com.sisa.support.container.TestcontainersConfiguration;
-import jakarta.transaction.Transactional;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,104 +22,83 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
-/** BoardService の初期化・取得を実際の MySQL で確認するテスト。 */
+/** 同じ会社・店舗の掲示板の作成が同時に呼ばれても、1件だけ作られて例外にならないことを確認する。 */
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
-@Transactional
-class BoardServiceTest {
+class BoardServiceConcurrencyTest {
+
+  private static final int THREADS = 2;
 
   @Autowired private BoardService boardService;
-  @Autowired private BoardRepository boardRepository;
   @Autowired private TenantRepository tenantRepository;
   @Autowired private BranchRepository branchRepository;
   @Autowired private JdbcTemplate jdbcTemplate;
 
-  private Long tenantAId;
-  private Long tenantBId;
-  private Long branchId;
+  @Test
+  void createsOnlyOneTenantBoardForConcurrentRequests() throws Exception {
+    Long tenantId =
+        tenantRepository.saveAndFlush(Tenant.create("Concurrent " + UUID.randomUUID())).getId();
 
-  /** 準備物: A社と B社、A社の新宿店 */
-  @BeforeEach
-  void setUp() {
-    tenantAId = tenantRepository.saveAndFlush(Tenant.create("A社")).getId();
-    tenantBId = tenantRepository.saveAndFlush(Tenant.create("B社")).getId();
-    branchId = branchRepository.saveAndFlush(Branch.create(tenantAId, "新宿店", null)).getId();
+    try {
+      runConcurrently(() -> boardService.ensureTenantBoard(tenantId));
+
+      assertThat(countBoards(tenantId)).isEqualTo(1L);
+    } finally {
+      deleteTenant(tenantId);
+    }
   }
 
   @Test
-  void ensuresTenantBoardOnlyOnce() {
-    boardService.ensureTenantBoard(tenantAId);
-    boardService.ensureTenantBoard(tenantAId);
+  void createsOnlyOneBranchBoardForConcurrentRequests() throws Exception {
+    Long tenantId =
+        tenantRepository.saveAndFlush(Tenant.create("Concurrent " + UUID.randomUUID())).getId();
+    Long branchId = branchRepository.saveAndFlush(Branch.create(tenantId, "新宿店", null)).getId();
 
-    assertThat(boardRepository.count()).isEqualTo(1L);
-    Board board =
-        boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow();
-    assertThat(board.getName()).isEqualTo("全社掲示板");
+    try {
+      runConcurrently(() -> boardService.ensureBranchBoard(tenantId, branchId));
+
+      assertThat(countBoards(tenantId)).isEqualTo(1L);
+    } finally {
+      deleteTenant(tenantId);
+    }
   }
 
-  @Test
-  void ensuresBranchBoardOnlyOnceWithBranchName() {
-    boardService.ensureBranchBoard(tenantAId, branchId);
-    boardService.ensureBranchBoard(tenantAId, branchId);
+  /** すべてのスレッドの準備ができてから同時に始め、すべて例外なく終わることを確かめる */
+  private void runConcurrently(Runnable task) throws Exception {
+    CountDownLatch ready = new CountDownLatch(THREADS);
+    CountDownLatch start = new CountDownLatch(1);
+    List<Future<?>> results = new ArrayList<>();
 
-    assertThat(boardRepository.count()).isEqualTo(1L);
-    Board board = boardRepository.findByTenantIdAndBranchId(tenantAId, branchId).orElseThrow();
-    assertThat(board.getScope()).isEqualTo(BoardScope.BRANCH);
-    assertThat(board.getName()).isEqualTo("新宿店");
+    try (ExecutorService executor = Executors.newFixedThreadPool(THREADS)) {
+      for (int i = 0; i < THREADS; i++) {
+        results.add(
+            executor.submit(
+                () -> {
+                  ready.countDown();
+                  start.await();
+                  task.run();
+                  return null;
+                }));
+      }
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+
+      for (Future<?> result : results) {
+        result.get(30, TimeUnit.SECONDS);
+      }
+    }
   }
 
-  @Test
-  void keepsExistingBoardWhenEnsuredAgain() throws InterruptedException {
-    boardService.ensureTenantBoard(tenantAId);
-    boardService.ensureBranchBoard(tenantAId, branchId);
-    List<Map<String, Object>> before = selectBoards(tenantAId);
-
-    // 時刻が変わってから同じ掲示板を再度用意しても、名前・作成日時・更新日時は変わらない
-    Thread.sleep(5);
-    boardService.ensureTenantBoard(tenantAId);
-    boardService.ensureBranchBoard(tenantAId, branchId);
-
-    assertThat(before).hasSize(2);
-    assertThat(selectBoards(tenantAId)).isEqualTo(before);
+  private Long countBoards(Long tenantId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM boards WHERE tenant_id = ?", Long.class, tenantId);
   }
 
-  @Test
-  void ensuresBranchBoardForLongestBranchName() {
-    String longestName = "店".repeat(100);
-    Long longBranchId =
-        branchRepository.saveAndFlush(Branch.create(tenantAId, longestName, null)).getId();
-
-    boardService.ensureBranchBoard(tenantAId, longBranchId);
-
-    Board board = boardRepository.findByTenantIdAndBranchId(tenantAId, longBranchId).orElseThrow();
-    assertThat(board.getName()).isEqualTo(longestName);
-  }
-
-  @Test
-  void rejectsBranchBoardForOtherTenantBranch() {
-    assertThatThrownBy(() -> boardService.ensureBranchBoard(tenantBId, branchId))
-        .isInstanceOf(BusinessException.class)
-        .extracting("errorCode")
-        .isEqualTo(CommunityErrorCode.NOT_FOUND);
-  }
-
-  @Test
-  void findsBoardOnlyWithinTenant() {
-    boardService.ensureTenantBoard(tenantAId);
-    Long boardId =
-        boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow().getId();
-
-    assertThat(boardService.getBoard(tenantAId, boardId).getId()).isEqualTo(boardId);
-    assertThatThrownBy(() -> boardService.getBoard(tenantBId, boardId))
-        .isInstanceOf(BusinessException.class)
-        .extracting("errorCode")
-        .isEqualTo(CommunityErrorCode.NOT_FOUND);
-  }
-
-  private List<Map<String, Object>> selectBoards(Long tenantId) {
-    return jdbcTemplate.queryForList(
-        "SELECT id, name, created_at, updated_at FROM boards WHERE tenant_id = ? ORDER BY id",
-        tenantId);
+  /** このテストで作ったデータだけを、FK の順番（掲示板 → 店舗 → 会社）で消す */
+  private void deleteTenant(Long tenantId) {
+    jdbcTemplate.update("DELETE FROM boards WHERE tenant_id = ?", tenantId);
+    jdbcTemplate.update("DELETE FROM branches WHERE tenant_id = ?", tenantId);
+    jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenantId);
   }
 }
