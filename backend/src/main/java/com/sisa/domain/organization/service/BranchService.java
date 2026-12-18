@@ -9,12 +9,14 @@ import com.sisa.domain.organization.entity.OrganizationStatus;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.event.BranchCreatedEvent;
 import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.global.error.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -32,6 +34,7 @@ public class BranchService {
   private final TenantMembershipRepository tenantMembershipRepository;
   private final BranchMembershipRepository branchMembershipRepository;
   private final MembershipAccess membershipAccess;
+  private final ApplicationEventPublisher eventPublisher;
 
   @Transactional
   public BranchResponse create(Long userId, Long tenantId, String name, String address) {
@@ -43,15 +46,18 @@ public class BranchService {
       throw new BusinessException(OrganizationErrorCode.BRANCH_CONFLICT);
     }
 
+    Branch saved;
     try {
-      Branch saved = branchRepository.saveAndFlush(branch);
-      return toResponse(saved);
+      saved = branchRepository.saveAndFlush(branch);
     } catch (DataIntegrityViolationException exception) {
       if (isBranchNameConflict(exception)) {
         throw new BusinessException(OrganizationErrorCode.BRANCH_CONFLICT);
       }
       throw exception;
     }
+
+    eventPublisher.publishEvent(new BranchCreatedEvent(tenantId, saved.getId()));
+    return toResponse(saved);
   }
 
   @Transactional(readOnly = true)
