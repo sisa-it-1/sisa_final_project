@@ -108,7 +108,7 @@ AuthorizationManagerはAuthoritiesではなくPrincipalのscopeを検証する�
 | PATCH /api/tenants/current | 拒否 | 許可 |
 | その他の保護対象 /api/** | 拒否 | 許可 |
 
-会社選択・切替・解除はSecurityのパス定義のみでController未実装。招待受諾パスは組織担当者との最終確認が必要である。公開APIは従来通りpermitAll、API以外はauthenticated。未認証・不正JWTは401、Scope不足は403。CSRFはJWT認証より先に評価されるため、CSRFが必要なリクエストではその失敗が先に403となり得る。
+会社選択・切替・解除はIssue #134で実装済み（Bearer、Refresh Cookie、CSRF必須）。`/api/tenants/me`・`/api/tenants/current`のControllerはこの基準では未実装で、実際の`/api/organizations/me/memberships`はACCOUNTで403となる。招待受諾パスは組織担当者との最終確認が必要である。公開APIは従来通りpermitAll、API以外はauthenticated。未認証・不正JWTは401、Scope不足は403。CSRFはJWT認証より先に評価されるため、CSRFが必要なリクエストではその失敗が先に403となり得る。
 
 ## 5. 公開API・CSRF・Rate Limiting
 
@@ -235,7 +235,7 @@ curl -i http://localhost:28081/actuator/health
 
 - Issue #67でRefresh Token Rotation、Reuse Detection、Family単位の失効を内部実装済み。公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。Family失効は既発行Access Tokenを即時失効させない。
 - Access Token自体の即時失効・Blacklistは未実装。会員停止・削除による現在状態での拒否とは区別する。
-- Google ID Tokenによる登録・ログインは#100で実装済み。手動アカウント連携、会社選択・切替・解除API、安全な所有権回復等は後続課題。Scope認可は#116で実装済みだが、各業務Controllerの所属・権限連携は個別に検証する。
+- Google ID Tokenによる登録・ログインは#100で実装済み。会社選択・切替・解除APIは#134で実装済み。手動アカウント連携、安全な所有権回復等は後続課題。Scope認可は#116で実装済みだが、各業務Controllerの所属・権限連携は個別に検証する。
 - 本番HTTPS、Cookie、Origin、ログ、分散攻撃対策を別途確認する。開発・テスト環境での利用を前提とする。
 
 ## 11. 関連資料
@@ -285,3 +285,7 @@ Google Challenge・LoginのPOSTのみを公開APIおよびJWT Filter除外対象
 詳細：[Google認証設計・実装ガイド](google-authentication.md)。
 
 <!-- issue100-docs:v1 -->
+
+## Issue #134：認証済みセッションとContext変更
+
+JWT Filterは現在会員のPrincipalと検証済みAuthenticatedSessionを設定する。Context変更ではsid・userId・ContextをRefresh Familyと照合するが、通常業務APIは既発行JWTを即時失効させない。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。

@@ -180,6 +180,14 @@ class JwtAuthenticationFilterTest {
 
               principal.requireAccountScope();
 
+              assertThat(authentication.getDetails())
+                  .isEqualTo(
+                      new AuthenticatedSession(
+                          USER_ID, VERIFIED_TOKEN.context().sessionId(), TenantContext.account()));
+
+              assertThat(authentication.toString())
+                  .doesNotContain(VERIFIED_TOKEN.context().sessionId().toString());
+
               assertThat(authentication.getName()).isEqualTo(USER_ID.toString());
 
               assertThat(authentication.getCredentials()).isNull();
@@ -454,6 +462,8 @@ class JwtAuthenticationFilterTest {
     // クライアント指定値は認証済み会社IDとして使用しない。
     request.addHeader("X-Tenant-Id", "999");
     request.addParameter("tenantId", "999");
+    request.addHeader("X-Session-Id", "00000000-0000-0000-0000-000000000000");
+    request.addParameter("sid", "00000000-0000-0000-0000-000000000000");
 
     doAnswer(
             invocation -> {
@@ -485,6 +495,16 @@ class JwtAuthenticationFilterTest {
               assertThat(principal.requireTenantId()).isEqualTo(tenantId);
 
               assertThat(principal.tenantContext()).isEqualTo(TenantContext.tenant(tenantId));
+
+              assertThat(authentication.getDetails())
+                  .isEqualTo(
+                      new AuthenticatedSession(
+                          USER_ID,
+                          tenantToken.context().sessionId(),
+                          TenantContext.tenant(tenantId)));
+
+              assertThat(authentication.toString())
+                  .doesNotContain(tenantToken.context().sessionId().toString());
 
               assertThatThrownBy(principal::requireAccountScope)
                   .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);

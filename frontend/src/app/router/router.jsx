@@ -1,6 +1,7 @@
 import {
   Building2,
   Mail,
+  MessagesSquare,
   Settings,
   Store,
   UserRound,
@@ -10,6 +11,11 @@ import { createBrowserRouter } from "react-router"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
 import AccountPage from "@/pages/AccountPage"
+import BoardListPage from "@/pages/community/BoardListPage"
+import PostCreatePage from "@/pages/community/PostCreatePage"
+import PostDetailPage from "@/pages/community/PostDetailPage"
+import PostEditPage from "@/pages/community/PostEditPage"
+import PostListPage from "@/pages/community/PostListPage"
 import HomePage from "@/pages/HomePage"
 import LoginPage from "@/pages/LoginPage"
 import SignupPage from "@/pages/SignupPage"
@@ -39,6 +45,11 @@ const navigation = [
   },
   ...(import.meta.env.DEV
     ? [
+        {
+          to: "/community",
+          labelKey: "community.menu",
+          icon: MessagesSquare,
+        },
         {
           to: "/tenants/select",
           labelKey: "organization.tenants.title",
@@ -99,6 +110,11 @@ export const router = createBrowserRouter([
           { path: "app", Component: AccountPage },
           ...(import.meta.env.DEV
             ? [
+                { path: "community", Component: BoardListPage },
+                { path: "community/boards/:boardId", Component: PostListPage },
+                { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
+                { path: "community/posts/:postId", Component: PostDetailPage },
+                { path: "community/posts/:postId/edit", Component: PostEditPage },
                 {
                   path: "tenants/select",
                   Component: TenantSelectPage,
