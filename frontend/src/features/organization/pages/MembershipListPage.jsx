@@ -1,56 +1,30 @@
 import { Store, UserRound } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { protectedApi } from "@/api/protectedApi"
 import { useTranslation } from "react-i18next"
-import { Link, useSearchParams } from "react-router"
+import { Link, useOutletContext } from "react-router"
 import { EmptyState } from "@/components/common/EmptyState"
-import { ErrorState } from "@/components/common/ErrorState"
-import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
-import { mockBranches, mockMemberships } from "../mocks/organization"
+import { membershipListOptions } from "../api/organizationQueries"
+import { OrganizationPagination, OrganizationQueryState } from "../components/OrganizationPageControls"
+import { useActiveBranches } from "../hooks/useActiveBranches"
+import { useOrganizationRole } from "../hooks/useOrganizationRole"
 
 export default function MembershipListPage() {
   const { t } = useTranslation()
-  const [searchParams] = useSearchParams()
-
-  const scenario = searchParams.get("scenario")
-  const simulateError = scenario === "error"
-  const memberships = scenario === "empty" ? [] : mockMemberships
-
+  const context = useOutletContext()
+  const role = useOrganizationRole()
+  const branches = useActiveBranches()
+  const activeBranches = branches.data ?? []
   const [selectedBranchId, setSelectedBranchId] = useState("")
-  const [isLoading, setIsLoading] = useState(true)
-  const [hasError, setHasError] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-
-  const activeBranches = mockBranches.filter(
-    branch => branch.status === "ACTIVE",
-  )
-
-  const filteredMemberships = memberships.filter(
-    member =>
-      selectedBranchId === "" ||
-      member.branches.some(
-        assignment =>
-          assignment.branchId === selectedBranchId &&
-          assignment.status === "ACTIVE",
-      ),
-  )
-
-  const isEmpty = filteredMemberships.length === 0
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      setHasError(simulateError && attempt === 0)
-      setIsLoading(false)
-    }, 800)
-
-    return () => clearTimeout(timeoutId)
-  }, [attempt, simulateError])
-
-  function retry() {
-    setHasError(false)
-    setIsLoading(true)
-    setAttempt(previous => previous + 1)
-  }
+  const [status, setStatus] = useState("ACTIVE")
+  const [page, setPage] = useState(0)
+  const enabled = Boolean(role.role && (role.role === "HQ_ADMIN" || selectedBranchId))
+  const query = useQuery(membershipListOptions(protectedApi, context, {
+    branchId: selectedBranchId, status, page, enabled,
+  }))
+  const memberships = query.data?.items ?? []
 
   return (
     <div className="space-y-6">
@@ -59,9 +33,8 @@ export default function MembershipListPage() {
         description={t("organization.members.description")}
       />
 
-      <p className="text-sm text-muted-foreground">
-        {t("organization.members.mockNotice")}
-      </p>
+      <OrganizationQueryState query={role} />
+      <OrganizationQueryState query={branches} />
 
       <div className="grid max-w-xs gap-2">
         <label
@@ -74,12 +47,12 @@ export default function MembershipListPage() {
         <select
           id="membership-branch-filter"
           value={selectedBranchId}
-          onChange={event => setSelectedBranchId(event.target.value)}
-          disabled={isLoading || hasError}
+          onChange={event => { setSelectedBranchId(event.target.value); setPage(0) }}
+          disabled={!branches.isSuccess}
           className="h-11 rounded-md border bg-background px-3 text-sm disabled:opacity-50"
         >
           <option value="">
-            {t("organization.members.filter.allBranches")}
+            {t(role.role === "HQ_ADMIN" ? "organization.members.filter.allBranches" : "organization.members.edit.selectBranch")}
           </option>
 
           {activeBranches.map(branch => (
@@ -90,15 +63,18 @@ export default function MembershipListPage() {
         </select>
       </div>
 
-      {isLoading && <LoadingState />}
-
-      {!isLoading && hasError && <ErrorState onRetry={retry} />}
-
-      {!isLoading && !hasError && isEmpty && <EmptyState />}
-
-      {!isLoading && !hasError && !isEmpty && (
+      <label className="grid max-w-xs gap-2 text-sm font-medium">
+        {t("organization.members.edit.status")}
+        <select value={status} onChange={event => { setStatus(event.target.value); setPage(0) }}
+          className="h-11 rounded-md border bg-background px-3">
+          {['ACTIVE', 'INACTIVE'].map(value => <option key={value} value={value}>{t(`organization.members.status.${value}`)}</option>)}
+        </select>
+      </label>
+      {enabled && <OrganizationQueryState query={query} />}
+      {query.isSuccess && memberships.length === 0 && <EmptyState />}
+      {query.isSuccess && memberships.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredMemberships.map(member => (
+          {memberships.map(member => (
             <li
               key={member.id}
               className="space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
@@ -114,7 +90,7 @@ export default function MembershipListPage() {
                       to={`/organization/members/${member.id}/edit`}
                       className="hover:underline focus-visible:underline"
                     >
-                      {member.displayName}
+                      {member.displayName ?? member.userId}
                     </Link>
                   </h2>
 
@@ -146,7 +122,7 @@ export default function MembershipListPage() {
                 ) : (
                   <ul className="space-y-2">
                     {member.branches.map(assignment => {
-                      const branch = mockBranches.find(
+                      const branch = activeBranches.find(
                         branch => branch.id === assignment.branchId,
                       )
 
@@ -186,6 +162,7 @@ export default function MembershipListPage() {
           ))}
         </ul>
       )}
+      {query.isSuccess && <OrganizationPagination data={query.data} onPage={setPage} />}
     </div>
   )
 }

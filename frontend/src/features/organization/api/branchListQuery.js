@@ -1,14 +1,9 @@
 import { z } from "zod"
 import { ApiError } from "../../../api/errors.js"
+import { branchResponse } from "./branchApi.js"
 
-const branchStatus = z.enum(["ACTIVE", "INACTIVE"])
 const branchPageResponse = z.object({
-  items: z.array(z.object({
-    id: z.string().regex(/^[1-9][0-9]*$/),
-    name: z.string().min(1),
-    address: z.string().nullable(),
-    status: branchStatus,
-  })),
+  items: z.array(branchResponse),
   page: z.number().int().nonnegative(),
   size: z.number().int().min(1).max(100),
   totalElements: z.number().int().nonnegative(),

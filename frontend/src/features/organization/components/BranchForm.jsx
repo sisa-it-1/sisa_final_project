@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { branchSchema } from "../schemas/branchSchema";
 
-export function BranchForm({ initialValues, submitLabel, onSubmit, onCancel }) {
+export function BranchForm({ initialValues, submitLabel, onSubmit, onCancel, unconfirmed = false }) {
   const { t } = useTranslation();
   const submitting = useRef(false);
 
@@ -29,14 +29,15 @@ export function BranchForm({ initialValues, submitLabel, onSubmit, onCancel }) {
   async function submit(event) {
     event.preventDefault();
 
-    if (submitting.current) return;
+    if (submitting.current || unconfirmed) return;
 
     submitting.current = true;
 
     try {
       await handleSubmit(async (values) => {
         try {
-          await onSubmit(values);
+          const result = await onSubmit(values);
+          if (result?.errorKey) setError("root.server", { type: "server", message: result.errorKey });
         } catch {
           setError("root.server", {
             type: "server",
@@ -84,7 +85,7 @@ export function BranchForm({ initialValues, submitLabel, onSubmit, onCancel }) {
         )}
       </FormField>
 
-      {errors.root?.server && (
+      {unconfirmed ? <FieldError message={t("organization.mutationUnconfirmed")} /> : errors.root?.server && (
         <FieldError message={t(errors.root.server.message)} />
       )}
 
@@ -99,7 +100,7 @@ export function BranchForm({ initialValues, submitLabel, onSubmit, onCancel }) {
           {t("organization.branches.form.cancel")}
         </Button>
 
-        <Button type="submit" disabled={isSubmitting} className="h-11">
+        <Button type="submit" disabled={isSubmitting || unconfirmed} className="h-11">
           <span role="status">
             {isSubmitting
               ? t("organization.branches.form.submitting")
