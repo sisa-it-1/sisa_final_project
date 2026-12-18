@@ -52,8 +52,10 @@ api.interceptors.request.use(config => {
     outgoing["X-XSRF-TOKEN"] = headers.get("X-XSRF-TOKEN")
   }
   if (bearer != null) {
+    const authenticatedEndpoint = (method === "get" && url === "/auth/me") ||
+      (method === "post" && url === "/auth/tenant-context" && headers.has("X-XSRF-TOKEN"))
     if (
-      method !== "get" || url !== "/auth/me" || params != null ||
+      !authenticatedEndpoint || params != null ||
       !Number.isSafeInteger(bearer.expiresAt) || bearer.expiresAt <= Date.now() ||
       typeof bearer.accessToken !== "string" || !/^[\w.-]+$/.test(bearer.accessToken)
     ) {

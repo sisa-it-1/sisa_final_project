@@ -27,7 +27,9 @@ test("StrictMode-style subscription replay and remount share one initialization"
   assert.equal(owner.getSnapshot().expiresAt, now + 120000)
   assert.deepEqual(env.calls, rotation)
   assert.equal(env.locks.length, 1)
-  assert.deepEqual(Object.keys(owner.getSnapshot()).sort(), ["expired", "expiresAt", "status", "user"])
+  assert.deepEqual(Object.keys(owner.getSnapshot()).sort(), [
+    "expired", "expiresAt", "scope", "status", "tenantId", "user",
+  ])
 })
 
 for (const [state, status, notice] of [
@@ -239,6 +241,256 @@ test("same-session renewal retains cached data and an epoch change clears it imm
   assert.deepEqual(env.calls, [...rotation, ...rotation])
 })
 
+test("refresh restores the verified tenant context and drops cached data when it changes", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  assert.equal(owner.getSnapshot().scope, "ACCOUNT")
+  assert.equal(owner.getSnapshot().tenantId, null)
+  env.client.setQueryData(["old-context"], "old")
+  env.replies.refresh = () => Response.json({
+    user, accessToken: "other.test.value", tokenType: "Bearer", expiresIn: 120,
+    scope: "TENANT", tenantId: "9223372036854775807",
+  })
+  t.mock.timers.tick(90000)
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().scope, "TENANT")
+  assert.equal(owner.getSnapshot().tenantId, "9223372036854775807")
+  assert.equal(env.client.getQueryData(["old-context"]), undefined)
+})
+
+const selection = ["csrf", "tenant-context", "me"]
+const selectedToken = "selected.access.value"
+
+function selectedTenant(tenantId) {
+  return Response.json({
+    accessToken: selectedToken, tokenType: "Bearer", expiresIn: 120, user, scope: "TENANT", tenantId,
+  })
+}
+
+test("a changed refresh context cancels old reads and queued writes before using the new token", async t => {
+  const env = setup(t)
+  env.replies.refresh = () => selectedTenant("101")
+  const owner = env.open()
+  await owner.initialize()
+  const oldResponse = pause()
+  const refreshResponse = pause()
+  const dispatched = []
+  env.business = async request => {
+    const path = new URL(request.url).pathname
+    dispatched.push([request.method, path])
+    if (path.endsWith("/old-context")) await oldResponse.wait()
+    return Response.json({ ok: true })
+  }
+  const oldRead = assert.rejects(owner.protectedApi.get("/fixtures/old-context"), { kind: "cancelled" })
+  await oldResponse.started
+  env.replies.refresh = async () => {
+    await refreshResponse.wait()
+    return selectedTenant("102")
+  }
+  t.mock.timers.tick(90000)
+  await refreshResponse.started
+  const oldWrite = assert.rejects(owner.protectedApi.patch("/fixtures/queued", { name: "old" }), {
+    kind: "cancelled",
+  })
+  refreshResponse.release()
+  await owner.whenSettled()
+  oldResponse.release()
+  await Promise.all([oldRead, oldWrite])
+  assert.equal(owner.getSnapshot().tenantId, "102")
+  assert.deepEqual(dispatched, [["GET", "/api/fixtures/old-context"]])
+  assert.deepEqual(await owner.protectedApi.get("/fixtures/new-context"), { ok: true })
+})
+
+test("company selection sends a string ID, verifies Me and invalidates the old context", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const tenantId = "9223372036854775807"
+  const original = tokens.getAccessToken()
+  env.client.setQueryData(["old-context"], "old")
+  env.replies["tenant-context"] = async request => {
+    assert.equal(request.method, "POST")
+    assert.equal(request.headers.get("Authorization"), "Bearer " + original.accessToken)
+    assert.deepEqual(await request.json(), { tenantId })
+    assert.equal(request.credentials, "same-origin")
+    return selectedTenant(tenantId)
+  }
+  env.replies.me = request => {
+    assert.equal(request.headers.get("Authorization"), "Bearer " + selectedToken)
+    assert.equal(owner.getSnapshot().scope, "ACCOUNT")
+    return Response.json(user)
+  }
+  await owner.actions.selectTenant(tenantId)
+  assert.equal(owner.getSnapshot().tenantId, tenantId)
+  assert.equal(owner.getSnapshot().scope, "TENANT")
+  assert.equal(env.client.getQueryData(["old-context"]), undefined)
+  assert.equal(tokens.getAccessToken().accessToken, selectedToken)
+  assert.equal(env.read().epoch, record.epoch)
+  assert.equal(env.read().contextChange, env.read().operation)
+  assert.equal(Object.hasOwn(env.read(), "tenantId"), false)
+  assert.deepEqual(env.calls, [...rotation, ...selection])
+})
+
+test("membership rejection keeps the current company, token and cache", async t => {
+  const env = setup(t)
+  env.replies.refresh = () => selectedTenant("101")
+  const owner = env.open()
+  await owner.initialize()
+  env.client.setQueryData(["old-context"], "old")
+  const original = tokens.getAccessToken()
+  env.replies["tenant-context"] = () =>
+    Response.json({ code: "ORG_MEMBERSHIP_REQUIRED" }, { status: 403 })
+  await assert.rejects(owner.actions.selectTenant("102"), { code: "ORG_MEMBERSHIP_REQUIRED" })
+  assert.equal(owner.getSnapshot().tenantId, "101")
+  assert.equal(tokens.getAccessToken(), original)
+  assert.equal(env.client.getQueryData(["old-context"]), "old")
+  assert.equal(env.read().state, "ready")
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+})
+
+test("company list can reload as soon as the selected context is published", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies["tenant-context"] = () => selectedTenant("101")
+  env.business = request => {
+    assert.equal(request.headers.get("Authorization"), "Bearer " + selectedToken)
+    return Response.json({ items: [{ tenantId: "101" }] })
+  }
+  let reload
+  owner.subscribe(() => {
+    if (owner.getSnapshot().tenantId === "101") reload = owner.protectedApi.get("/fixtures/company-list")
+  })
+  await owner.actions.selectTenant("101")
+  assert.deepEqual(await reload, { items: [{ tenantId: "101" }] })
+})
+
+test("a lost selection response blocks the session without retry", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies["tenant-context"] = () => { throw new TypeError("Failed to fetch") }
+  await assert.rejects(owner.actions.selectTenant("102"), { kind: "network" })
+  assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(tokens.getAccessToken(), null)
+  assert.equal(env.read().state, "uncertain")
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+})
+
+test("selection respects Retry-After without replaying the request", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies["tenant-context"] = () => Response.json(
+    { code: "AUTH_RATE_LIMIT_EXCEEDED" }, { status: 429, headers: { "Retry-After": "5" } },
+  )
+  await assert.rejects(owner.actions.selectTenant("101"), { status: 429, retryAfterSeconds: 5 })
+  await assert.rejects(owner.actions.selectTenant("101"), { status: 429, retryAfterSeconds: 5 })
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+  t.mock.timers.tick(5000)
+  env.replies["tenant-context"] = () => selectedTenant("101")
+  await owner.actions.selectTenant("101")
+  assert.equal(owner.getSnapshot().tenantId, "101")
+})
+
+test("another tab discards its old context even if it missed the selection notification", async t => {
+  const env = setup(t)
+  const first = env.open()
+  await first.initialize()
+  const secondCache = new QueryClient()
+  const secondTokens = await import("../src/features/auth/lib/accessToken.js?tenantSelectionTab")
+  const second = createAuthOwner(secondCache, { origin, browser: env.browser, tokens: secondTokens })
+  t.after(() => second.dispose())
+  await second.initialize()
+  secondCache.setQueryData(["old-context"], "old")
+  // Suppress storage broadcasts so reconciliation is the first observation.
+  const notify = env.browser.BroadcastChannel.prototype.postMessage
+  t.mock.method(env.browser.BroadcastChannel.prototype, "postMessage", () => {})
+  env.replies["tenant-context"] = () => selectedTenant("101")
+  await first.actions.selectTenant("101")
+  assert.equal(second.getSnapshot().scope, "ACCOUNT")
+  assert.equal(secondCache.getQueryData(["old-context"]), "old")
+  t.mock.method(env.browser.BroadcastChannel.prototype, "postMessage", notify)
+  second.checkSession()
+  assert.equal(second.getSnapshot().user, null)
+  assert.equal(secondTokens.getAccessToken(), null)
+  assert.equal(secondCache.getQueryData(["old-context"]), undefined)
+  assert.equal(first.getSnapshot().tenantId, "101")
+})
+
+test("an unexpected tenant ID in the selection response is never adopted", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies["tenant-context"] = () => selectedTenant("103")
+  await assert.rejects(owner.actions.selectTenant("102"), { kind: "invalidResponse" })
+  assert.equal(owner.getSnapshot().user, null)
+  assert.equal(tokens.getAccessToken(), null)
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+})
+
+test("duplicate selection and automatic renewal cannot overlap the active selection", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const response = pause()
+  env.replies["tenant-context"] = async () => {
+    await response.wait()
+    return selectedTenant("101")
+  }
+  const pending = owner.actions.selectTenant("101")
+  await response.started
+  t.mock.timers.tick(90000)
+  env.resume()
+  await assert.rejects(owner.actions.selectTenant("102"), { kind: "busy" })
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+  response.release()
+  await pending
+  assert.equal(owner.getSnapshot().tenantId, "101")
+  assert.deepEqual(env.calls, [...rotation, ...selection])
+})
+
+test("selection cannot start while an automatic renewal is in flight", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const response = pause()
+  env.replies.refresh = async () => {
+    await response.wait()
+    return selectedTenant("101")
+  }
+  t.mock.timers.tick(90000)
+  await response.started
+  await assert.rejects(owner.actions.selectTenant("102"), { kind: "busy" })
+  response.release()
+  await owner.whenSettled()
+  assert.deepEqual(env.calls, [...rotation, ...rotation])
+})
+
+test("logout waits for a dispatched selection and prevents its late response from restoring auth", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  const response = pause()
+  env.replies["tenant-context"] = async () => {
+    await response.wait()
+    return selectedTenant("101")
+  }
+  const pending = owner.actions.selectTenant("101")
+  const cancelled = assert.rejects(pending, { kind: "cancelled" })
+  await response.started
+  const logout = owner.actions.signOut()
+  assert.equal(owner.getSnapshot().status, "loggingOut")
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+  response.release()
+  await Promise.all([logout, cancelled])
+  assert.equal(owner.getSnapshot().notice, null)
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.loggedOut")
+  assert.equal(tokens.getAccessToken(), null)
+  assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context", "csrf", "logout"])
+})
+
 test("new login clears synchronously and a late query cannot repopulate or erase new data", async t => {
   const env = setup(t, null)
   const owner = env.open()
@@ -276,6 +528,7 @@ test("mismatched renewed identity and Me clear the previous account and its cach
   const other = { ...user, userId: 2 }
   env.replies.refresh = () => Response.json({
     user: other, accessToken: "other.test.value", tokenType: "Bearer", expiresIn: 120,
+    scope: "ACCOUNT", tenantId: null,
   })
   env.replies.me = () => Response.json(other)
   t.mock.timers.tick(90000)

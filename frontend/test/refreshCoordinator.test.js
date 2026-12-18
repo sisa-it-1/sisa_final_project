@@ -21,7 +21,10 @@ afterEach(store.clearAccessToken)
 const user = { userId: 1, email: "test@example.test", status: "ACTIVE", displayName: "Test" }
 const latest = { ...user, displayName: "Updated" }
 const other = { ...user, userId: 2, email: "other@example.test" }
-const payload = { accessToken: "test.new.value", tokenType: "Bearer", expiresIn: 37, user }
+const payload = {
+  accessToken: "test.new.value", tokenType: "Bearer", expiresIn: 37, user,
+  scope: "ACCOUNT", tenantId: null,
+}
 
 function candidate(accessToken = payload.accessToken) {
   return store.createAccessToken({ ...payload, accessToken }, Date.now())
@@ -108,6 +111,7 @@ for (const size of [1, 2, 100]) {
     assert.ok(sessions.every(session => session === changes[0]))
     assert.deepEqual(changes, [{
       user: { ...latest, email: " TEST@example.test " }, expiresAt: store.getAccessToken().expiresAt,
+      scope: "ACCOUNT", tenantId: null,
     }])
     assert.ok(store.getAccessToken().accessToken === payload.accessToken)
     assert.equal(coordinator.active, false)

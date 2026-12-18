@@ -1,34 +1,40 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { protectedApi } from "@/api/protectedApi"
+import { getApiErrorKey } from "@/api/errorMessages"
 import { Building2 } from "lucide-react"
 import { useState } from "react"
-import { Link, useNavigate } from "react-router"
+import { Link, useNavigate, useOutletContext } from "react-router"
 import { useTranslation } from "react-i18next"
 import { PageHeader } from "@/components/layout/PageHeader"
-import { EmptyState } from "@/components/common/EmptyState"
 import { Button } from "@/components/ui/button"
 import TenantForm from "../components/TenantForm"
-import { getMockSelectedTenant, updateMockTenant } from "../mocks/organization"
+import { currentTenantOptions, renameTenantOptions } from "../api/organizationQueries"
+import { isTenantCreationUnconfirmed as isUnconfirmed } from "../api/createTenantMutation"
+import { OrganizationQueryState } from "../components/OrganizationPageControls"
+import { useOrganizationRole } from "../hooks/useOrganizationRole"
 
 export default function TenantSettingsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
 
-  const [tenant, setTenant] = useState(() => getMockSelectedTenant())
-
+  const context = useOutletContext()
+  const client = useQueryClient()
+  const tenantQuery = useQuery(currentTenantOptions(protectedApi, context))
+  const roleQuery = useOrganizationRole()
+  const mutation = useMutation(renameTenantOptions(protectedApi, client, context))
   const [showSuccess, setShowSuccess] = useState(false)
+  const tenant = tenantQuery.data
+  const role = roleQuery.role
 
-  const canEdit = tenant?.role === "HQ_ADMIN"
-
-  function handleUpdateTenant(values) {
+  async function handleUpdateTenant(values) {
     setShowSuccess(false)
-
-    const result = updateMockTenant(tenant.tenantId, values)
-
-    if (result.ok) {
-      setTenant(result.tenant)
+    try {
+      await mutation.mutateAsync(values)
       setShowSuccess(true)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, errorKey: getApiErrorKey(error) }
     }
-
-    return result
   }
 
   return (
@@ -38,23 +44,9 @@ export default function TenantSettingsPage() {
         description={t("organization.tenants.settings.description")}
       />
 
-      <p className="text-sm text-muted-foreground">
-        {t("organization.tenants.mockNotice")}
-      </p>
-
-      {!tenant ? (
-        <div className="space-y-4">
-          <EmptyState title={t("organization.tenants.settings.noTenant")} />
-
-          <div className="flex justify-center">
-            <Button asChild>
-              <Link to="/tenants/select">
-                {t("organization.tenants.settings.selectTenant")}
-              </Link>
-            </Button>
-          </div>
-        </div>
-      ) : (
+      <OrganizationQueryState query={tenantQuery} />
+      <OrganizationQueryState query={roleQuery} />
+      {tenantQuery.isSuccess && roleQuery.isSuccess && (
         <section className="max-w-xl space-y-6 rounded-xl border bg-card p-4 sm:p-6">
           <div className="flex items-start gap-3">
             <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -67,7 +59,7 @@ export default function TenantSettingsPage() {
               </h2>
 
               <p className="text-sm text-muted-foreground">
-                {t(`organization.members.tenantRole.${tenant.role}`)}
+                {role ? t(`organization.members.tenantRole.${role}`) : "—"}
               </p>
             </div>
           </div>
@@ -91,7 +83,7 @@ export default function TenantSettingsPage() {
               </dt>
 
               <dd className="text-sm font-medium">
-                {t(`organization.members.tenantRole.${tenant.role}`)}
+                  {role ? t(`organization.members.tenantRole.${role}`) : "—"}
               </dd>
             </div>
           </dl>
@@ -105,9 +97,11 @@ export default function TenantSettingsPage() {
             </p>
           )}
 
-          {canEdit ? (
+          {isUnconfirmed(mutation.error) ? (
+            <p role="alert">{t("organization.mutationUnconfirmed")}</p>
+          ) : role === "HQ_ADMIN" ? (
             <TenantForm
-              key={`${tenant.tenantId}:${tenant.name}`}
+              key={`${tenant.id}:${tenant.name}`}
               mode="edit"
               initialName={tenant.name}
               onSubmit={handleUpdateTenant}
