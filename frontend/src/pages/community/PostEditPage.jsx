@@ -25,6 +25,7 @@ export default function PostEditPage() {
   // 編集中に再取得で新しい version が届いても、古い入力内容と組み合わせて送らないため
   const [base, setBase] = useState(null)
   const [conflict, setConflict] = useState(false)
+  const [formKey, setFormKey] = useState(0)
   if (post.data && base === null) {
     setBase({ title: post.data.title, content: post.data.content, version: post.data.version })
   }
@@ -45,6 +46,7 @@ export default function PostEditPage() {
     if (!latest.data) return
     setBase({ title: latest.data.title, content: latest.data.content, version: latest.data.version })
     setConflict(false)
+    setFormKey(key => key + 1)
   }
 
   if (post.isPending) return <LoadingState />
@@ -76,7 +78,7 @@ export default function PostEditPage() {
       <Card>
         <CardContent className="max-sm:px-4">
           <PostForm
-            key={base.version}
+            key={formKey}
             defaultValues={{ title: base.title, content: base.content }}
             onSave={save}
             cancelTo={detailPath}
