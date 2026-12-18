@@ -28,7 +28,8 @@
       "save": "保存する",
       "saving": "保存中…",
       "cancel": "キャンセル",
-      "leaveConfirm": "保存していない内容があります。このページを離れますか？"
+      "leaveConfirm": "保存していない内容があります。このページを離れますか？",
+      "loadLatest": "最新の内容を読み込む"
     },
     "postDetail": {
       "back": "投稿一覧へ",
@@ -47,7 +48,8 @@
       "delete": "削除",
       "save": "保存",
       "cancel": "キャンセル",
-      "deleteConfirm": "このコメントを削除しますか？"
+      "deleteConfirm": "このコメントを削除しますか？",
+      "loadLatest": "最新の内容を読み込む"
     },
     "translation": {
       "language": "翻訳する言語",
@@ -61,7 +63,8 @@
         "ja": "日本語",
         "en": "英語"
       }
-    },"errors": {
+    },
+    "errors": {
       "notFound": "対象が見つかりません。削除された可能性があります。",
       "forbidden": "アクセス権限がありません。",
       "conflict": "他の人が先に更新しました。最新の内容を確認してから、もう一度お試しください。",
