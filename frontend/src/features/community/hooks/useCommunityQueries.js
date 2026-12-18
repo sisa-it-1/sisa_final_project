@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
 import { ApiError } from "@/api/errors"
 import { useAuth } from "@/features/auth/hooks/useAuth"
 import { useCommunityApi } from "../api/communityApi"
-import { communityContext, resultInContext } from "../lib/communityContext"
+import { communityContext, isSameContext, resultInContext } from "../lib/communityContext"
 
 export const POST_PAGE_SIZE = 10
 
@@ -148,19 +149,43 @@ export function useDeleteComment(postId) {
 }
 
 // 翻訳は保存しないので Query ではなく Mutation で呼ぶ
-// 呼んだときの会社を覚えておき、会社が変わった後に届いた結果やエラーは表示しない
+// 要求ごとに会社と要求 ID を付け、最後に送った要求の結果だけを表示する
+// 会社を切り替えたら、それまでの要求はすべて表示しない（A社 → B社 → A社 と戻った場合も同じ）
 function useTenantScopedTranslation(translate) {
   const { api, base, ready } = useCommunity()
+  const [latest, setLatest] = useState(null)
+  const [shownContext, setShownContext] = useState(base)
   const mutation = useMutation({
     mutationFn: ({ targetLanguage }) => {
       requireReady(ready)
       return translate(api, targetLanguage)
     },
   })
+
+  // 会社が変わったら、前の会社で送った要求を忘れる（前回の描画の値と比べる React の書き方）
+  if (!isSameContext(shownContext, base)) {
+    setShownContext(base)
+    setLatest(null)
+  }
+
+  // mutate と mutateAsync のどちらから呼んでも、同じ形の要求にする
+  // 要求 ID は要求ごとに新しく作るオブジェクト。同じものは二度と作られない
+  function request(targetLanguage) {
+    const requestId = {}
+    setLatest({ context: base, requestId })
+    return { targetLanguage, context: base, requestId }
+  }
+
   return {
     ...mutation,
-    ...resultInContext(mutation, base),
-    mutate: targetLanguage => mutation.mutate({ targetLanguage, context: base }),
+    ...resultInContext(mutation, latest, base),
+    mutate: (targetLanguage, options) => mutation.mutate(request(targetLanguage), options),
+    mutateAsync: (targetLanguage, options) =>
+      mutation.mutateAsync(request(targetLanguage), options),
+    reset: () => {
+      setLatest(null)
+      mutation.reset()
+    },
   }
 }
 
