@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate, useParams } from "react-router"
+import { toast } from "sonner"
 import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
@@ -12,10 +13,15 @@ import { useAuth } from "@/features/auth/hooks/useAuth"
 import { PostForm } from "@/features/community/components/PostForm"
 import { usePost, useUpdatePost } from "@/features/community/hooks/useCommunityQueries"
 
+// 別の投稿の編集画面に移ったときは、前の投稿の編集状態（内容・version・競合）を持ち越さない
 export default function PostEditPage() {
+  const { postId } = useParams()
+  return <PostEditor key={postId} postId={postId} />
+}
+
+function PostEditor({ postId }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { postId } = useParams()
   const { user } = useAuth()
   const post = usePost(postId)
   const updatePost = useUpdatePost(postId)
@@ -43,7 +49,11 @@ export default function PostEditPage() {
   // 409 のあと、利用者が選んだときだけ最新の内容で編集をやり直す
   async function loadLatest() {
     const latest = await post.refetch()
-    if (!latest.data) return
+    // 取り直しに失敗したら、入力中の内容と競合の表示はそのまま残す
+    if (latest.isError || !latest.data) {
+      toast.error(t(getCommunityErrorKey(latest.error)))
+      return
+    }
     setBase({ title: latest.data.title, content: latest.data.content, version: latest.data.version })
     setConflict(false)
     setFormKey(key => key + 1)
