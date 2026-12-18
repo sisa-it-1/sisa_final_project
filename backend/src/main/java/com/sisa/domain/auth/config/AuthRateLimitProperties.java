@@ -20,8 +20,11 @@ public record AuthRateLimitProperties(
     @NotNull @Valid EndpointPolicy verifyEmail,
     @NotNull @Valid EndpointPolicy resendVerificationCode,
     @NotNull @Valid EndpointPolicy login,
+    @NotNull @Valid IpOnlyEndpointPolicy googleChallenge,
+    @NotNull @Valid IpOnlyEndpointPolicy googleLogin,
     @NotNull @Valid IpOnlyEndpointPolicy refresh,
-    @NotNull @Valid IpOnlyEndpointPolicy logout) {
+    @NotNull @Valid IpOnlyEndpointPolicy logout,
+    @NotNull @Valid IpOnlyEndpointPolicy tenantContext) {
 
   private static final int MINIMUM_KEY_LENGTH = 32;
 
@@ -82,10 +85,16 @@ public record AuthRateLimitProperties(
         + resendVerificationCode
         + ", login="
         + login
+        + ", googleChallenge="
+        + googleChallenge
+        + ", googleLogin="
+        + googleLogin
         + ", refresh="
         + refresh
         + ", logout="
         + logout
+        + ", tenantContext="
+        + tenantContext
         + "]";
   }
 }

@@ -58,7 +58,9 @@ class AccessTokenClaimsValidatorTest {
                 "alg", "HS256",
                 "typ", "JWT"));
 
-    when(jwt.getClaims()).thenReturn(Map.of("iss", ISSUER, "token_use", "access"));
+    when(jwt.getClaims())
+        .thenReturn(
+            Map.of("iss", ISSUER, "token_use", "access", "scope", "ACCOUNT", "sid", TOKEN_ID));
 
     when(jwt.getAudience()).thenReturn(List.of(AUDIENCE));
 
@@ -353,5 +355,35 @@ class AccessTokenClaimsValidatorTest {
 
               assertThat(error.getDescription()).isEqualTo("Invalid access token.");
             });
+  }
+
+  @Test
+  @DisplayName("TENANT Scopeの正常な認証コンテキストを許可する")
+  void acceptsTenantContext() {
+
+    when(jwt.getClaims())
+        .thenReturn(
+            Map.of(
+                "iss",
+                ISSUER,
+                "token_use",
+                "access",
+                "scope",
+                "TENANT",
+                "tenant_id",
+                Long.toString(Long.MAX_VALUE),
+                "sid",
+                TOKEN_ID));
+
+    assertValid();
+  }
+
+  @Test
+  @DisplayName("認証コンテキストがない旧JWTを拒否する")
+  void rejectsMissingContext() {
+
+    when(jwt.getClaims()).thenReturn(Map.of("iss", ISSUER, "token_use", "access"));
+
+    assertInvalid();
   }
 }

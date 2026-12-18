@@ -50,7 +50,7 @@ IPアドレス単位およびメールアドレス単位で
 - ログインAPI固有のパスワード試行制限（Issue #54の対象外、#62で実装済み）
 - JWT Access Token
 - Redis Refresh Token内部管理基盤（#60・#67）。公開更新APIのIP制限は#85で実装済み。
-- Google OAuth2 / OIDC
+- Google認証API固有のIP制限（#54の対象外、#100で実装済み）
 - CAPTCHA
 - WAFおよびDDoS対策
 - システム全体のメール送信数制限
@@ -68,7 +68,10 @@ IPアドレス単位およびメールアドレス単位で
 | POST        | /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST | /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST | /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST | /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST | /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST | /api/auth/logout | 60回 / 1分 | 対象外 |
+| POST / DELETE | /api/auth/tenant-context（共有） | 30回 / 1分 | 対象外 |
 
 上記はapplication.yamlのデフォルト設定である。
 
@@ -86,7 +89,7 @@ APIごとに独立した制限を適用するため、
 - GET /actuator/health
 - GET /api/health（Nginx経由）
 - その他の認証関連API
-- 対象APIに対するPOST以外のHTTP Method
+- 対象APIに対するPOST以外のHTTP Method（`/api/auth/tenant-context` のDELETEを除く）
 
 対象外APIへのアクセス可否は
 既存のSpring Security設定に従う。
@@ -220,7 +223,11 @@ auth:rate-limit:email:{endpoint}:{identifierHash}
 | メール認証       | verify-email             |
 | 認証コード再発行 | resend-verification-code |
 | Localログイン | login |
+| Google Challenge発行 | google-challenge |
+| Googleログイン | google-login |
 | Refresh Token更新 | refresh |
+| ログアウト | logout |
+| 会社選択・切替・解除 | tenant-context |
 
 ### 8.3 Redisデータ
 
@@ -980,3 +987,22 @@ AuthRateLimitRedisFailureIntegrationTestで検証する。
 詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
 
 <!-- issue92-docs:v1 -->
+
+## 27. Issue #100：Google認証APIへの適用
+
+両APIは `IpOnlyEndpointPolicy` を使用する。各IP・各Endpointで独立したFixed Window（30回/1分）を管理する。未検証ID Tokenのメールアドレスは制限識別子に使用しない。既存HMAC-SHA256、信頼Proxy、Redis Lua Scriptを再利用し、CSRFより先に実行する。
+
+| Endpoint | 設定Prefix | Redis Key |
+| --- | --- | --- |
+| GOOGLE_CHALLENGE | app.auth.rate-limit.google-challenge.ip | auth:rate-limit:ip:google-challenge:{identifierHash} |
+| GOOGLE_LOGIN | app.auth.rate-limit.google-login.ip | auth:rate-limit:ip:google-login:{identifierHash} |
+
+制限超過は429とRetry-After、Redis通信障害は503 `AUTH_RATE_LIMIT_UNAVAILABLE`。認証・Challenge発行を実行しない。GoogleとLocalログインのカウンター分離、異なるIPの分離、CSRF前の制限、実Redis障害を統合テストで検証済み。共有NAT下の利用状況・本番負荷を踏まえた閾値調整は後続課題。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->
+
+## 28. Issue #134：会社コンテキストAPIへの適用
+
+`TENANT_CONTEXT` の `app.auth.rate-limit.tenant-context.ip` は既定30回/1分。POSTとDELETEは同一IP・同一 `auth:rate-limit:ip:tenant-context:{identifierHash}` を共有する。他Endpointとは独立。メール単位制限なし。CSRF・JWT・Body検証前に評価し、超過は429 + Retry-After、Redis通信障害は503 AUTH_RATE_LIMIT_UNAVAILABLE。実Redisを用いた共有カウンターとFail Closedを検証済み。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
