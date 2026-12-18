@@ -37,12 +37,13 @@ export function MembershipRoleForm({
   initialValues,
   onSubmit,
   disabled = false,
+  staffOnly = false,
 }) {
   const { t } = useTranslation()
   const submitting = useRef(false)
 
   const isTenant = scope === "tenant"
-  const roles = isTenant ? tenantRoles : branchRoles
+  const roles = isTenant ? tenantRoles : staffOnly ? ["STAFF"] : branchRoles
   const roleKey = isTenant ? "tenantRole" : "branchRole"
 
   const {
@@ -70,7 +71,7 @@ export function MembershipRoleForm({
           if (!result.ok) {
             setError("root.server", {
               type: "server",
-              message: errorKeys[result.reason] ?? "common.error.description",
+              message: result.errorKey ?? errorKeys[result.reason] ?? "common.error.description",
             })
           }
         } catch {
