@@ -36,7 +36,7 @@ function showLoginError(error, setError) {
   setError("root.server", { type: "server", message, seconds: error.retryAfterSeconds })
 }
 
-export function LoginForm() {
+export function LoginForm({ blocked, onBusy, onNavigate }) {
   const { t } = useTranslation()
   const { signIn, status } = useAuth()
   const active = useRef(null)
@@ -47,13 +47,14 @@ export function LoginForm() {
     resolver: zodResolver(credentialsSchema),
     defaultValues: { email: "", password: "" },
   })
-  const busy = isSubmitting || status === "authenticating"
+  const busy = blocked || isSubmitting || status === "authenticating"
   const serverError = errors.root?.server
 
   // Navigation can start before React unmounts this form. Cancel even if
   // validation resolves in that gap, without blocking the transition.
   useBlocker(() => {
     active.current?.abort()
+    onNavigate()
     return false
   })
   useLayoutEffect(() => () => active.current?.abort(), [])
@@ -68,6 +69,7 @@ export function LoginForm() {
     if (active.current || busy) return
     const controller = new AbortController()
     active.current = controller
+    onBusy(true)
     try {
       await handleSubmit(async credentials => {
         if (controller.signal.aborted) return
@@ -78,6 +80,7 @@ export function LoginForm() {
         }
       })()
     } finally {
+      onBusy(false)
       if (active.current === controller) active.current = null
     }
   }
@@ -124,7 +127,7 @@ export function LoginForm() {
         </div>
       )}
       <Button type="submit" className="h-11 w-full" disabled={busy}>
-        <span role="status">{t(busy ? "login.submitting" : "login.submit")}</span>
+        <span role="status">{t(isSubmitting ? "login.submitting" : "login.submit")}</span>
       </Button>
     </form>
   )

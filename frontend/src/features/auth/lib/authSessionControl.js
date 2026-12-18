@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { ApiError, normalizeApiError } from "../../../api/errors.js"
+import { ApiError, isGoogleLoginResponse, normalizeApiError } from "../../../api/errors.js"
 
 const key = "tsunagu-work.auth.control"
 const lockName = "tsunagu-work.auth"
@@ -46,10 +46,28 @@ function denied() {
   return new ApiError("authentication")
 }
 
+// Google failures that precede LoginSessionIssuer.issue. Common filter
+// and input validation failures are shared with local login below.
+const googleRejections = new Map([
+  ["COMMON_MALFORMED_JSON", 400],
+  ["AUTH_GOOGLE_CHALLENGE_INVALID", 401],
+  ["AUTH_GOOGLE_ID_TOKEN_INVALID", 401],
+  ["AUTH_GOOGLE_LOGIN_FAILED", 401],
+  ["AUTH_EMAIL_ALREADY_EXISTS", 409],
+  ["AUTH_GOOGLE_ACCOUNT_CONFLICT", 409],
+  ["AUTH_GOOGLE_AUTH_DISABLED", 503],
+  ["AUTH_GOOGLE_AUTH_UNAVAILABLE", 503],
+])
+
 // Only recognized, completed rejections are recoverable after dispatch.
 // In particular, a generic 5xx or a client timeout says nothing about rotation.
-function knownRejection({ status, code }, kind) {
-  return (status === 401 && kind === "login" && code === "AUTH_LOGIN_FAILED") ||
+function knownRejection(failure, kind, method) {
+  const { status, code } = failure
+  if (kind === "login" && method === "google") {
+    if (!isGoogleLoginResponse(failure)) return false
+    if (googleRejections.get(code) === status) return true
+  }
+  return (status === 401 && kind === "login" && method === "local" && code === "AUTH_LOGIN_FAILED") ||
     (status === 401 && kind === "refresh" && code === "AUTH_REFRESH_TOKEN_INVALID") ||
     (kind === "tenant-context" && (
       (status === 401 && ["AUTH_REFRESH_TOKEN_INVALID", "AUTH_ACCESS_TOKEN_INVALID", "SECURITY_UNAUTHORIZED"].includes(code)) ||
@@ -68,7 +86,7 @@ function selectionRejected({ status, code }) {
     (status === 503 && code === "AUTH_RATE_LIMIT_UNAVAILABLE")
 }
 
-export function createAuthSessionControl({ browser, origin }, invalidate) {
+export function createAuthSessionControl({ browser, origin }, invalidate, onRevision) {
   const locks = browser.navigator?.locks
   const storage = browser.localStorage
   if (!origin || origin === "null" || browser.location?.origin !== origin ||
@@ -108,7 +126,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       if (next.epoch !== previous?.epoch || next.contextChange !== previous?.contextChange ||
         next.state === "blocked" || next.state === "uncertain") {
         invalidate()
-      }
+      } else onRevision?.()
     }
     return seen
   }
@@ -215,7 +233,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function perform(kind, signal, work, fail, expected) {
+  async function perform(kind, signal, work, fail, expected, login) {
     const check = () => {
       if (closed || signal?.aborted) throw new ApiError("cancelled")
       if (broken) throw denied()
@@ -252,6 +270,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       const beforePost = () => {
         check()
         unchanged()
+        check()
+        login?.google?.beforePost()
         dispatched = true
       }
       if (kind === "csrf") {
@@ -263,6 +283,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
 
       // Logout retires the captured epoch, including queued work in other tabs.
       // Only rotation retains an epoch. A cancelled rotation may already be blocked.
+      login?.google?.beforePending(current)
       pending = {
         version: 1,
         epoch: retainsEpoch(kind) ? current.epoch : browser.crypto.randomUUID(),
@@ -272,6 +293,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       }
       if (retainsEpoch(kind) && current.contextChange) pending.contextChange = current.contextChange
       write(pending)
+      check()
       const commit = await work({ beforePost, received() { received = true } })
       check()
       if (!received || !dispatched || seen !== pending) throw denied()
@@ -288,7 +310,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       if (pending && !broken && seen?.operation === pending.operation) {
         const recoverable = kind === "tenant-context" &&
           (!dispatched || (!received && selectionRejected(failure)))
-        const unknown = dispatched && !received && !recoverable && !knownRejection(failure, kind)
+        const unknown = dispatched && !received && !recoverable && !knownRejection(failure, kind, login?.method)
         try {
           const state = recoverable ? "ready" : unknown ? "uncertain" : "blocked"
           write({ ...pending, state, revision: seen.revision + 1 })
@@ -302,7 +324,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     }
   }
 
-  async function run(kind, signal, work, fail, expected = seen) {
+  async function run(kind, signal, work, fail, expected = seen, login) {
     if (closed || signal?.aborted) throw new ApiError("cancelled")
     if (broken) throw denied()
     if (busy) throw new ApiError("busy")
@@ -313,7 +335,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         acquired = true
         holding = true
         try {
-          return await perform(kind, signal, work, fail, expected)
+          return await perform(kind, signal, work, fail, expected, login)
         } finally {
           holding = false
         }
