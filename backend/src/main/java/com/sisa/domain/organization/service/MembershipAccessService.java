@@ -94,6 +94,21 @@ public class MembershipAccessService implements MembershipAccess {
     requireMemberAction(branchMembership.getRole(), action);
   }
 
+  @Override
+  public boolean canAccessBranch(Long userId, Long tenantId, Long branchId, BranchAction action) {
+    try {
+      requireBranch(userId, tenantId, branchId, action);
+      return true;
+    } catch (BusinessException exception) {
+      if (exception.getErrorCode() == OrganizationErrorCode.FORBIDDEN
+          || exception.getErrorCode() == OrganizationErrorCode.MEMBERSHIP_REQUIRED
+          || exception.getErrorCode() == OrganizationErrorCode.NOT_FOUND) {
+        return false;
+      }
+      throw exception;
+    }
+  }
+
   private TenantMembership requireActiveTenantMembership(Long userId, Long tenantId) {
     if (userId == null) {
       throw new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
