@@ -458,6 +458,216 @@ class ReportReviewServiceTest {
     order.verify(repository).flush();
   }
 
+  @Test
+  void invalidReviewerTenantIsRejected() {
+
+    when(reviewAccess.requireReviewer()).thenReturn(new ReviewContext(0L, REVIEWER_ID));
+
+    assertApproveError(ReportErrorCode.FORBIDDEN);
+
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void invalidReviewerUserIsRejected() {
+
+    when(reviewAccess.requireReviewer()).thenReturn(new ReviewContext(TENANT_ID, null));
+
+    assertApproveError(ReportErrorCode.FORBIDDEN);
+
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void lockedCrossTenantReportIsRejected() {
+
+    Report report = createSubmittedReport();
+    ReflectionTestUtils.setField(report, "tenantId", 999L);
+    mockReview(report);
+
+    assertApproveError(ReportErrorCode.NOT_FOUND);
+
+    assertEquals(ReportStatus.SUBMITTED, report.getStatus());
+    assertNull(report.getReviewedBy());
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void lockedReportAssignmentMismatchIsRejected() {
+
+    Report report = createSubmittedReport();
+    ReflectionTestUtils.setField(report, "assignmentId", 999L);
+    mockReview(report);
+
+    assertApproveError(ReportErrorCode.STATE_CONFLICT);
+
+    assertEquals(ReportStatus.SUBMITTED, report.getStatus());
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void missingLatestReportAfterAssignmentLockIsRejected() {
+
+    mockReview(createSubmittedReport());
+
+    when(repository.findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(
+            TENANT_ID, ASSIGNMENT_ID))
+        .thenReturn(Optional.empty());
+
+    assertApproveError(ReportErrorCode.STATE_CONFLICT);
+
+    verify(reviewAccess).lockForReview(CONTEXT, ASSIGNMENT_ID);
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void nullAssignmentReviewStateIsRejected() {
+
+    mockReview(createSubmittedReport());
+
+    when(reviewAccess.lockForReview(CONTEXT, ASSIGNMENT_ID))
+        .thenReturn(null, new LockedReview(null, ASSIGNMENT_VERSION));
+
+    assertApproveError(ReportErrorCode.STATE_CONFLICT);
+    assertApproveError(ReportErrorCode.STATE_CONFLICT);
+
+    verify(repository, never())
+        .findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(anyLong(), anyLong());
+
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void selfRejectionIsForbidden() {
+
+    Report report = createSubmittedReport();
+    ReflectionTestUtils.setField(report, "submittedBy", REVIEWER_ID);
+    mockReview(report);
+
+    assertRejectError(ReportErrorCode.FORBIDDEN);
+
+    assertEquals(ReportStatus.SUBMITTED, report.getStatus());
+    assertNull(report.getRejectionReason());
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void rejectionPermissionFailurePrecedesVersionConflict() {
+
+    Report report = createSubmittedReport();
+    ReflectionTestUtils.setField(report, "version", 99L);
+    mockReview(report);
+
+    when(reviewAccess.lockForReview(CONTEXT, ASSIGNMENT_ID))
+        .thenThrow(new BusinessException(ReportErrorCode.FORBIDDEN));
+
+    assertRejectError(ReportErrorCode.FORBIDDEN);
+
+    verify(repository, never())
+        .findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(anyLong(), anyLong());
+
+    assertEquals(ReportStatus.SUBMITTED, report.getStatus());
+    verifyNoStateTransition();
+  }
+
+  @Test
+  void rejectionTransitionFailureIsPropagated() {
+
+    Report report = createSubmittedReport();
+    mockReview(report);
+
+    BusinessException failure = new BusinessException(ReportErrorCode.FORBIDDEN);
+
+    doThrow(failure).when(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () -> service.reject(REPORT_ID, new ReportRejectRequest(REJECTION_REASON, VERSION)));
+
+    assertSame(failure, exception);
+
+    verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
+    verify(reviewAccess, never()).markApproved(any(), anyLong(), anyLong());
+    verify(repository, never()).flush();
+  }
+
+  @Test
+  void rejectionOptimisticLockFailureIsMapped() {
+
+    mockReview(createSubmittedReport());
+
+    doThrow(new OptimisticLockingFailureException("Report version conflict"))
+        .when(repository)
+        .flush();
+
+    assertRejectError(ReportErrorCode.STATE_CONFLICT);
+
+    verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
+    verify(repository).flush();
+  }
+
+  @Test
+  void rejectionPreservesLockAndTransitionOrder() {
+
+    Report report = createSubmittedReport();
+
+    mockReview(report);
+    mockVersionUpdate(report);
+
+    service.reject(REPORT_ID, new ReportRejectRequest(REJECTION_REASON, VERSION));
+
+    InOrder order = inOrder(reviewAccess, repository);
+
+    order.verify(reviewAccess).requireReviewer();
+    order.verify(repository).findAssignmentId(TENANT_ID, REPORT_ID);
+    order.verify(reviewAccess).lockForReview(CONTEXT, ASSIGNMENT_ID);
+
+    order
+        .verify(repository)
+        .findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(TENANT_ID, ASSIGNMENT_ID);
+
+    order.verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
+    order.verify(repository).flush();
+
+    verify(reviewAccess, never()).markApproved(any(), anyLong(), anyLong());
+  }
+
+  @Test
+  void largeReportVersionIsComparedByValue() {
+
+    Report report = createSubmittedReport();
+
+    ReflectionTestUtils.setField(report, "version", 1000L);
+
+    mockReview(report);
+
+    doAnswer(
+            invocation -> {
+              ReflectionTestUtils.setField(report, "version", 1001L);
+              return null;
+            })
+        .when(repository)
+        .flush();
+
+    ReviewResponse response = service.approve(REPORT_ID, new ReportApproveRequest(1000L));
+
+    assertEquals(ReportStatus.APPROVED, response.status());
+    assertEquals(1001L, response.version());
+
+    verify(reviewAccess).markApproved(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
+  }
+
+  private void assertRejectError(ReportErrorCode expectedError) {
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () -> service.reject(REPORT_ID, new ReportRejectRequest(REJECTION_REASON, VERSION)));
+
+    assertEquals(expectedError, exception.getErrorCode());
+  }
+
   /** 테스트용 검토 대기 보고서를 생성한다. */
   private Report createSubmittedReport() {
 

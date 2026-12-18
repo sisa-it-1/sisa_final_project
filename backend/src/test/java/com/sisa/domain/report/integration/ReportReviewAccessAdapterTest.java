@@ -123,4 +123,69 @@ class ReportReviewAccessAdapterTest {
 
     verifyNoInteractions(transitions);
   }
+
+  @Test
+  void allowsBranchManagerReviewer() {
+
+    AssignmentActor manager =
+        new AssignmentActor(
+            3L, 10L, 300L, TaskRole.BRANCH_MANAGER, Set.of(20L), Set.of(), Set.of(20L));
+
+    when(actorResolver.requireActor()).thenReturn(manager);
+
+    assertEquals(new ReviewContext(10L, 3L), adapter.requireReviewer());
+  }
+
+  @Test
+  void rejectsForeignUserReviewContext() {
+
+    assertRejectedContext(new ReviewContext(10L, 999L));
+  }
+
+  @Test
+  void rejectsNullReviewContext() {
+
+    assertRejectedContext(null);
+  }
+
+  @Test
+  void rejectsMissingLockedReviewVersion() {
+
+    AssignmentView view =
+        new AssignmentView(30L, 10L, 20L, 100L, TaskAssignmentStatus.IN_REVIEW, null, false, true);
+
+    when(actorResolver.requireActor()).thenReturn(reviewer);
+
+    when(mutationAccess.requireForMutation(reviewer, 30L)).thenReturn(view);
+
+    BusinessException exception =
+        assertThrows(BusinessException.class, () -> adapter.lockForReview(context, 30L));
+
+    assertEquals(ReportErrorCode.STATE_CONFLICT, exception.getErrorCode());
+
+    verify(authorization).requireReviewAllowed(reviewer, view);
+    verifyNoInteractions(transitions);
+  }
+
+  private void assertRejectedContext(ReviewContext invalidContext) {
+
+    when(actorResolver.requireActor()).thenReturn(reviewer);
+
+    BusinessException lockFailure =
+        assertThrows(BusinessException.class, () -> adapter.lockForReview(invalidContext, 30L));
+
+    BusinessException approvalFailure =
+        assertThrows(BusinessException.class, () -> adapter.markApproved(invalidContext, 30L, 5L));
+
+    BusinessException rejectionFailure =
+        assertThrows(BusinessException.class, () -> adapter.markRejected(invalidContext, 30L, 5L));
+
+    assertEquals(ReportErrorCode.FORBIDDEN, lockFailure.getErrorCode());
+
+    assertEquals(ReportErrorCode.FORBIDDEN, approvalFailure.getErrorCode());
+
+    assertEquals(ReportErrorCode.FORBIDDEN, rejectionFailure.getErrorCode());
+
+    verifyNoInteractions(mutationAccess, authorization, transitions);
+  }
 }
