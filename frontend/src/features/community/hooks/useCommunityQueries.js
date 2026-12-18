@@ -1,148 +1,131 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useSearchParams } from "react-router"
 import { useAuth } from "@/features/auth/hooks/useAuth"
-import { createMockComment, createMockPost, deleteMockComment, deleteMockPost, fetchMockBoard, fetchMockBoards, fetchMockComments, fetchMockPost, fetchMockPosts, translateMockComment, translateMockPost, updateMockComment, updateMockPost } from "../mocks/communityMock"
-
-// ?mock=empty / ?mock=error を読む（仮データ確認用）
-function useMockMode() {
-  const [searchParams] = useSearchParams()
-  return searchParams.get("mock")
-}
-
-export function useBoards() {
-  const mode = useMockMode()
-  return useQuery({
-    queryKey: ["community", "boards", mode],
-    queryFn: () => fetchMockBoards(mode),
-  })
-}
+import { useCommunityApi } from "../api/communityApi"
 
 export const POST_PAGE_SIZE = 10
 
-export function useBoard(boardId) {
-  const mode = useMockMode()
+// 使う API と Query のキーの先頭。キーは利用者ごとに分ける
+// 画面で会社 ID が取れるようになったら、ここに会社 ID も入れる
+function useCommunity() {
+  const { user } = useAuth()
+  const { api, mode } = useCommunityApi()
+  return { api, base: ["community", user?.userId ?? null, mode] }
+}
+
+export function useBoards() {
+  const { api, base } = useCommunity()
   return useQuery({
-    queryKey: ["community", "board", boardId, mode],
-    queryFn: () => fetchMockBoard(boardId, mode),
+    queryKey: [...base, "boards"],
+    queryFn: ({ signal }) => api.fetchBoards({ signal }),
+  })
+}
+
+export function useBoard(boardId) {
+  const { api, base } = useCommunity()
+  return useQuery({
+    queryKey: [...base, "board", boardId],
+    queryFn: ({ signal }) => api.fetchBoard(boardId, { signal }),
   })
 }
 
 export function usePosts(boardId, page) {
-  const mode = useMockMode()
+  const { api, base } = useCommunity()
   return useQuery({
-    queryKey: ["community", "posts", boardId, page, mode],
-    queryFn: () => fetchMockPosts(boardId, page, POST_PAGE_SIZE, mode),
+    queryKey: [...base, "posts", boardId, page],
+    queryFn: ({ signal }) => api.fetchPosts(boardId, page, POST_PAGE_SIZE, { signal }),
   })
 }
 
 export function useCreatePost(boardId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: values => createMockPost(
-      boardId,
-      values,
-      { id: String(user.userId), displayName: user.displayName },
-      mode,
-    ),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["community", "posts", boardId] }),
+    mutationFn: values => api.createPost(boardId, values),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...base, "posts", boardId] }),
   })
 }
 
 export function usePost(postId) {
-  const mode = useMockMode()
+  const { api, base } = useCommunity()
   return useQuery({
-    queryKey: ["community", "post", postId, mode],
-    queryFn: () => fetchMockPost(postId, mode),
+    queryKey: [...base, "post", postId],
+    queryFn: ({ signal }) => api.fetchPost(postId, { signal }),
   })
 }
 
 export function useUpdatePost(postId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: values => updateMockPost(postId, values, String(user.userId), mode),
+    mutationFn: values => api.updatePost(postId, values),
     onSuccess: post => {
-      queryClient.setQueryData(["community", "post", postId, mode], post)
-      queryClient.invalidateQueries({ queryKey: ["community", "posts", post.boardId] })
+      queryClient.setQueryData([...base, "post", postId], post)
+      queryClient.invalidateQueries({ queryKey: [...base, "posts", post.boardId] })
     },
   })
 }
 
 export function useDeletePost(postId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ version }) => deleteMockPost(postId, version, String(user.userId), mode),
+    mutationFn: ({ version }) => api.deletePost(postId, version),
     onSuccess: (_, { boardId }) =>
-      queryClient.invalidateQueries({ queryKey: ["community", "posts", boardId] }),
+      queryClient.invalidateQueries({ queryKey: [...base, "posts", boardId] }),
   })
 }
 
 export function useComments(postId) {
-  const mode = useMockMode()
+  const { api, base } = useCommunity()
   return useQuery({
-    queryKey: ["community", "comments", postId, mode],
-    queryFn: () => fetchMockComments(postId, mode),
+    queryKey: [...base, "comments", postId],
+    queryFn: ({ signal }) => api.fetchComments(postId, { signal }),
   })
 }
 
 export function useCreateComment(postId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: content => createMockComment(
-      postId,
-      content,
-      { id: String(user.userId), displayName: user.displayName },
-      mode,
-    ),
+    mutationFn: content => api.createComment(postId, content),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["community", "comments", postId] })
-      queryClient.invalidateQueries({ queryKey: ["community", "posts"] })
+      queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] })
+      queryClient.invalidateQueries({ queryKey: [...base, "posts"] })
     },
   })
 }
 
 export function useUpdateComment(postId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ commentId, content, version }) =>
-      updateMockComment(commentId, content, version, String(user.userId), mode),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["community", "comments", postId] }),
+    mutationFn: ({ commentId, content, version }) => api.updateComment(commentId, content, version),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] }),
   })
 }
 
 export function useDeleteComment(postId) {
-  const mode = useMockMode()
-  const { user } = useAuth()
+  const { api, base } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ commentId, version }) =>
-      deleteMockComment(commentId, version, String(user.userId), mode),
+    mutationFn: ({ commentId, version }) => api.deleteComment(commentId, version),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["community", "comments", postId] })
-      queryClient.invalidateQueries({ queryKey: ["community", "posts"] })
+      queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] })
+      queryClient.invalidateQueries({ queryKey: [...base, "posts"] })
     },
   })
 }
 
 export function useTranslatePost(postId) {
-  const mode = useMockMode()
+  const { api } = useCommunity()
   return useMutation({
-    mutationFn: targetLanguage => translateMockPost(postId, targetLanguage, mode),
+    mutationFn: targetLanguage => api.translatePost(postId, targetLanguage),
   })
 }
 
 export function useTranslateComment(commentId) {
-  const mode = useMockMode()
+  const { api } = useCommunity()
   return useMutation({
-    mutationFn: targetLanguage => translateMockComment(commentId, targetLanguage, mode),
+    mutationFn: targetLanguage => api.translateComment(commentId, targetLanguage),
   })
 }
