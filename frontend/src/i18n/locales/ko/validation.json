@@ -12,5 +12,9 @@
   "passwordShort": "유니코드 코드 포인트 기준 8자 이상 입력해 주세요.",
   "passwordBytes": "UTF-8 기준 72바이트 이내로 입력해 주세요.",
   "passwordMismatch": "비밀번호가 일치하지 않습니다.",
-  "verificationCode": "0부터 9까지의 숫자 6자리를 입력해 주세요."
+  "verificationCode": "0부터 9까지의 숫자 6자리를 입력해 주세요.",
+  "branchNameLength": "매장명은 100자 이내로 입력해 주세요.",
+  "branchAddressLength": "주소는 255자 이내로 입력해 주세요.",
+  "invitationEmailAscii": "이메일 주소는 ASCII 문자로 입력해 주세요.",
+  "tenantNameLength": "회사명은 100자 이내로 입력해 주세요."
 }
