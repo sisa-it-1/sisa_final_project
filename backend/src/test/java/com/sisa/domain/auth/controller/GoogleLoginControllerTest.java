@@ -23,6 +23,7 @@ import com.sisa.domain.auth.service.LoginResult;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
+import com.sisa.global.security.TenantContext;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
@@ -155,6 +156,12 @@ class GoogleLoginControllerTest {
         .andExpect(jsonPath("$.accessToken").value(ACCESS_TOKEN))
         .andExpect(jsonPath("$.tokenType").value("Bearer"))
         .andExpect(jsonPath("$.expiresIn").value(899))
+        .andExpect(jsonPath("$.scope").value("ACCOUNT"))
+        .andExpect(jsonPath("$.tenantId").hasJsonPath())
+        .andExpect(jsonPath("$.tenantId").value(org.hamcrest.Matchers.nullValue()))
+        .andExpect(jsonPath("$.tenantContext").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.sid").doesNotHaveJsonPath())
+        .andExpect(jsonPath("$.sessionId").doesNotHaveJsonPath())
         .andExpect(jsonPath("$.user.userId").value(100))
         .andExpect(jsonPath("$.user.email").value("google-user@gmail.com"))
         .andExpect(jsonPath("$.user.status").value("ACTIVE"))
@@ -343,7 +350,8 @@ class GoogleLoginControllerTest {
     LoginUserResponse user =
         new LoginUserResponse(100L, "google-user@gmail.com", "Googleユーザー", UserStatus.ACTIVE);
 
-    LoginResponse response = new LoginResponse(ACCESS_TOKEN, "Bearer", 899L, user);
+    LoginResponse response =
+        new LoginResponse(ACCESS_TOKEN, "Bearer", 899L, user, TenantContext.account());
 
     ResponseCookie cookie =
         ResponseCookie.from("refresh_token", REFRESH_TOKEN)

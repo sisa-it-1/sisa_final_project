@@ -37,6 +37,7 @@ function createCoordinator(owner, api, tokens, options) {
   let active = null
   let control
   let sessionTarget = null
+  let activeContext = null
   let csrf = null
   let ending = null
   let logoutAttempt = null
@@ -55,6 +56,7 @@ function createCoordinator(owner, api, tokens, options) {
     generation++
     blocked = true
     sessionTarget = null
+    activeContext = null
     tokens.clearAccessToken()
     const obsolete = active
     const pendingCsrf = csrf
@@ -65,16 +67,19 @@ function createCoordinator(owner, api, tokens, options) {
     onChange(null)
   }
 
-  function commit(expected, candidate, user, newLogin) {
+  function commit(expected, candidate, user, replacesContext, context) {
     check(expected)
     tokens.setAccessToken(candidate)
-    if (newLogin) {
+    const contextChanged = activeContext &&
+      (activeContext.scope !== context.scope || activeContext.tenantId !== context.tenantId)
+    if (replacesContext || contextChanged) {
       generation++
       blocked = false
       // Publication can synchronously unmount the guest route.
       active?.login?.google?.committed()
     }
-    const session = Object.freeze({ user, expiresAt: candidate.expiresAt })
+    activeContext = context
+    const session = Object.freeze({ user, expiresAt: candidate.expiresAt, ...context })
     if (control) sessionTarget = control.capture()
     const committed = generation
     try {
@@ -90,7 +95,7 @@ function createCoordinator(owner, api, tokens, options) {
     check(expected)
     if (control || (active && !active.confirming)) throw new ApiError("busy")
     const obsolete = active
-    const session = commit(expected, candidate, profile(user), true)
+    const session = commit(expected, candidate, profile(user), true, { scope: "ACCOUNT", tenantId: null })
     obsolete?.controller.abort()
     return session
   }
@@ -102,7 +107,7 @@ function createCoordinator(owner, api, tokens, options) {
   }
 
   async function verify(flight, transaction) {
-    const { generation: expected, signal, login } = flight
+    const { generation: expected, signal, login, tenant } = flight
     check(expected)
     flight.started = true
     if (login) flight.target = control.capture()
@@ -110,16 +115,24 @@ function createCoordinator(owner, api, tokens, options) {
     const previous = current === null ? null : profile(current)
     if (!login && !previous && tokens.getAccessToken()) throw new ApiError("authentication")
 
-    const { candidate, user } = login
-      ? await dispatchLogin(login, transaction)
-      : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
-    // Acceptance also authorizes an exact-target logout queued during login.
-    // Validate the Google identity before acknowledging a dispatched response.
-    const googleUser = login?.method === "google" ? profile(user) : null
+    const { candidate, user, context } = tenant
+      ? await api.selectTenant(tenant.id, tenant.token, transaction.beforePost)
+      : login
+        ? await dispatchLogin(login, transaction)
+        : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
+    // An acknowledged login can authorize a logout targeting this operation.
+    let googleUser
+    if (login?.method === "google") {
+      if (context?.scope !== "ACCOUNT" || context.tenantId !== null) throw new ApiError("invalidResponse")
+      googleUser = profile(user)
+    }
     transaction?.received()
     if (login) flight.accepted = true
     check(expected)
     if (signal.aborted) throw new ApiError("cancelled")
+    if (tenant && (context.scope !== "TENANT" || context.tenantId !== tenant.id)) {
+      throw new ApiError("invalidResponse")
+    }
     store.requireAccessToken(candidate)
     const refreshed = googleUser ?? profile(user)
     flight.confirming = true
@@ -140,7 +153,7 @@ function createCoordinator(owner, api, tokens, options) {
     store.requireAccessToken(candidate)
     return () => {
       if (signal.aborted) throw new ApiError("cancelled")
-      return commit(expected, candidate, me, Boolean(login))
+      return commit(expected, candidate, me, Boolean(login || tenant), context)
     }
   }
 
@@ -149,7 +162,8 @@ function createCoordinator(owner, api, tokens, options) {
     try {
       check(expected)
       if (control) {
-        return await control.run(flight.login ? "login" : "refresh", flight.signal,
+        const kind = flight.tenant ? "tenant-context" : flight.login ? "login" : "refresh"
+        return await control.run(kind, flight.signal,
           transaction => verify(flight, transaction),
           () => { if (expected === generation) invalidate(expected) },
           flight.target, flight.login && { method: flight.login.method, google: flight.login.google })
@@ -165,10 +179,10 @@ function createCoordinator(owner, api, tokens, options) {
     }
   }
 
-  function start(expected, login, signal) {
+  function start(expected, { login, signal, tenant } = {}) {
     const controller = new AbortController()
     const flight = {
-      generation: expected, login, controller, waiters: 0, started: false,
+      generation: expected, login, tenant, controller, waiters: 0, started: false,
       target: control?.capture(),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     }
@@ -186,18 +200,28 @@ function createCoordinator(owner, api, tokens, options) {
     if (ending || active || csrf) throw new ApiError("busy")
     attempt?.check()
     const expected = generation
-    const flight = start(expected, { method, input, google: attempt }, signal)
+    const flight = start(expected, { login: { method, input, google: attempt }, signal })
     if (!attempt) google.actions.cancel()
     const session = await flight.promise
     check(expected + 1)
     return session
   }
 
+  async function selectTenant(id, token) {
+    api.validateTenantSelection(id)
+    if (disposed) throw new ApiError("cancelled")
+    if (ending || active || csrf) throw new ApiError("busy")
+    if (!getUser() || !sessionTarget) throw new ApiError("authentication")
+    const expected = generation
+    await start(expected, { tenant: { id, token } }).promise
+    check(expected + 1)
+  }
+
   async function request(signal, expected = generation) {
     if (signal?.aborted) throw new ApiError("cancelled")
     check(expected)
     if (blocked) throw new ApiError("authentication")
-    if (csrf || active?.login) throw new ApiError("busy")
+    if (csrf || active?.login || active?.tenant) throw new ApiError("busy")
     const flight = active?.generation === expected ? active : start(expected)
     flight.waiters++
 
@@ -235,6 +259,7 @@ function createCoordinator(owner, api, tokens, options) {
     get blocked() { return blocked },
     get active() { return active !== null || ending !== null },
     get csrfActive() { return csrf !== null },
+    get contextActive() { return Boolean(active?.tenant) },
     get controlStatus() { return control?.status },
     // Only the initiating tab can distinguish a rejection from a pre-dispatch failure.
     get logoutPhase() {
@@ -365,7 +390,7 @@ function createCoordinator(owner, api, tokens, options) {
   })
 
   return Object.assign(coordinator, {
-    google, logout, dispose, reconcile: control.reconcile,
+    google, logout, selectTenant, dispose, reconcile: control.reconcile,
     async login(credentials, signal, method = "local") {
       if (method !== "local") throw new ApiError("validation")
       return login(credentials, signal)

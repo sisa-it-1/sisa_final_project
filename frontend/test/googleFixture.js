@@ -7,7 +7,10 @@ export const enabled = {
   VITE_GOOGLE_CLIENT_ID: "synthetic.apps.googleusercontent.com",
 }
 export const input = { credential: "synthetic.google.credential" }
-export const result = { accessToken: "application.access.value", tokenType: "Bearer", expiresIn: 120, user }
+export const result = {
+  accessToken: "application.access.value", tokenType: "Bearer", expiresIn: 120,
+  user, scope: "ACCOUNT", tenantId: null,
+}
 export const challenge = { nonce: "A".repeat(43), expiresIn: 30 }
 export const preparation = ["csrf", "google/challenge"]
 

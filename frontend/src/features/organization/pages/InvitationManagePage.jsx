@@ -1,0 +1,336 @@
+import { Clock, Mail } from "lucide-react"
+import { useRef, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useOutletContext } from "react-router"
+import { getApiErrorKey } from "@/api/errorMessages"
+import { protectedApi } from "@/api/protectedApi"
+import { useTranslation } from "react-i18next"
+import { PageHeader } from "@/components/layout/PageHeader"
+import { EmptyState } from "@/components/common/EmptyState"
+import { Button } from "@/components/ui/button"
+import InvitationForm from "../components/InvitationForm"
+import { invitationListOptions, issueInvitation, revokeInvitation } from "../api/organizationQueries"
+import { OrganizationPagination, OrganizationQueryState } from "../components/OrganizationPageControls"
+import { useActiveBranches } from "../hooks/useActiveBranches"
+import { useOrganizationRole } from "../hooks/useOrganizationRole"
+import { isTenantCreationUnconfirmed as isUnconfirmed } from "../api/createTenantMutation"
+
+const statuses = ["PENDING", "ACCEPTED", "REVOKED"]
+
+const statusClassNames = {
+  PENDING: "bg-primary/10 text-primary",
+  ACCEPTED: "bg-green-100 text-green-700",
+  REVOKED: "bg-muted text-muted-foreground",
+  EXPIRED: "bg-destructive/10 text-destructive",
+}
+
+export default function InvitationManagePage() {
+  const { t, i18n } = useTranslation()
+
+  const context = useOutletContext()
+  const client = useQueryClient()
+  const role = useOrganizationRole()
+  const branches = useActiveBranches()
+  const [selectedStatus, setSelectedStatus] = useState("")
+  const [selectedBranchId, setSelectedBranchId] = useState("")
+  const [page, setPage] = useState(0)
+  const [showForm, setShowForm] = useState(false)
+  const [inviteUrl, setInviteUrl] = useState(null)
+  const [revokeTargetId, setRevokeTargetId] = useState(null)
+  const [revokeFeedback, setRevokeFeedback] = useState(null)
+  const [working, setWorking] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
+  const inFlight = useRef(false)
+  const list = useQuery(invitationListOptions(protectedApi, context, {
+    branchId: selectedBranchId, status: selectedStatus, page,
+  }))
+  const visibleInvitations = list.data?.items ?? []
+  const inviteAllowed = list.isSuccess && role.isSuccess && branches.isSuccess
+
+  const dateFormatter = new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  })
+
+  async function change(operation) {
+    if (inFlight.current || uncertain) return { ok: false }
+    inFlight.current = true
+    setWorking(true)
+    try {
+      const result = await operation()
+      await client.invalidateQueries({ queryKey: ["organization", "invitations", context.userId, context.tenantId] })
+      return { ok: true, result }
+    } catch (error) {
+      if (isUnconfirmed(error)) setUncertain(true)
+      return { ok: false, errorKey: error.code === "ORG_INVITATION_CONFLICT"
+        ? "organization.invitations.form.errors.duplicate" : getApiErrorKey(error) }
+    } finally {
+      inFlight.current = false
+      setWorking(false)
+    }
+  }
+
+  async function handleCreateInvitation(values) {
+    const result = await change(() => issueInvitation(protectedApi, values))
+    if (result.ok) {
+      setInviteUrl(new URL(result.result.inviteUrl, window.location.origin).href)
+      setShowForm(false)
+      setPage(0)
+      setRevokeFeedback(null)
+    }
+    return result
+  }
+
+  function handleRequestRevoke(invitationId) {
+    setRevokeFeedback(null)
+    setRevokeTargetId(invitationId)
+  }
+
+  function handleCancelRevoke() {
+    setRevokeTargetId(null)
+  }
+
+  async function handleConfirmRevoke(invitationId) {
+    if (revokeTargetId !== invitationId || working || uncertain) return
+    const result = await change(() => revokeInvitation(protectedApi, invitationId))
+    setRevokeTargetId(null)
+    setRevokeFeedback({ type: result.ok ? "success" : "error", message: result.ok
+      ? "organization.invitations.revoke.success" : result.errorKey ?? "organization.invitations.revoke.failed" })
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("organization.invitations.title")}
+        description={t("organization.invitations.description")}
+      />
+
+      <OrganizationQueryState query={role} />
+      <OrganizationQueryState query={branches} />
+      <OrganizationQueryState query={list} />
+      {uncertain && <p role="alert">{t("organization.mutationUnconfirmed")}</p>}
+      {inviteUrl && <section className="space-y-2 rounded-xl border p-4">
+        <label className="grid gap-2">
+          <span>{t("organization.invitations.issuedLink")}</span>
+          <input className="rounded-md border bg-background p-2" readOnly value={inviteUrl}
+            onFocus={event => event.target.select()} />
+        </label>
+        <Button type="button" variant="outline" onClick={() => setInviteUrl(null)}>{t("organization.invitations.form.cancel")}</Button>
+      </section>}
+
+      {inviteAllowed && (showForm ? (
+        <section className="space-y-5 rounded-xl border bg-card p-4 sm:p-6">
+          <h2 className="text-lg font-semibold">
+            {t("organization.invitations.form.title")}
+          </h2>
+
+          <InvitationForm
+            branches={branches.data}
+            staffOnly={role.role !== "HQ_ADMIN"}
+            disabled={uncertain || working}
+            onSubmit={handleCreateInvitation}
+            onCancel={() => setShowForm(false)}
+          />
+        </section>
+      ) : (
+        <Button disabled={uncertain} onClick={() => { setInviteUrl(null); setShowForm(true) }}>
+          {t("organization.invitations.form.title")}
+        </Button>
+      ))}
+
+      {revokeFeedback && (
+        <p
+          role={revokeFeedback.type === "error" ? "alert" : "status"}
+          className={`rounded-md border p-3 text-sm ${
+            revokeFeedback.type === "error"
+              ? "bg-destructive/10 text-destructive"
+              : "bg-primary/10 text-primary"
+          }`}
+        >
+          {t(revokeFeedback.message)}
+        </p>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-2">
+          <label
+            htmlFor="invitation-status-filter"
+            className="text-sm font-medium"
+          >
+            {t("organization.invitations.filter.status")}
+          </label>
+
+          <select
+            id="invitation-status-filter"
+            value={selectedStatus}
+            onChange={event => {
+              setSelectedStatus(event.target.value)
+              setPage(0)
+              setRevokeTargetId(null)
+            }}
+            className="h-11 rounded-md border bg-background px-3 text-sm"
+          >
+            <option value="">
+              {t("organization.invitations.filter.allStatuses")}
+            </option>
+
+            {statuses.map(status => (
+              <option key={status} value={status}>
+                {t(`organization.invitations.status.${status}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid gap-2">
+          <label
+            htmlFor="invitation-branch-filter"
+            className="text-sm font-medium"
+          >
+            {t("organization.invitations.filter.branch")}
+          </label>
+
+          <select
+            id="invitation-branch-filter"
+            value={selectedBranchId}
+            onChange={event => {
+              setSelectedBranchId(event.target.value)
+              setPage(0)
+              setRevokeTargetId(null)
+            }}
+            className="h-11 rounded-md border bg-background px-3 text-sm"
+          >
+            <option value="">
+              {t("organization.invitations.filter.allBranches")}
+            </option>
+
+            {(branches.data ?? []).map(branch => (
+              <option key={branch.id} value={branch.id}>
+                {branch.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {list.isSuccess && visibleInvitations.length === 0 && <EmptyState />}
+      {list.isSuccess && visibleInvitations.length > 0 && (
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {visibleInvitations.map(invitation => {
+            const displayStatus = invitation.status === "PENDING" && invitation.expired ? "EXPIRED" : invitation.status
+            const canRevoke = invitation.status === "PENDING"
+            const isConfirming = revokeTargetId === invitation.id
+
+            return (
+              <li
+                key={invitation.id}
+                className="space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Mail aria-hidden="true" className="size-5" />
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h2 className="font-semibold wrap-anywhere">
+                      {invitation.email}
+                    </h2>
+
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                      statusClassNames[displayStatus]
+                    }`}
+                  >
+                    {t(`organization.invitations.status.${displayStatus}`)}
+                  </span>
+                </div>
+
+                <div className="space-y-3 border-t pt-4">
+                  <div className="flex items-start gap-2">
+                    <Clock
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    />
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-muted-foreground">
+                        {t("organization.invitations.expiresAt")}
+                      </p>
+
+                      <p className="text-sm wrap-anywhere">
+                        {dateFormatter.format(new Date(invitation.expiresAt))}{" "}
+                        UTC
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {canRevoke && (
+                  <div className="space-y-3 border-t pt-4">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full text-destructive"
+                      disabled={uncertain || working}
+                      aria-expanded={isConfirming}
+                      aria-controls={
+                        isConfirming
+                          ? `revoke-confirmation-${invitation.id}`
+                          : undefined
+                      }
+                      onClick={() =>
+                        isConfirming
+                          ? handleCancelRevoke()
+                          : handleRequestRevoke(invitation.id)
+                      }
+                    >
+                      {t("organization.invitations.revoke.button")}
+                    </Button>
+
+                    {isConfirming && (
+                      <section
+                        id={`revoke-confirmation-${invitation.id}`}
+                        className="space-y-3 rounded-md border border-destructive/30 bg-destructive/5 p-3"
+                      >
+                        <h3 className="text-sm font-semibold">
+                          {t("organization.invitations.revoke.title")}
+                        </h3>
+
+                        <p className="text-sm text-muted-foreground">
+                          {t("organization.invitations.revoke.description")}
+                        </p>
+
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={handleCancelRevoke}
+                          >
+                            {t("organization.invitations.revoke.cancel")}
+                          </Button>
+
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={uncertain || working}
+                            onClick={() => handleConfirmRevoke(invitation.id)}
+                          >
+                            {t("organization.invitations.revoke.confirm")}
+                          </Button>
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {list.isSuccess && <OrganizationPagination data={list.data} onPage={setPage} disabled={working} />}
+    </div>
+  )
+}

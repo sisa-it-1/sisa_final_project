@@ -33,6 +33,9 @@ class RateLimitIdentifierHasherTest {
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
+  private static final IpOnlyEndpointPolicy TENANT_CONTEXT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(30, Duration.ofMinutes(1)));
+
   private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
@@ -191,7 +194,8 @@ class RateLimitIdentifierHasherTest {
             REFRESH_POLICY,
             REFRESH_POLICY,
             REFRESH_POLICY,
-            LOGOUT_POLICY);
+            LOGOUT_POLICY,
+            TENANT_CONTEXT_POLICY);
     return new RateLimitIdentifierHasher(properties);
   }
 }

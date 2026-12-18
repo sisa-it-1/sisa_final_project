@@ -160,5 +160,214 @@
     "resendUncertain": "再発行の結果を確認できませんでした。新しいコードが発行されている可能性があります。最新のメールをご確認ください。",
     "unavailable": "現在メール認証を利用できません。",
     "continue": "メールアドレス認証へ進む"
+  },
+  "organization": {
+    "mutationUnconfirmed": "処理結果を確認できませんでした。再操作する前に一覧を確認してください。",
+    "pagination": {
+      "previous": "前へ",
+      "next": "次へ",
+      "position": "{{page}} / {{total}} ページ"
+    },
+    "branches": {
+      "conflict": "同じ会社に同名の店舗があります。",
+      "title": "店舗一覧",
+      "description": "所属する店舗を確認できます。",
+      "mockNotice": "開発用サンプルデータ",
+      "addressNotSet": "住所未登録",
+      "status": {
+        "ACTIVE": "有効",
+        "INACTIVE": "無効"
+      },
+      "form": {
+        "name": "店舗名",
+        "namePlaceholder": "例：新宿店",
+        "address": "住所",
+        "addressPlaceholder": "例：東京都新宿区",
+        "cancel": "キャンセル",
+        "create": "登録する",
+        "update": "保存する",
+        "submitting": "保存中…"
+      },
+      "create": {
+        "title": "店舗登録"
+      },
+      "edit": {
+        "title": "店舗編集"
+      }
+    },
+    "members": {
+      "title": "スタッフ一覧",
+      "description": "スタッフの所属と権限を確認できます。",
+      "mockNotice": "開発用サンプルデータ",
+      "affiliatedBranches": "所属店舗",
+      "noBranches": "個別店舗への所属なし",
+      "unknownBranch": "店舗情報なし",
+      "tenantRole": {
+        "HQ_ADMIN": "本部管理者",
+        "MEMBER": "一般社員"
+      },
+      "branchRole": {
+        "MANAGER": "店長",
+        "STAFF": "スタッフ"
+      },
+      "status": {
+        "ACTIVE": "有効",
+        "INACTIVE": "無効"
+      },
+      "filter": {
+        "branch": "店舗",
+        "allBranches": "すべての店舗"
+      },
+      "edit": {
+        "title": "所属・権限の編集",
+        "tenantTitle": "会社所属",
+        "branchTitle": "店舗所属",
+        "role": "権限",
+        "status": "所属状態",
+        "save": "保存する",
+        "saving": "保存中…",
+        "errors": {
+          "conflict": "現在の所属状況ではこの変更を保存できません。",
+          "lastActiveHqAdmin": "最後の有効な本部管理者の権限や所属状態は変更できません。",
+          "membershipInactive": "会社所属が無効のため、店舗所属を変更できません。",
+          "branchNotFound": "有効な店舗が見つかりません。"
+        },
+        "saved": "所属・権限を保存しました。",
+        "selectBranch": "店舗を選択してください",
+        "newAssignment": "保存すると、この店舗への所属が追加されます。"
+      }
+    },
+    "invitations": {
+      "issuedLink": "招待リンク（この画面でコピーしてください）",
+      "title": "招待管理",
+      "description": "スタッフへの招待状況を確認できます。",
+      "mockNotice": "開発用サンプルデータ",
+      "expiresAt": "有効期限（UTC）",
+      "noBranch": "店舗指定なし",
+      "status": {
+        "PENDING": "招待中",
+        "ACCEPTED": "承諾済み",
+        "REVOKED": "取消済み",
+        "EXPIRED": "期限切れ"
+      },
+      "filter": {
+        "status": "招待状態",
+        "allStatuses": "すべての状態",
+        "branch": "店舗",
+        "allBranches": "すべての店舗"
+      },
+      "form": {
+        "title": "スタッフ招待",
+        "email": "メールアドレス",
+        "emailPlaceholder": "staff@example.com",
+        "tenantRole": "会社権限",
+        "branch": "店舗",
+        "branchPlaceholder": "店舗を選択してください",
+        "branchRole": "店舗権限",
+        "branchRolePlaceholder": "権限を選択してください",
+        "submit": "招待を発行",
+        "submitting": "発行中...",
+        "cancel": "キャンセル",
+        "ttlNotice": "招待リンクの有効期限は24時間です。",
+        "failed": "招待の発行に失敗しました。",
+        "errors": {
+          "duplicate": "このメールアドレスには有効な招待が存在します。",
+          "branchNotFound": "選択した店舗は利用できません。"
+        }
+      },
+      "revoke": {
+        "button": "招待を取り消す",
+        "title": "招待を取り消しますか？",
+        "description": "取り消すと、発行済みの招待リンクは利用できなくなります。",
+        "confirm": "取り消す",
+        "cancel": "戻る",
+        "success": "招待を取り消しました。",
+        "failed": "招待の取り消しに失敗しました。"
+      },
+      "accept": {
+        "signIn": "招待を承諾するには、招待されたメールアドレスでログインしてください。",
+        "title": "招待を受ける",
+        "description": "会社への招待を承諾します。",
+        "notice": "招待を承諾すると、会社への所属が追加されます。",
+        "button": "招待を承諾する",
+        "accepting": "承諾中...",
+        "successTitle": "招待を承諾しました",
+        "successDescription": "会社選択画面から所属する会社を確認できます。",
+        "selectTenant": "会社選択へ進む",
+        "tokenMissing": "招待リンクが見つかりません。招待リンクをもう一度開いてください。",
+        "errors": {
+          "invalid": "招待が無効、期限切れ、または使用済みです。",
+          "forbidden": "この招待を承諾することはできません。",
+          "conflict": "現在の所属情報と招待内容が競合しています。",
+          "unconfirmed": "招待の承諾結果を確認できませんでした。再度承諾する前に会社一覧を確認してください。"
+        }
+      }
+    },
+    "tenants": {
+      "title": "会社を選択",
+      "description": "利用する会社を選択してください。",
+      "membershipsDescription": "所属する会社と役割を確認できます。",
+      "mockNotice": "開発用サンプルデータ",
+      "select": "この会社を選択",
+      "selectCompany": "「{{name}}」を選択",
+      "selectionBusy": "認証処理の完了後に、もう一度選択してください。",
+      "selectionMembershipRequired": "この会社を選択するには有効な所属が必要です。",
+      "selected": "選択済み",
+      "selectedMessage": "「{{name}}」を選択しました。",
+      "emptyTitle": "所属する会社がありません",
+      "emptyDescription": "会社への招待を受けるか、新しい会社を登録してください。",
+      "form": {
+        "name": "会社名",
+        "namePlaceholder": "株式会社〇〇",
+        "nameHelp": "100文字以内で入力してください。",
+        "createSubmit": "会社を登録",
+        "editSubmit": "変更を保存",
+        "submitting": "処理中...",
+        "cancel": "戻る",
+        "failed": "処理に失敗しました。",
+        "errors": {
+          "forbidden": "この操作を実行する権限がありません。",
+          "notFound": "会社が見つかりません。"
+        }
+      },
+      "create": {
+        "title": "会社登録",
+        "description": "会社を登録すると、本社管理者として所属します。",
+        "button": "新しい会社を登録",
+        "forbidden": "すでに会社に所属しているため、新しい会社を登録できません。",
+        "unconfirmed": "会社の登録結果を確認できませんでした。再度登録する前に会社一覧を確認してください。",
+        "backToList": "会社選択に戻る"
+      },
+      "settings": {
+        "title": "会社情報",
+        "description": "選択中の会社情報を確認・編集できます。",
+        "status": "ステータス",
+        "active": "有効",
+        "role": "会社権限",
+        "readOnly": "会社情報を変更する権限がありません。",
+        "success": "会社情報を更新しました。",
+        "noTenant": "会社が選択されていません。",
+        "selectTenant": "会社を選択する"
+      }
+    }
+  },
+  "reports": {
+    "title": "業務報告",
+    "assignmentId": "業務割り当てID",
+    "version": "業務割り当てバージョン",
+    "memo": "業務実施内容",
+    "photos": "添付写真",
+    "delete": "削除",
+    "submit": "報告書を提出",
+    "success": "報告書が提出されました。",
+    "invalidPhoto": "5MB以下のJPGまたはPNG画像を3枚まで添付できます。",
+    "unknown": "処理結果を確認できません。再送信前に処理状況を確認してください。",
+    "reviewQueue": "承認待ち一覧",
+    "branchId": "店舗ID（任意）",
+    "approve": "承認",
+    "reject": "差し戻し",
+    "approveConfirm": "この報告書を承認しますか？",
+    "rejectConfirm": "この報告書を差し戻しますか？",
+    "reviewSuccess": "報告書の確認が完了しました。"
   }
 }

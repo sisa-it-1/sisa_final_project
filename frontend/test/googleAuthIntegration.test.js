@@ -13,6 +13,11 @@ const path = "google/login"
 const post = ["csrf", path]
 const confirmed = [...post, "me"]
 const blocked = { ...record, state: "blocked" }
+const selection = ["csrf", "tenant-context", "me"]
+
+function tenantResult(tenantId) {
+  return { ...result, accessToken: `tenant.${tenantId}.access`, scope: "TENANT", tenantId }
+}
 
 // Verify and separate preparation traffic so every original login-only
 // request order and lock-count assertion still covers exactly that flight.
@@ -90,7 +95,10 @@ test("Google login confirms only the application candidate under the shared lock
   ])
   assert.deepEqual(snapshots, [
     { status: "authenticating", expired: false, user: null },
-    { status: "authenticated", expired: false, user: { ...user, displayName: "Verified" }, expiresAt: now + 120000 },
+    {
+      status: "authenticated", expired: false, user: { ...user, displayName: "Verified" },
+      expiresAt: now + 120000, scope: "ACCOUNT", tenantId: null,
+    },
   ])
   assert.equal(tokens.getAccessToken().accessToken, result.accessToken)
   assert.equal(env.client.getQueryCache().getAll().length, 0)
@@ -195,6 +203,10 @@ test("CSRF response loss before Google dispatch leaves explicit local login avai
 })
 
 for (const [name, changes] of [
+  ["missing scope", { scope: undefined }],
+  ["missing tenantId", { tenantId: undefined }],
+  ["TENANT scope", { scope: "TENANT", tenantId: "101" }],
+  ["a tenantId on ACCOUNT scope", { tenantId: "101" }],
   ["missing user", { user: null }],
   ["empty email", { user: { ...user, email: "" } }],
   ["inactive user", { user: { ...user, status: "PENDING" } }],
@@ -669,6 +681,95 @@ test("verified Google session uses application Bearers, scheduled rotation and o
   assert.deepEqual(env.calls, [...confirmed, "GET", ...rotation, "GET", "csrf", "logout"])
 })
 
+test("Google login can select and switch tenants, discarding old work and keeping the new tenant through Refresh", async t => {
+  const env = fixture(t)
+  const owner = await guest(env)
+  await env.callback(input)
+  const epoch = env.read().epoch
+  const tenantA = tenantResult("101")
+  const tenantB = tenantResult("102")
+  const rotated = { ...tenantB, accessToken: "tenant.102.rotated" }
+  env.replies["tenant-context"] = async request => {
+    const { tenantId } = await request.json()
+    const selectingA = tenantId === "101"
+    assert.equal(request.headers.get("Authorization"),
+      "Bearer " + (selectingA ? result.accessToken : tenantA.accessToken))
+    return Response.json(selectingA ? tenantA : tenantB)
+  }
+  await owner.actions.selectTenant("101")
+  assert.equal(owner.getSnapshot().scope, "TENANT")
+  assert.equal(owner.getSnapshot().tenantId, "101")
+  assert.equal(tokens.getAccessToken().accessToken, tenantA.accessToken)
+
+  const oldResponse = pause()
+  const oldKey = ["private", user.userId, "101"]
+  env.client.setQueryData(oldKey, ["old data"])
+  env.business = async request => {
+    assert.equal(request.headers.get("Authorization"), "Bearer " + tenantA.accessToken)
+    await oldResponse.wait()
+    return Response.json(["late data"])
+  }
+  const discarded = rejects(owner.protectedApi.get("/fixtures/private", { replay: true }), "cancelled")
+  await oldResponse.started
+  await owner.actions.selectTenant("102")
+  assert.equal(owner.getSnapshot().tenantId, "102")
+  assert.equal(tokens.getAccessToken().accessToken, tenantB.accessToken)
+  assert.equal(env.client.getQueryData(oldKey), undefined)
+  assert.equal(env.read().epoch, epoch)
+  const switchMarker = env.read().operation
+  assert.equal(env.read().contextChange, switchMarker)
+  oldResponse.release()
+  await discarded
+
+  const newKey = ["private", user.userId, "102"]
+  env.client.setQueryData(newKey, ["new data"])
+  const refreshing = pause()
+  env.replies.refresh = async () => {
+    await refreshing.wait()
+    return Response.json(rotated)
+  }
+  t.mock.timers.tick(90000)
+  await refreshing.started
+  await rejects(owner.actions.selectTenant("101"), "busy")
+  refreshing.release()
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().tenantId, "102")
+  assert.equal(tokens.getAccessToken().accessToken, rotated.accessToken)
+  assert.deepEqual(env.client.getQueryData(newKey), ["new data"])
+  assert.equal(env.read().epoch, epoch)
+  assert.equal(env.read().contextChange, switchMarker)
+  assert.deepEqual(env.calls, [...confirmed, ...selection, "GET", ...selection, ...rotation])
+})
+
+test("Logout waits for an in-flight tenant switch after Google login and prevents late publication", async t => {
+  const env = fixture(t)
+  const owner = await guest(env)
+  await env.callback(input)
+  env.replies["tenant-context"] = () => Response.json(tenantResult("101"))
+  await owner.actions.selectTenant("101")
+
+  const switched = pause()
+  env.replies["tenant-context"] = async () => {
+    await switched.wait()
+    return Response.json(tenantResult("102"))
+  }
+  const cancelled = rejects(owner.actions.selectTenant("102"), "cancelled")
+  await switched.started
+  t.mock.timers.tick(90000)
+  env.resume()
+  const ending = owner.actions.signOut()
+  const beforeLogout = [...confirmed, ...selection, "csrf", "tenant-context"]
+  assert.deepEqual(env.calls, beforeLogout)
+  assert.equal(owner.getSnapshot().status, "loggingOut")
+  assert.equal(tokens.getAccessToken(), null)
+  switched.release()
+  await Promise.all([ending, cancelled])
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.loggedOut")
+  assert.equal(owner.getSnapshot().tenantId, undefined)
+  assert.equal(tokens.getAccessToken(), null)
+  assert.deepEqual(env.calls, [...beforeLogout, "csrf", "logout"])
+})
+
 test("expiry hides a Google session and matching Refresh and Me cannot substitute another user", async t => {
   const env = fixture(t)
   const owner = await guest(env)
@@ -701,11 +802,39 @@ async function secondTab(t, env) {
   })
   install(browser)
   const otherTokens = await import("../src/features/auth/lib/accessToken.js?googleTab")
-  const owner = createAuthOwner(new QueryClient(), { origin, browser, tokens: otherTokens, env: enabled })
+  const cache = new QueryClient()
+  const owner = createAuthOwner(cache, { origin, browser, tokens: otherTokens, env: enabled })
   t.after(() => owner.dispose())
   await owner.initialize()
-  return { owner, otherTokens, browser }
+  return { owner, otherTokens, browser, cache }
 }
+
+test("a tab that misses a Google session's tenant switch discards the old tenant on its next request", async t => {
+  const env = fixture(t)
+  const owner = await guest(env)
+  await env.callback(input)
+  const tenantA = tenantResult("101")
+  const tenantB = tenantResult("102")
+  env.replies["tenant-context"] = () => Response.json(tenantA)
+  await owner.actions.selectTenant("101")
+  env.replies.refresh = () => Response.json(tenantA)
+  const other = await secondTab(t, env)
+  assert.equal(other.owner.getSnapshot().tenantId, "101")
+  const oldKey = ["private", user.userId, "101"]
+  other.cache.setQueryData(oldKey, ["old data"])
+  const epoch = env.read().epoch
+
+  env.replies["tenant-context"] = () => Response.json(tenantB)
+  await owner.actions.selectTenant("102")
+  assert.equal(env.read().epoch, epoch)
+  assert.equal(other.owner.getSnapshot().tenantId, "101")
+  await rejects(other.owner.protectedApi.get("/fixtures/private"), "authentication")
+  assert.equal(other.owner.getSnapshot().user, null)
+  assert.equal(other.otherTokens.getAccessToken(), null)
+  assert.equal(other.cache.getQueryData(oldKey), undefined)
+  assert.equal(owner.getSnapshot().tenantId, "102")
+  assert.deepEqual(env.calls, [...confirmed, ...selection, ...rotation, ...selection])
+})
 
 for (const [first, event] of [["local", "storage"], ["google", "pageshow"], ["google", "focus"]]) {
   test(event + " retires the old " + first + " session on cross-tab login without adopting the new one", async t => {

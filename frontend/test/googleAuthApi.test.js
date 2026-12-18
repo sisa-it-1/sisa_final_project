@@ -30,7 +30,10 @@ const csrf = { headerName: "X-XSRF-TOKEN", parameterName: "_csrf", token: "test_
 const credential = "fixture.signed.value"
 const challenge = { nonce: "a_".repeat(21) + "8", expiresIn: 17 }
 const user = { userId: 1, email: "test@example.test", displayName: "Test", status: "ACTIVE" }
-const login = { accessToken: "app.payload.signature", tokenType: "Bearer", expiresIn: 37, user }
+const login = {
+  accessToken: "app.payload.signature", tokenType: "Bearer", expiresIn: 37,
+  user, scope: "ACCOUNT", tenantId: null,
+}
 const now = 1800000000000
 
 function transport(t) {
@@ -121,9 +124,10 @@ test("login preserves the credential and returns an uncommitted application cand
     t.mock.timers.tick(800)
     return Response.json(csrf)
   })
-  const { candidate, user: profile } = await googleLogin({ credential: maximum, extra: true })
+  const { candidate, user: profile, context } = await googleLogin({ credential: maximum, extra: true })
   assert.ok(await calls[1].text() === JSON.stringify({ credential: maximum }))
   assert.deepEqual(profile, user)
+  assert.deepEqual(context, { scope: "ACCOUNT", tenantId: null })
   assert.ok(candidate.accessToken === login.accessToken)
   assert.equal(candidate.expiresAt, now + 37000)
   assert.equal(candidate.expiresIn, 37)

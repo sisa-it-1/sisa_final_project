@@ -4,25 +4,56 @@ import { requireAccessToken } from "../features/auth/lib/accessToken.js"
 import { transportPolicy } from "./client.js"
 import { ApiError, normalizeApiError } from "./errors.js"
 
-// Keep this instance private. No request interceptors or caller config between
-// the last ownership check and the fetch adapter.
+// 기존 JSON 응답 검증
+function parseJsonResponse(text, headers, status) {
+  if (status === 204) return null
+
+  try {
+    if (!/^application\/(?:problem\+)?json(?:;|$)/i.test(headers.get("content-type"))) {
+      throw new ApiError("invalidResponse")
+    }
+
+    const data = JSON.parse(text)
+
+    if (status >= 400 && data?.status !== undefined && data.status !== status) return null
+
+    return data
+  } catch {
+    if (status >= 400) return null
+
+    throw new ApiError("invalidResponse")
+  }
+}
+
+// 사진 조회 응답을 이미지 데이터로 변환
+function parsePhotoResponse(data, headers, status) {
+  // 서버에서 오류가 발생하면 기존 JSON 오류 처리 사용
+  if (status >= 400) {
+    const text = data instanceof ArrayBuffer
+      ? new TextDecoder().decode(data)
+      : ""
+
+    return parseJsonResponse(text, headers, status)
+  }
+
+  const type = headers.get("content-type")?.split(";")[0].trim().toLowerCase()
+
+  // JPEG, PNG 형식의 이미지 응답만 허용
+  if (
+    !["image/jpeg", "image/png"].includes(type) ||
+    !(data instanceof ArrayBuffer) ||
+    data.byteLength === 0
+  ) {
+    throw new ApiError("invalidResponse")
+  }
+
+  return new Blob([data], { type })
+}
+
 const transport = axios.create({
   ...transportPolicy,
   headers: { Accept: "application/json, application/problem+json" },
-  transformResponse(text, headers, status) {
-    if (status === 204) return null
-    try {
-      if (!/^application\/(?:problem\+)?json(?:;|$)/i.test(headers.get("content-type"))) {
-        throw new ApiError("invalidResponse")
-      }
-      const data = JSON.parse(text)
-      if (status >= 400 && data?.status !== undefined && data.status !== status) return null
-      return data
-    } catch {
-      if (status >= 400) return null
-      throw new ApiError("invalidResponse")
-    }
-  },
+  transformResponse: parseJsonResponse,
 })
 
 function validate(condition) {
@@ -90,7 +121,23 @@ function snapshot(method, args) {
   validate(replay === undefined || typeof replay === "boolean")
   if (signal?.aborted) throw new ApiError("cancelled")
   if (body) validate(args[1] && typeof args[1] === "object")
-  const data = body ? JSON.stringify(json(args[1])) : undefined
+  // 업무 보고 사진 업로드 경로인지 확인
+  const photoUpload = method === "post" &&
+    /^\/assignments\/[1-9]\d{0,18}\/attachments$/.test(path)
+
+  let data
+
+  if (photoUpload) {
+    // 업로드할 사진이 File 객체인지 검증
+    validate(args[1] instanceof File)
+
+    // 백엔드의 @RequestPart("file")과 이름을 일치시킴
+    data = new FormData()
+    data.append("file", args[1])
+  } else if (body) {
+    // 일반 API는 기존 JSON 전송 방식 유지
+    data = JSON.stringify(json(args[1]))
+  }
   return {
     method, path, query: queryString(params), data, replay, dispatched: false,
     signal: signal && AbortSignal.any([signal]),
@@ -121,13 +168,33 @@ export function createProtectedClient({ capture, current, prepare, mutate }) {
     endpoint(method, path)
     validate((method === "get") === !csrf)
     const headers = {}
-    if (data !== undefined) headers["Content-Type"] = "application/json"
+    // JSON 요청에만 Content-Type을 지정한다.
+    if (typeof data === "string") headers["Content-Type"] = "application/json"
     if (csrf) headers[csrf.headerName] = csrf.token
     const { accessToken } = requireAccessToken(current(operation))
     headers.Authorization = "Bearer " + accessToken
     operation.dispatched = true
     try {
-      const response = await transport.request({ method, url: path + query, headers, data, signal })
+      // 사진 조회 경로인지 확인
+      const photoRead = method === "get" &&
+        /^\/attachments\/[1-9]\d{0,18}\/content$/.test(path)
+
+      if (photoRead) {
+        headers.Accept = "image/jpeg, image/png, application/json, application/problem+json"
+      }
+
+      // 사진 조회의 경우 바이너리 데이터로 응답받는다.
+      const response = await transport.request({
+        method,
+        url: path + query,
+        headers,
+        data,
+        signal,
+        ...(photoRead && {
+          responseType: "arraybuffer",
+          transformResponse: parsePhotoResponse,
+        }),
+      })
       return response.data
     } catch (error) {
       const failure = normalizeApiError(error)
