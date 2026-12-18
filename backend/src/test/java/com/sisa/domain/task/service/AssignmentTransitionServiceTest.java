@@ -2,16 +2,24 @@ package com.sisa.domain.task.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.task.entity.Task;
 import com.sisa.domain.task.entity.TaskAssignment;
 import com.sisa.domain.task.entity.TaskAssignmentStatus;
+import com.sisa.domain.task.entity.TaskStatus;
+import com.sisa.domain.task.error.TaskErrorCode;
 import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.domain.task.repository.TaskRepository;
+import com.sisa.global.error.BusinessException;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -19,6 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -81,7 +91,10 @@ class AssignmentTransitionServiceTest {
             () ->
                 service.transition(
                     actor, 100L, TaskAssignmentStatus.ASSIGNED, TaskAssignmentStatus.IN_REVIEW, 3L))
-        .isInstanceOf(RuntimeException.class);
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
 
     assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
   }
@@ -129,7 +142,11 @@ class AssignmentTransitionServiceTest {
             () ->
                 service.transition(
                     actor, 100L, TaskAssignmentStatus.ASSIGNED, TaskAssignmentStatus.IN_REVIEW, 2L))
-        .isInstanceOf(RuntimeException.class);
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode())
+                    .isEqualTo(TaskErrorCode.TASK_VERSION_CONFLICT));
 
     assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
   }
@@ -144,8 +161,224 @@ class AssignmentTransitionServiceTest {
             () ->
                 service.transition(
                     actor, 100L, TaskAssignmentStatus.ASSIGNED, TaskAssignmentStatus.APPROVED, 3L))
-        .isInstanceOf(RuntimeException.class);
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_INVALID_STATUS));
 
     assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+  }
+
+  private AssignmentActor hqReviewer() {
+    return new AssignmentActor(1L, 1L, 1L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
+  }
+
+  private AssignmentActor branchReviewer() {
+    return new AssignmentActor(
+        4L, 1L, 4L, TaskRole.BRANCH_MANAGER, Set.of(101L), Set.of(), Set.of(101L));
+  }
+
+  private AssignmentActor assignedStaff() {
+    return new AssignmentActor(2L, 1L, 2L, TaskRole.STAFF, Set.of(), Set.of(101L), Set.of(101L));
+  }
+
+  private AssignmentActor otherStaff() {
+    return new AssignmentActor(3L, 1L, 3L, TaskRole.STAFF, Set.of(), Set.of(101L), Set.of(101L));
+  }
+
+  private void mockAccessibleAssignment() {
+    when(assignmentRepository.findByTenantIdAndId(1L, 100L)).thenReturn(Optional.of(assignment));
+  }
+
+  @ParameterizedTest
+  @EnumSource(TaskAssignmentStatus.class)
+  void reviewEligibilityDependsOnAssignmentStatus(TaskAssignmentStatus status) {
+
+    mockAccessibleAssignment();
+    assignment.changeStatus(status);
+
+    if (status == TaskAssignmentStatus.IN_REVIEW) {
+      when(membershipAccess.canAccessBranch(1L, 1L, 101L, BranchAction.REVIEW_TASK))
+          .thenReturn(true);
+    }
+
+    assertThat(service.requireAccessible(hqReviewer(), 100L).canReview())
+        .isEqualTo(status == TaskAssignmentStatus.IN_REVIEW);
+  }
+
+  @Test
+  void branchManagerCanReviewWhenPermissionIsGranted() {
+    mockAccessibleAssignment();
+    assignment.changeStatus(TaskAssignmentStatus.IN_REVIEW);
+
+    when(membershipAccess.canAccessBranch(4L, 1L, 101L, BranchAction.REVIEW_TASK)).thenReturn(true);
+
+    assertThat(service.requireAccessible(branchReviewer(), 100L).canReview()).isTrue();
+  }
+
+  @Test
+  void reviewerWithoutCurrentPermissionCannotReview() {
+    mockAccessibleAssignment();
+    assignment.changeStatus(TaskAssignmentStatus.IN_REVIEW);
+
+    when(membershipAccess.canAccessBranch(4L, 1L, 101L, BranchAction.REVIEW_TASK))
+        .thenReturn(false);
+
+    assertThat(service.requireAccessible(branchReviewer(), 100L).canReview()).isFalse();
+  }
+
+  @Test
+  void assignedStaffCanViewButCannotReview() {
+    mockAccessibleAssignment();
+    assignment.changeStatus(TaskAssignmentStatus.IN_REVIEW);
+
+    assertThat(service.requireAccessible(assignedStaff(), 100L).canReview()).isFalse();
+
+    verify(membershipAccess, never()).canAccessBranch(2L, 1L, 101L, BranchAction.REVIEW_TASK);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = TaskStatus.class,
+      names = {"DRAFT", "CANCELLED"})
+  void cannotReviewUnpublishedParentTask(TaskStatus status) {
+    mockAccessibleAssignment();
+    assignment.changeStatus(TaskAssignmentStatus.IN_REVIEW);
+    ReflectionTestUtils.setField(task, "status", status);
+
+    assertThat(service.requireAccessible(hqReviewer(), 100L).canReview()).isFalse();
+
+    verify(membershipAccess, never()).canAccessBranch(1L, 1L, 101L, BranchAction.REVIEW_TASK);
+  }
+
+  @Test
+  void unauthorizedSubmitterCannotObserveVersionConflict() {
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    otherStaff(),
+                    100L,
+                    TaskAssignmentStatus.ASSIGNED,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    2L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void unauthorizedReviewerCannotObserveStatusConflict() {
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    assignedStaff(),
+                    100L,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    TaskAssignmentStatus.APPROVED,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void unauthorizedReviewerCannotObserveBothConflicts() {
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    assignedStaff(),
+                    100L,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    TaskAssignmentStatus.APPROVED,
+                    2L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void organizationPermissionDenialPrecedesPersistedConflicts() {
+    ReflectionTestUtils.setField(task, "status", TaskStatus.DRAFT);
+
+    doThrow(new BusinessException(OrganizationErrorCode.FORBIDDEN))
+        .when(membershipAccess)
+        .requireBranch(4L, 1L, 101L, BranchAction.REVIEW_TASK);
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    branchReviewer(),
+                    100L,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    TaskAssignmentStatus.APPROVED,
+                    2L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(OrganizationErrorCode.FORBIDDEN));
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void crossTenantAssignmentIsNotFound() {
+    AssignmentActor foreignActor =
+        new AssignmentActor(1L, 2L, 1L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
+
+    when(assignmentRepository.findForUpdate(2L, 100L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    foreignActor,
+                    100L,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    TaskAssignmentStatus.APPROVED,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void crossBranchManagerCannotReview() {
+    AssignmentActor foreignManager =
+        new AssignmentActor(
+            4L, 1L, 4L, TaskRole.BRANCH_MANAGER, Set.of(999L), Set.of(), Set.of(999L));
+
+    assignment.changeStatus(TaskAssignmentStatus.IN_REVIEW);
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    foreignManager,
+                    100L,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    TaskAssignmentStatus.APPROVED,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.IN_REVIEW);
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
   }
 }
