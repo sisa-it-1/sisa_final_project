@@ -644,7 +644,32 @@ cd backend
 
 `backend/build/reports/tests/test/index.html`
 
-#### 最新のテスト実行結果（Issue #85）
+#### 最新のテスト実行結果（Issue #134）
+
+Commit 5のローカルGradle XML・JaCoCo XML集計。実行時HEADは `23b22d5`（新規テスト未コミット）、最終検証後のCommitは `c952550`。PR CI・本番検証とは区別します。
+
+| 項目 | 結果 |
+| --- | ---: |
+| Test classes | 167 |
+| Total / Passed | 3151 / 3150 |
+| Failures / Errors / Skipped | 0 / 0 / 1 |
+| Auth / Global Security | 2572 / 298（全成功） |
+| Organization / User / Other | 133 / 7 / 141（Otherの既存Skip 1件） |
+| Issue #134開始時からの増加 | +405 |
+| Commit 5の新規統合テスト | 43 / 43 |
+
+| JaCoCo | 全体 | Auth |
+| --- | ---: | ---: |
+| Instruction | 96.86% | 99.45% |
+| Branch | 91.61% | 99.04% |
+| Line | 97.22% | 99.24% |
+| Complexity | 90.29% | 98.74% |
+| Method | 98.07% | 99.53% |
+| Class | 99.49% | 100.00% |
+
+Skipは既存Azure実接続テストです。詳しくは [会社コンテキストAPI設計・Frontend連携ガイド](docs/auth/tenant-context-api.md) を参照してください。
+
+#### Issue #85時点のテスト実行結果（履歴）
 
 2026-12-14、Commit `a83e5b4` のローカルGradle XML・JaCoCo XML集計結果です。PR CIとは区別します。
 
@@ -1434,7 +1459,7 @@ permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象
 | PATCH /api/tenants/current | 拒否 | 許可 |
 | その他の保護対象 /api/** | 拒否 | 許可 |
 
-上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はSecurity上の許可パスのみ実装済みであり、Controllerは未実装。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
+上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はIssue #134で実装済み（Bearer、Refresh Cookie、CSRF必須）。GET `/api/tenants/me` とGET/PATCH `/api/tenants/current` はこの実装基準ではController未実装。実際のGET `/api/organizations/me/memberships` はACCOUNT例外に含まれずACCOUNTでは403となる。組織担当とのPath統一・連携確認が必要。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
 
 詳細：[Tenant Context認証基盤・連携ガイド](docs/auth/tenant-context-authentication.md)。
 
@@ -2504,6 +2529,7 @@ Issue #54では認証関連APIへの過剰なリクエストを
 | POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
 | POST /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST /api/auth/logout | 60回 / 1分 | 対象外 |
+| POST / DELETE /api/auth/tenant-context（共有） | 30回 / 1分 | 対象外 |
 
 ### 処理順序
 
@@ -2634,7 +2660,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Issue #116でScope認可を実装済み。会社選択・切替・解除API、Googleアカウント手動連携は後続Issueとし、各業務Controllerは所属・役割を個別に検証する。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Issue #116でScope認可を実装済み。会社選択・切替・解除APIはIssue #134で実装済み。Googleアカウント手動連携は後続Issueとし、各業務Controllerは所属・役割を個別に検証する。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -2743,8 +2769,16 @@ Google Identity Servicesから取得したID TokenをBackendで検証し、既�
 
 ## Tenant Context認証基盤（Issue #116）
 
-ACCOUNT / TENANTの認証モデル、JWT Claim、Redis v3、Principal伝播、Scope認可およびTENANT Refreshの所属再検証を実装しました。会社選択・切替・解除APIは後続Issueです。TENANT Scopeは実際の業務権限を保証しないため、各ドメインでMembershipAccessとリソースの会社IDを検証してください。
+ACCOUNT / TENANTの認証モデル、JWT Claim、Redis v3、Principal伝播、Scope認可およびTENANT Refreshの所属再検証を実装しました。会社選択・切替・解除APIはIssue #134で実装済みです。TENANT Scopeは実際の業務権限を保証しないため、各ドメインでMembershipAccessとリソースの会社IDを検証してください。
 
 詳細：[Tenant Context認証基盤・連携ガイド](docs/auth/tenant-context-authentication.md)。
 
 <!-- issue116-docs:v1 -->
+
+## 会社コンテキストAPI（Issue #134）
+
+POST `/api/auth/tenant-context`（`{"tenantId":"101"}`）で会社選択・切替、DELETE（Bodyなし）でACCOUNTに戻ります。両方のScopeから利用可能で、Bearer JWT、Refresh Cookie、CSRFが必要です。200応答は既存RefreshResponseを使用し、更新後のAccess Token・scope・tenantIdと新Cookieを返します。
+
+対象所属検証、sid・userId・Context照合、Redis Luaによる原子的Context更新とRotation、絶対TTL維持、Strict Reuse Detection、発行失敗時の補償失効を実装しました。同一会社の再選択・ACCOUNTからの解除もRotationします。既発行JWTの即時失効は対象外です。
+
+会社一覧の実装PathとACCOUNT許可Pathの不一致が残っています。組織担当との連携確認が必要で、会社選択画面の完成や全業務APIの連携完了を意味しません。詳細は [会社コンテキストAPI設計・Frontend連携ガイド](docs/auth/tenant-context-api.md)。

@@ -22,7 +22,7 @@ TokenはSecureRandom 32 bytesのBase64 URL-safe・Paddingなし43文字。SHA-25
 - LogoutはACCOUNT / TENANTのACTIVE / USED Tokenで対象Familyを失効できる。所属再検証は不要。Access Tokenの即時失効は行わない。詳細は [Logout API](logout-api.md)。
 - v1/v2セッションは継続利用できない。再ログインが必要。旧Keyは既存TTLで自然失効し、全Redis初期化・一括削除・新旧Backend混在運用は行わない。v2 Refreshは401、v2 Logoutはv3に存在しないTokenとして204とCookie削除を返し、v2 Keyを変更しない。
 
-会社選択・切替・解除に伴う認証コンテキストの原子的更新は後続Issueで扱う。
+会社選択・切替・解除に伴う認証コンテキストの原子的更新はIssue #134で実装済み。`change-tenant-context-v3.lua` は検証済みJWT sid・userIdとCookieを照合し、同一FamilyのUSED再利用検出をContext比較より先に行う。ACTIVE TokenのContext不一致は変更せず409。旧TokenをUSED、新TokenをACTIVE、Familyのscope・tenantId・currentTokenHashを原子的に更新し、絶対期限を維持する。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
 
 ---
 
