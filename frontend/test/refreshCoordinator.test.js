@@ -107,8 +107,12 @@ for (const size of [1, 2, 100]) {
     const sessions = await Promise.all(waiters)
     assert.ok(sessions.every(session => session === changes[0]))
     assert.deepEqual(changes, [{
-      user: { ...latest, email: " TEST@example.test " }, expiresAt: store.getAccessToken().expiresAt,
+    user: { ...latest, email: " TEST@example.test " },
+    expiresAt: store.getAccessToken().expiresAt,
+    scope: "ACCOUNT",
+    tenantId: null,
     }])
+
     assert.ok(store.getAccessToken().accessToken === payload.accessToken)
     assert.equal(coordinator.active, false)
     assert.equal(coordinator.blocked, false)

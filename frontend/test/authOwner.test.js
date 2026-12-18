@@ -27,7 +27,10 @@ test("StrictMode-style subscription replay and remount share one initialization"
   assert.equal(owner.getSnapshot().expiresAt, now + 120000)
   assert.deepEqual(env.calls, rotation)
   assert.equal(env.locks.length, 1)
-  assert.deepEqual(Object.keys(owner.getSnapshot()).sort(), ["expired", "expiresAt", "status", "user"])
+  assert.deepEqual(
+    Object.keys(owner.getSnapshot()).sort(),
+    ["expired", "expiresAt", "scope", "status", "tenantId", "user"],
+  )
 })
 
 for (const [state, status, notice] of [

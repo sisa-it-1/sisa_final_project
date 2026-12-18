@@ -77,7 +77,12 @@ test("refresh returns only a candidate and user, preserving the existing session
     return Response.json({ ...result, extra: true, user: { ...profile, extra: true } })
   })
   const value = await auth.refresh(new AbortController().signal)
-  assert.deepEqual(value, { candidate: { ...token, expiresAt: now + 37000 }, user })
+assert.deepEqual(value, {
+  candidate: { ...token, expiresAt: now + 37000 },
+  user,
+  scope: "ACCOUNT",
+  tenantId: null,
+})
   assert.ok(store.getAccessToken() === previous)
   assert.equal(queryClient.getQueryCache().getAll().length, 0)
   assert.equal(queryClient.getMutationCache().getAll().length, 0)
