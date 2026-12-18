@@ -62,7 +62,7 @@ class BoardServiceTest {
 
     assertThat(boardRepository.count()).isEqualTo(1L);
     Board board =
-      boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow();
+        boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow();
     assertThat(board.getName()).isEqualTo("全社掲示板");
   }
 
@@ -96,7 +96,7 @@ class BoardServiceTest {
   void ensuresBranchBoardForLongestBranchName() {
     String longestName = "店".repeat(100);
     Long longBranchId =
-      branchRepository.saveAndFlush(Branch.create(tenantAId, longestName, null)).getId();
+        branchRepository.saveAndFlush(Branch.create(tenantAId, longestName, null)).getId();
 
     boardService.ensureBranchBoard(tenantAId, longBranchId);
 
@@ -107,22 +107,22 @@ class BoardServiceTest {
   @Test
   void rejectsBranchBoardForOtherTenantBranch() {
     assertThatThrownBy(() -> boardService.ensureBranchBoard(tenantBId, branchId))
-      .isInstanceOf(BusinessException.class)
-      .extracting("errorCode")
-      .isEqualTo(CommunityErrorCode.NOT_FOUND);
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
   }
 
   @Test
   void findsBoardOnlyWithinTenant() {
     boardService.ensureTenantBoard(tenantAId);
     Long boardId =
-      boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow().getId();
+        boardRepository.findByTenantIdAndScope(tenantAId, BoardScope.TENANT).orElseThrow().getId();
 
     assertThat(boardService.getBoard(tenantAId, boardId).getId()).isEqualTo(boardId);
     assertThatThrownBy(() -> boardService.getBoard(tenantBId, boardId))
-      .isInstanceOf(BusinessException.class)
-      .extracting("errorCode")
-      .isEqualTo(CommunityErrorCode.NOT_FOUND);
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
   }
 
   @Test
@@ -132,7 +132,7 @@ class BoardServiceTest {
     addTenantMember(tenantAId, userId, "MEMBER");
 
     Board board =
-      boardService.getAccessibleBoard(tenantAId, userId, boardId, BranchAction.WRITE_BOARD);
+        boardService.getAccessibleBoard(tenantAId, userId, boardId, BranchAction.WRITE_BOARD);
 
     assertThat(board.getId()).isEqualTo(boardId);
   }
@@ -144,12 +144,12 @@ class BoardServiceTest {
     addTenantMember(tenantBId, outsiderId, "MEMBER");
 
     assertThatThrownBy(
-      () ->
-        boardService.getAccessibleBoard(
-          tenantAId, outsiderId, boardId, BranchAction.READ_BOARD))
-      .isInstanceOf(BusinessException.class)
-      .extracting("errorCode")
-      .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+            () ->
+                boardService.getAccessibleBoard(
+                    tenantAId, outsiderId, boardId, BranchAction.READ_BOARD))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   @Test
@@ -160,7 +160,7 @@ class BoardServiceTest {
     addBranchMember(tenantAId, branchId, membershipId, "STAFF");
 
     Board board =
-      boardService.getAccessibleBoard(tenantAId, staffId, boardId, BranchAction.WRITE_BOARD);
+        boardService.getAccessibleBoard(tenantAId, staffId, boardId, BranchAction.WRITE_BOARD);
 
     assertThat(board.getBranchId()).isEqualTo(branchId);
   }
@@ -172,12 +172,12 @@ class BoardServiceTest {
     addTenantMember(tenantAId, userId, "MEMBER");
 
     assertThatThrownBy(
-      () ->
-        boardService.getAccessibleBoard(
-          tenantAId, userId, boardId, BranchAction.READ_BOARD))
-      .isInstanceOf(BusinessException.class)
-      .extracting("errorCode")
-      .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+            () ->
+                boardService.getAccessibleBoard(
+                    tenantAId, userId, boardId, BranchAction.READ_BOARD))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   @Test
@@ -187,20 +187,20 @@ class BoardServiceTest {
     addTenantMember(tenantAId, adminId, "HQ_ADMIN");
 
     assertThatThrownBy(
-      () ->
-        boardService.getAccessibleBoard(
-          tenantAId, adminId, boardId, BranchAction.READ_BOARD))
-      .isInstanceOf(BusinessException.class)
-      .extracting("errorCode")
-      .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
+            () ->
+                boardService.getAccessibleBoard(
+                    tenantAId, adminId, boardId, BranchAction.READ_BOARD))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(OrganizationErrorCode.MEMBERSHIP_REQUIRED);
   }
 
   private Long tenantBoardId() {
     boardService.ensureTenantBoard(tenantAId);
     return boardRepository
-      .findByTenantIdAndScope(tenantAId, BoardScope.TENANT)
-      .orElseThrow()
-      .getId();
+        .findByTenantIdAndScope(tenantAId, BoardScope.TENANT)
+        .orElseThrow()
+        .getId();
   }
 
   private Long branchBoardId() {
@@ -210,42 +210,42 @@ class BoardServiceTest {
 
   private Long createUser(String email) {
     return userRepository
-      .saveAndFlush(User.createVerified(email, "テストユーザー", LocalDateTime.now()))
-      .getId();
+        .saveAndFlush(User.createVerified(email, "テストユーザー", LocalDateTime.now()))
+        .getId();
   }
 
   /** 会社の所属を SQL で登録し、所属 ID を返す */
   private Long addTenantMember(Long tenantId, Long userId, String role) {
     jdbcTemplate.update(
-      "INSERT INTO tenant_memberships"
-        + " (tenant_id, user_id, role, joined_at, created_at, updated_at)"
-        + " VALUES (?, ?, ?, NOW(6), NOW(6), NOW(6))",
-      tenantId,
-      userId,
-      role);
+        "INSERT INTO tenant_memberships"
+            + " (tenant_id, user_id, role, joined_at, created_at, updated_at)"
+            + " VALUES (?, ?, ?, NOW(6), NOW(6), NOW(6))",
+        tenantId,
+        userId,
+        role);
     return jdbcTemplate.queryForObject(
-      "SELECT id FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?",
-      Long.class,
-      tenantId,
-      userId);
+        "SELECT id FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?",
+        Long.class,
+        tenantId,
+        userId);
   }
 
   /** 店舗の所属を SQL で登録する */
   private void addBranchMember(Long tenantId, Long branchId, Long tenantMembershipId, String role) {
     jdbcTemplate.update(
-      "INSERT INTO branch_memberships"
-        + " (tenant_id, branch_id, tenant_membership_id, role,"
-        + " assigned_at, created_at, updated_at)"
-        + " VALUES (?, ?, ?, ?, NOW(6), NOW(6), NOW(6))",
-      tenantId,
-      branchId,
-      tenantMembershipId,
-      role);
+        "INSERT INTO branch_memberships"
+            + " (tenant_id, branch_id, tenant_membership_id, role,"
+            + " assigned_at, created_at, updated_at)"
+            + " VALUES (?, ?, ?, ?, NOW(6), NOW(6), NOW(6))",
+        tenantId,
+        branchId,
+        tenantMembershipId,
+        role);
   }
 
   private List<Map<String, Object>> selectBoards(Long tenantId) {
     return jdbcTemplate.queryForList(
-      "SELECT id, name, created_at, updated_at FROM boards WHERE tenant_id = ? ORDER BY id",
-      tenantId);
+        "SELECT id, name, created_at, updated_at FROM boards WHERE tenant_id = ? ORDER BY id",
+        tenantId);
   }
 }

@@ -35,15 +35,15 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
    */
   @Modifying(flushAutomatically = true)
   @Query(
-    value =
-      "INSERT INTO boards (tenant_id, branch_id, scope, name, created_at, updated_at)"
-        + " VALUES (:tenantId, :branchId, :scope, :name, :now, :now)"
-        + " ON DUPLICATE KEY UPDATE id = id",
-    nativeQuery = true)
+      value =
+          "INSERT INTO boards (tenant_id, branch_id, scope, name, created_at, updated_at)"
+              + " VALUES (:tenantId, :branchId, :scope, :name, :now, :now)"
+              + " ON DUPLICATE KEY UPDATE id = id",
+      nativeQuery = true)
   void insertIfAbsent(
-    @Param("tenantId") Long tenantId,
-    @Param("branchId") Long branchId,
-    @Param("scope") String scope,
-    @Param("name") String name,
-    @Param("now") LocalDateTime now);
+      @Param("tenantId") Long tenantId,
+      @Param("branchId") Long branchId,
+      @Param("scope") String scope,
+      @Param("name") String name,
+      @Param("now") LocalDateTime now);
 }

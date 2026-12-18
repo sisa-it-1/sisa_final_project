@@ -45,17 +45,17 @@ public class BoardService {
   @Transactional
   public void ensureBranchBoard(Long tenantId, Long branchId) {
     Branch branch =
-      branchRepository
-        .findByTenantIdAndId(tenantId, branchId)
-        .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+        branchRepository
+            .findByTenantIdAndId(tenantId, branchId)
+            .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
     insertIfAbsent(Board.createBranchBoard(tenantId, branchId, branch.getName()));
   }
 
   /** 会社内の掲示板を ID で取得する。他社の掲示板は見つからない扱い */
   public Board getBoard(Long tenantId, Long boardId) {
     return boardRepository
-      .findByTenantIdAndId(tenantId, boardId)
-      .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+        .findByTenantIdAndId(tenantId, boardId)
+        .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
   }
 
   /**
@@ -76,10 +76,10 @@ public class BoardService {
   /** Board の生成ルール（名前の長さなど）を通したうえで、なければ作る */
   private void insertIfAbsent(Board board) {
     boardRepository.insertIfAbsent(
-      board.getTenantId(),
-      board.getBranchId(),
-      board.getScope().name(),
-      board.getName(),
-      LocalDateTime.now(ZoneOffset.UTC));
+        board.getTenantId(),
+        board.getBranchId(),
+        board.getScope().name(),
+        board.getName(),
+        LocalDateTime.now(ZoneOffset.UTC));
   }
 }
