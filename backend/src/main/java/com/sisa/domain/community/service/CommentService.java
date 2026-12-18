@@ -1,9 +1,11 @@
 package com.sisa.domain.community.service;
 
 import com.sisa.domain.community.entity.Comment;
+import com.sisa.domain.community.entity.Post;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.CommentRepository;
 import com.sisa.domain.community.repository.PostRepository;
+import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.LocalDateTime;
@@ -31,11 +33,13 @@ public class CommentService {
 
   private final CommentRepository commentRepository;
   private final PostRepository postRepository;
+  private final BoardService boardService;
 
   /** コメントを作成する。作成者は利用者本人 */
   @Transactional
   public Comment create(Long tenantId, Long userId, Long postId, String content) {
-    lockActivePost(tenantId, postId);
+    Post post = lockActivePost(tenantId, postId);
+    boardService.getAccessibleBoard(tenantId, userId, post.getBoardId(), BranchAction.WRITE_BOARD);
     try {
       return commentRepository.save(Comment.create(tenantId, postId, userId, content));
     } catch (IllegalArgumentException e) {
@@ -44,13 +48,15 @@ public class CommentService {
   }
 
   /** 投稿のコメント一覧。古い順 */
-  public Page<Comment> list(Long tenantId, Long postId, int page, int size) {
+  public Page<Comment> list(Long tenantId, Long userId, Long postId, int page, int size) {
     if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
       throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
     }
-    postRepository
-        .findByTenantIdAndIdAndDeletedAtIsNull(tenantId, postId)
-        .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+    Post post =
+        postRepository
+            .findByTenantIdAndIdAndDeletedAtIsNull(tenantId, postId)
+            .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+    boardService.getAccessibleBoard(tenantId, userId, post.getBoardId(), BranchAction.READ_BOARD);
     PageRequest pageable =
         PageRequest.of(page, size, Sort.by(Sort.Order.asc("createdAt"), Sort.Order.asc("id")));
     return commentRepository.findByTenantIdAndPostIdAndDeletedAtIsNull(tenantId, postId, pageable);
@@ -88,7 +94,7 @@ public class CommentService {
         commentRepository
             .findActivePostId(tenantId, commentId)
             .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
-    lockActivePost(tenantId, postId);
+    Post post = lockActivePost(tenantId, postId);
     Comment comment =
         commentRepository
             .findForUpdate(tenantId, commentId)
@@ -96,6 +102,7 @@ public class CommentService {
     if (!comment.getAuthorId().equals(userId)) {
       throw new BusinessException(CommunityErrorCode.FORBIDDEN);
     }
+    boardService.getAccessibleBoard(tenantId, userId, post.getBoardId(), BranchAction.WRITE_BOARD);
     if (!Objects.equals(comment.getVersion(), version)) {
       throw new BusinessException(CommunityErrorCode.STATE_CONFLICT);
     }
@@ -103,8 +110,8 @@ public class CommentService {
   }
 
   /** 親投稿をロックし、削除されていないことを確認する */
-  private void lockActivePost(Long tenantId, Long postId) {
-    postRepository
+  private Post lockActivePost(Long tenantId, Long postId) {
+    return postRepository
         .findForUpdate(tenantId, postId)
         .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
   }

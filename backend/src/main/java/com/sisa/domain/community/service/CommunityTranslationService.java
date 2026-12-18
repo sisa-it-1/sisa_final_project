@@ -26,8 +26,9 @@ public class CommunityTranslationService {
   private final TranslationService translationService;
 
   /** 投稿のタイトルと本文を翻訳する。投稿がない・削除済み・他社のものなら NOT_FOUND */
-  public PostTranslationResponse translatePost(Long tenantId, Long postId, String targetLanguage) {
-    Post post = postService.get(tenantId, postId);
+  public PostTranslationResponse translatePost(
+      Long tenantId, Long userId, Long postId, String targetLanguage) {
+    Post post = postService.read(tenantId, userId, postId);
     TranslationResult title = translationService.translate(post.getTitle(), targetLanguage);
     TranslationResult content = translationService.translate(post.getContent(), targetLanguage);
     return PostTranslationResponse.of(post, title, content);
@@ -35,11 +36,12 @@ public class CommunityTranslationService {
 
   /** コメントの本文を翻訳する。コメントまたは親の投稿がない・削除済み・他社のものなら NOT_FOUND */
   public CommentTranslationResponse translateComment(
-      Long tenantId, Long commentId, String targetLanguage) {
+      Long tenantId, Long userId, Long commentId, String targetLanguage) {
     Comment comment =
         commentRepository
             .findActive(tenantId, commentId)
             .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+    postService.read(tenantId, userId, comment.getPostId());
     TranslationResult content = translationService.translate(comment.getContent(), targetLanguage);
     return CommentTranslationResponse.of(comment, content);
   }

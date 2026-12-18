@@ -4,6 +4,8 @@ import com.sisa.domain.community.entity.Board;
 import com.sisa.domain.community.entity.BoardScope;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.BoardRepository;
+import com.sisa.domain.organization.access.BranchAction;
+import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.global.error.BusinessException;
@@ -21,6 +23,7 @@ public class BoardService {
 
   private final BoardRepository boardRepository;
   private final BranchRepository branchRepository;
+  private final MembershipAccess membershipAccess;
 
   /** 会社全体の掲示板を用意する。既にあれば何もしない */
   @Transactional
@@ -53,5 +56,20 @@ public class BoardService {
     return boardRepository
         .findByTenantIdAndId(tenantId, boardId)
         .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+  }
+
+  /**
+   * 掲示板を取得し、利用者がその掲示板を使えるか確認する。
+   *
+   * <p>全社掲示板は会社の所属だけを確認し、店舗掲示板は店舗の所属と操作権限まで確認する。
+   */
+  public Board getAccessibleBoard(Long tenantId, Long userId, Long boardId, BranchAction action) {
+    Board board = getBoard(tenantId, boardId);
+    if (board.getScope() == BoardScope.TENANT) {
+      membershipAccess.requireTenant(userId, tenantId);
+    } else {
+      membershipAccess.requireBranch(userId, tenantId, board.getBranchId(), action);
+    }
+    return board;
   }
 }
