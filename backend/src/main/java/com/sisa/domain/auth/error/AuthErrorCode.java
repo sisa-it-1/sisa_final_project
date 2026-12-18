@@ -84,6 +84,14 @@ public enum AuthErrorCode implements ErrorCode {
       "AUTH_REFRESH_TOKEN_OPERATION_FAILED",
       "Refresh token operation failed."),
 
+  TENANT_CONTEXT_CONFLICT(
+      HttpStatus.CONFLICT, "AUTH_TENANT_CONTEXT_CONFLICT", "Authentication context has changed."),
+
+  TENANT_CONTEXT_OPERATION_FAILED(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "AUTH_TENANT_CONTEXT_OPERATION_FAILED",
+      "Tenant context operation failed."),
+
   LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "AUTH_LOGIN_FAILED", "Invalid email or password."),
 
   LOGIN_OPERATION_FAILED(

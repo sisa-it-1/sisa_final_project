@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -279,6 +281,35 @@ public class BranchMembershipRepositoryTest {
 
     assertThat(branchMembershipRepository.findActiveBranches(tenantB.getId(), membershipA.getId()))
         .isEmpty();
+  }
+
+  @Test
+  void pagesOnlyAccessibleBranchesAndCountsOnlyThoseBranches() {
+    Tenant tenant = createTenant("A会社");
+    User user = createUser();
+    TenantMembership membership = createTenantMembership(tenant, user);
+
+    Branch first = createBranch(tenant, "新宿店");
+    Branch unassigned = createBranch(tenant, "渋谷店");
+    Branch second = createBranch(tenant, "池袋店");
+
+    createBranchMembership(tenant, first, membership);
+    createBranchMembership(tenant, second, membership);
+
+    entityManager.flush();
+    entityManager.clear();
+
+    Page<Branch> firstPage =
+        branchMembershipRepository.findActiveBranchesPage(
+            tenant.getId(), membership.getId(), PageRequest.of(0, 1));
+    Page<Branch> secondPage =
+        branchMembershipRepository.findActiveBranchesPage(
+            tenant.getId(), membership.getId(), PageRequest.of(1, 1));
+
+    assertThat(firstPage.getContent()).extracting(Branch::getId).containsExactly(first.getId());
+    assertThat(secondPage.getContent()).extracting(Branch::getId).containsExactly(second.getId());
+    assertThat(firstPage.getTotalElements()).isEqualTo(2L);
+    assertThat(firstPage.getTotalPages()).isEqualTo(2);
   }
 
   private Tenant createTenant(String name) {

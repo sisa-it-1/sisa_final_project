@@ -14,15 +14,24 @@ import com.jayway.jsonpath.JsonPath;
 import com.sisa.domain.auth.error.AuthErrorCode;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
+import com.sisa.domain.auth.repository.RefreshTokenInitialSaveStatus;
+import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
 import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
+import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
+import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
+import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
 import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -747,6 +756,249 @@ class LogoutIntegrationTest {
     assertFamilyRevoked(metadata);
 
     assertInvalidStoredToken(tokens.refreshToken());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName("TENANT FamilyをACTIVEまたはUSED Tokenで失効できる")
+  void revokesTenantFamilyWithActiveOrUsedToken(boolean useOldToken) throws Exception {
+
+    TestUser user = createActiveUser();
+
+    // 所属状態に依存せずLogoutできることを確認する。
+    // 会社選択API実装前のテスト専用Context。
+    TenantContext tenantContext = TenantContext.tenant(Long.MAX_VALUE);
+
+    SessionTokens independent = login(user, IP_B);
+
+    VerifiedRefreshTokenV3 independentMetadata =
+        refreshTokenService.verifyRefreshToken(independent.refreshToken());
+
+    String initialToken = issueTenantLogoutFixture(user, tenantContext);
+
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(initialToken);
+
+    assertThat(metadata.familyId()).isNotEqualTo(independentMetadata.familyId());
+
+    // Logoutのテスト用にRepository経由のRotationを行う。
+    // Refresh APIの所属検証とは独立したFixture準備。
+    var rotated = refreshTokenService.rotateRefreshToken(initialToken);
+
+    String currentToken = rotated.refreshToken().tokenValue();
+
+    VerifiedRefreshTokenV3 currentMetadata = refreshTokenService.verifyRefreshToken(currentToken);
+
+    assertThat(currentMetadata.familyId()).isEqualTo(metadata.familyId());
+
+    assertThat(currentMetadata.tenantContext()).isEqualTo(tenantContext);
+
+    assertThat(currentMetadata.expiresAt()).isEqualTo(metadata.expiresAt());
+
+    FamilySnapshot oldBefore = snapshot(initialToken, metadata.familyId());
+
+    FamilySnapshot currentBefore = snapshot(currentToken, metadata.familyId());
+
+    FamilySnapshot independentBefore =
+        snapshot(independent.refreshToken(), independentMetadata.familyId());
+
+    assertThat(oldBefore.tokenRecord()).contains("|USED|");
+
+    assertThat(currentBefore.tokenRecord()).contains("|ACTIVE|");
+
+    Set<String> tokenKeysBefore = keys(TOKEN_PREFIX);
+
+    Set<String> familyKeysBefore = keys(FAMILY_PREFIX);
+
+    String logoutToken = useOldToken ? initialToken : currentToken;
+
+    assertLogoutSuccess(performLogout(logoutToken, IP_A));
+
+    assertFamilyRevoked(metadata);
+
+    FamilySnapshot oldAfter = snapshot(initialToken, metadata.familyId());
+
+    FamilySnapshot currentAfter = snapshot(currentToken, metadata.familyId());
+
+    assertThat(oldAfter.tokenRecord()).isEqualTo(oldBefore.tokenRecord());
+
+    assertThat(currentAfter.tokenRecord()).isEqualTo(currentBefore.tokenRecord());
+
+    assertThat(currentAfter.familyRecord())
+        .isEqualTo(currentBefore.familyRecord().replace("|ACTIVE|", "|REVOKED|"))
+        .endsWith("|TENANT|" + Long.MAX_VALUE);
+
+    assertThat(oldAfter.tokenExpiresAt()).isEqualTo(oldBefore.tokenExpiresAt());
+
+    assertThat(currentAfter.tokenExpiresAt()).isEqualTo(currentBefore.tokenExpiresAt());
+
+    assertThat(currentAfter.familyExpiresAt()).isEqualTo(currentBefore.familyExpiresAt());
+
+    assertInvalidStoredToken(initialToken);
+
+    assertInvalidStoredToken(currentToken);
+
+    assertInvalidRefresh(performRefresh(initialToken, IP_A));
+
+    assertInvalidRefresh(performRefresh(currentToken, IP_A));
+
+    // 再度Logoutしても正常終了する。
+    assertLogoutSuccess(performLogout(currentToken, IP_A));
+
+    assertThat(snapshot(currentToken, metadata.familyId())).isEqualTo(currentAfter);
+
+    assertThat(keys(TOKEN_PREFIX)).isEqualTo(tokenKeysBefore);
+
+    assertThat(keys(FAMILY_PREFIX)).isEqualTo(familyKeysBefore);
+
+    // 同一会員の独立したACCOUNT Familyは維持する。
+    assertThat(snapshot(independent.refreshToken(), independentMetadata.familyId()))
+        .isEqualTo(independentBefore);
+
+    assertThat(refreshTokenService.verifyRefreshToken(independent.refreshToken()))
+        .isEqualTo(independentMetadata);
+
+    SessionTokens nextAccount = refresh(independent.refreshToken(), IP_B);
+
+    assertThat(refreshTokenService.verifyRefreshToken(nextAccount.refreshToken()).familyId())
+        .isEqualTo(independentMetadata.familyId());
+
+    assertMe(user, nextAccount.accessToken());
+  }
+
+  @Test
+  @DisplayName("旧v2 Tokenは更新せずLogoutでも旧Keyを変更しない")
+  void rejectsLegacyV2RefreshWithoutMutatingOldKeys() throws Exception {
+
+    TestUser user = createActiveUser();
+
+    // 旧Repositoryは既存セッションのFixture作成にのみ使用する。
+    RefreshTokenV2Repository legacyRepository = new RefreshTokenV2Repository(redisTemplate);
+
+    String rawToken = refreshTokenGenerator.generate();
+
+    String hash = refreshTokenHasher.hash(rawToken);
+
+    UUID familyId = UUID.randomUUID();
+
+    Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+    Instant expiresAt = issuedAt.plusSeconds(3600);
+
+    RefreshTokenFamilyMetadata family =
+        new RefreshTokenFamilyMetadata(
+            user.id(), familyId, RefreshTokenFamilyStatus.ACTIVE, hash, issuedAt, expiresAt);
+
+    RefreshTokenRecord token =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    String legacyTokenKey = "auth:refresh-token:v2:" + hash;
+
+    String legacyFamilyKey = "auth:refresh-family:v2:" + familyId;
+
+    assertThat(legacyRepository.saveInitial(family, token))
+        .isEqualTo(RefreshTokenInitialSaveStatus.SAVED);
+
+    try {
+
+      var originalLegacy = legacyRepository.findActive(hash, Instant.now());
+
+      assertThat(originalLegacy).isPresent();
+
+      String tokenBefore = redisTemplate.opsForValue().get(legacyTokenKey);
+
+      String familyBefore = redisTemplate.opsForValue().get(legacyFamilyKey);
+
+      assertThat(tokenBefore).isNotNull();
+
+      assertThat(familyBefore).isNotNull();
+
+      assertAbsoluteExpiration(legacyTokenKey, expiresAt);
+
+      assertAbsoluteExpiration(legacyFamilyKey, expiresAt);
+
+      SessionTokens independent = login(user, IP_B);
+
+      VerifiedRefreshTokenV3 independentMetadata =
+          refreshTokenService.verifyRefreshToken(independent.refreshToken());
+
+      Set<String> v3TokenKeys = keys(TOKEN_PREFIX);
+
+      Set<String> v3FamilyKeys = keys(FAMILY_PREFIX);
+
+      // 旧v2 Tokenは新サービスでは認証できない。
+      assertInvalidStoredToken(rawToken);
+
+      assertInvalidRefresh(performRefresh(rawToken, IP_A));
+
+      // 存在しないv3 TokenとしてCookieのみ削除する。
+      assertLogoutSuccess(performLogout(rawToken, IP_A));
+
+      assertInvalidRefresh(performRefresh(rawToken, IP_A));
+
+      assertThat(redisTemplate.opsForValue().get(legacyTokenKey)).isEqualTo(tokenBefore);
+
+      assertThat(redisTemplate.opsForValue().get(legacyFamilyKey)).isEqualTo(familyBefore);
+
+      assertAbsoluteExpiration(legacyTokenKey, expiresAt);
+
+      assertAbsoluteExpiration(legacyFamilyKey, expiresAt);
+
+      assertThat(legacyRepository.findActive(hash, Instant.now())).isEqualTo(originalLegacy);
+
+      // v3への暗黙的な移行・発行・失効を行わない。
+      assertThat(keys(TOKEN_PREFIX)).isEqualTo(v3TokenKeys);
+
+      assertThat(keys(FAMILY_PREFIX)).isEqualTo(v3FamilyKeys);
+
+      assertThat(refreshTokenService.verifyRefreshToken(independent.refreshToken()))
+          .isEqualTo(independentMetadata);
+
+    } finally {
+
+      // テスト自身が生成したv2 Keyのみ削除する。
+      redisTemplate.delete(List.of(legacyTokenKey, legacyFamilyKey));
+    }
+  }
+
+  private String issueTenantLogoutFixture(TestUser user, TenantContext tenantContext) {
+
+    String rawToken = refreshTokenGenerator.generate();
+
+    String hash = refreshTokenHasher.hash(rawToken);
+
+    UUID familyId = UUID.randomUUID();
+
+    Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+    Instant expiresAt = issuedAt.plusSeconds(3600);
+
+    RefreshTokenV3FamilyMetadata family =
+        new RefreshTokenV3FamilyMetadata(
+            user.id(),
+            familyId,
+            RefreshTokenFamilyStatus.ACTIVE,
+            hash,
+            issuedAt,
+            expiresAt,
+            tenantContext);
+
+    RefreshTokenRecord token =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    assertThat(refreshTokenRepository.saveInitial(family, token))
+        .isEqualTo(RefreshTokenInitialSaveStatus.SAVED);
+
+    VerifiedRefreshTokenV3 verified = refreshTokenService.verifyRefreshToken(rawToken);
+
+    assertThat(verified.userId()).isEqualTo(user.id());
+
+    assertThat(verified.familyId()).isEqualTo(familyId);
+
+    assertThat(verified.tenantContext()).isEqualTo(tenantContext);
+
+    assertThat(verified.expiresAt()).isEqualTo(expiresAt);
+
+    return rawToken;
   }
 
   private TestUser createActiveUser() {
