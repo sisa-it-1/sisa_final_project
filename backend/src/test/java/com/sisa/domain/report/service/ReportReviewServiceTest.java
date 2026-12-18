@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.sisa.domain.notification.entity.NotificationEventType;
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportApproveRequest;
 import com.sisa.domain.report.dto.request.ReportRejectRequest;
 import com.sisa.domain.report.dto.response.ReviewResponse;
@@ -34,6 +36,7 @@ class ReportReviewServiceTest {
   private ReportRepository repository;
   private ReportReviewAccess reviewAccess;
   private ReportReviewService service;
+  private NotificationCreationService notificationCreationService;
 
   // 테스트에서 사용할 회사 및 사용자 정보
   private static final Long TENANT_ID = 1L;
@@ -63,8 +66,14 @@ class ReportReviewServiceTest {
 
     repository = mock(ReportRepository.class);
     reviewAccess = mock(ReportReviewAccess.class);
+    notificationCreationService = mock(NotificationCreationService.class);
 
-    service = new ReportReviewService(repository, reviewAccess, Clock.fixed(NOW, ZoneOffset.UTC));
+    service =
+        new ReportReviewService(
+            repository,
+            reviewAccess,
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            notificationCreationService);
   }
 
   @Test
@@ -105,6 +114,13 @@ class ReportReviewServiceTest {
     verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository).flush();
+    verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_APPROVED);
   }
 
   @Test
@@ -143,6 +159,13 @@ class ReportReviewServiceTest {
     verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository).flush();
+    verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_REJECTED);
   }
 
   @Test
@@ -435,7 +458,7 @@ class ReportReviewServiceTest {
 
     service.approve(REPORT_ID, new ReportApproveRequest(VERSION));
 
-    InOrder order = inOrder(reviewAccess, repository);
+    InOrder order = inOrder(reviewAccess, repository, notificationCreationService);
 
     // 인증된 검토자의 정보를 확인한다.
     order.verify(reviewAccess).requireReviewer();
@@ -456,6 +479,14 @@ class ReportReviewServiceTest {
 
     // 변경된 데이터를 DB에 반영한다.
     order.verify(repository).flush();
+    order
+        .verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_APPROVED);
   }
 
   @Test
@@ -617,7 +648,7 @@ class ReportReviewServiceTest {
 
     service.reject(REPORT_ID, new ReportRejectRequest(REJECTION_REASON, VERSION));
 
-    InOrder order = inOrder(reviewAccess, repository);
+    InOrder order = inOrder(reviewAccess, repository, notificationCreationService);
 
     order.verify(reviewAccess).requireReviewer();
     order.verify(repository).findAssignmentId(TENANT_ID, REPORT_ID);
@@ -629,6 +660,14 @@ class ReportReviewServiceTest {
 
     order.verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
     order.verify(repository).flush();
+    order
+        .verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_REJECTED);
 
     verify(reviewAccess, never()).markApproved(any(), anyLong(), anyLong());
   }
@@ -666,6 +705,7 @@ class ReportReviewServiceTest {
             () -> service.reject(REPORT_ID, new ReportRejectRequest(REJECTION_REASON, VERSION)));
 
     assertEquals(expectedError, exception.getErrorCode());
+    verifyNoInteractions(notificationCreationService);
   }
 
   /** 테스트용 검토 대기 보고서를 생성한다. */
@@ -719,6 +759,7 @@ class ReportReviewServiceTest {
             () -> service.approve(REPORT_ID, new ReportApproveRequest(VERSION)));
 
     assertEquals(expectedError, exception.getErrorCode());
+    verifyNoInteractions(notificationCreationService);
   }
 
   /** 검증 실패 시 업무 배정 상태가 변경되지 않았는지 확인한다. */
@@ -729,5 +770,6 @@ class ReportReviewServiceTest {
     verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository, never()).flush();
+    verifyNoInteractions(notificationCreationService);
   }
 }

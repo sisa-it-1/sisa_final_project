@@ -1,5 +1,7 @@
 package com.sisa.domain.report.service;
 
+import com.sisa.domain.notification.entity.NotificationEventType;
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportApproveRequest;
 import com.sisa.domain.report.dto.request.ReportRejectRequest;
 import com.sisa.domain.report.dto.response.ReviewResponse;
@@ -28,6 +30,7 @@ public class ReportReviewService {
   private final ReportRepository reportRepository;
   private final ReportReviewAccess reviewAccess;
   private final Clock clock;
+  private final NotificationCreationService notificationCreationService;
 
   /** 제출된 업무 보고서를 승인한다. (RPT-API-08) */
   @Transactional
@@ -137,6 +140,15 @@ public class ReportReviewService {
       // 상태 충돌 오류로 변환한다.
       throw new BusinessException(ReportErrorCode.STATE_CONFLICT);
     }
+
+    // 상태 변경이 DB에 반영된 뒤 보고서 제출자에게 검토 결과를 알린다.
+    NotificationEventType eventType =
+        targetStatus == ReportStatus.APPROVED
+            ? NotificationEventType.REPORT_APPROVED
+            : NotificationEventType.REPORT_REJECTED;
+
+    notificationCreationService.notifyReportReviewed(
+        context.tenantId(), report.getSubmittedBy(), assignmentId, report.getId(), eventType);
 
     // 승인 또는 반려 결과를 응답 DTO로 변환한다.
     return ReviewResponse.from(report, targetStatus.name());

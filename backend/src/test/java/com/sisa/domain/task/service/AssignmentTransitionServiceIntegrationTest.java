@@ -3,6 +3,7 @@ package com.sisa.domain.task.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.organization.service.MembershipAccessService;
 import com.sisa.domain.task.api.AssignmentAccess;
@@ -38,6 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -78,6 +80,8 @@ class AssignmentTransitionServiceIntegrationTest {
 
   @Autowired private AssignmentTransitions assignmentTransitions;
   @Autowired private AssignmentService assignmentService;
+
+  @MockitoBean private NotificationCreationService notificationCreationService;
   @Autowired private AssignmentAccess assignmentAccess;
   @Autowired private AssignmentMutationAccess assignmentMutationAccess;
   @Autowired private TaskRepository taskRepository;

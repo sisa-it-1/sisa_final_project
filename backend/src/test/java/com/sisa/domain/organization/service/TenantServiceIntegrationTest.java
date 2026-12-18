@@ -274,6 +274,10 @@ class TenantServiceIntegrationTest {
                   secondName))
           .isEqualTo(1L);
     } finally {
+      jdbcTemplate.update(
+          "DELETE FROM boards WHERE tenant_id IN (SELECT id FROM tenants WHERE name IN (?, ?))",
+          firstName,
+          secondName);
       jdbcTemplate.update("DELETE FROM tenant_memberships WHERE user_id = ?", user.getId());
       jdbcTemplate.update("DELETE FROM tenants WHERE name IN (?, ?)", firstName, secondName);
       userRepository.deleteById(user.getId());
