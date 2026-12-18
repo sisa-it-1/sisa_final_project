@@ -11,6 +11,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth"
 import { setCommunityServerErrors } from "@/features/community/lib/communityErrors"
 import { useDeleteComment, useUpdateComment } from "../hooks/useCommunityQueries"
 import { COMMENT_MAX, commentSchema } from "../schemas/commentSchema"
+import { CommentTranslation } from "./CommentTranslation"
 
 // 時刻は日本時間（JST）で表示する
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -95,7 +96,10 @@ export function CommentItem({ comment, postId }) {
           </div>
         </form>
       ) : (
-        <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{comment.content}</p>
+        <>
+          <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{comment.content}</p>
+          <CommentTranslation key={comment.version} commentId={comment.id} />
+        </>
       )}
     </li>
   )
