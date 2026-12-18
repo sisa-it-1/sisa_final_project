@@ -211,6 +211,43 @@ class CommunityTranslationServiceTest {
     assertThat(redisTemplate.hasKey("trn:rate-limit:" + outsiderId)).isFalse();
   }
 
+  @Test
+  void doesNotCountUnsupportedLanguage() {
+    Long commentId = commentService.create(tenantAId, writerId, postId, "了解です").getId();
+
+    // 対応していない言語は、投稿・コメントとも何回呼んでも 400 で、回数は数えない
+    for (int i = 0; i < 6; i++) {
+      assertThatThrownBy(() -> translationService.translatePost(tenantAId, writerId, postId, "fr"))
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(TranslationErrorCode.LANGUAGE_UNSUPPORTED);
+      assertThatThrownBy(
+              () -> translationService.translateComment(tenantAId, writerId, commentId, "fr"))
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(TranslationErrorCode.LANGUAGE_UNSUPPORTED);
+    }
+    assertThat(redisTemplate.hasKey("trn:rate-limit:" + writerId)).isFalse();
+
+    // その後も、対応している言語なら5回とも翻訳できる
+    for (int i = 0; i < 5; i++) {
+      translationService.translatePost(tenantAId, writerId, postId, "ko");
+    }
+    assertThat(fakeClient.getCallCount()).isEqualTo(10);
+  }
+
+  @Test
+  void keepsCountWhenTranslationServiceFails() {
+    fakeClient.willFail();
+
+    // 回数を数えた後に翻訳サービスが失敗しても、回数は戻さない
+    assertThatThrownBy(() -> translationService.translatePost(tenantAId, writerId, postId, "ko"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(TranslationErrorCode.PROVIDER_UNAVAILABLE);
+    assertThat(redisTemplate.opsForValue().get("trn:rate-limit:" + writerId)).isEqualTo("1");
+  }
+
   private Long createUser(String email) {
     return userRepository
         .saveAndFlush(User.createVerified(email, "テストユーザー", LocalDateTime.now()))

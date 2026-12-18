@@ -173,6 +173,31 @@ class CommunityTranslationControllerTest {
         .andExpect(header().doesNotExist("Retry-After"));
   }
 
+  @Test
+  void doesNotCountUnsupportedLanguage() throws Exception {
+    // 対応していない言語を6回送っても 400 で、その後の正しい翻訳は制限されない
+    for (int i = 0; i < 6; i++) {
+      mockMvc
+          .perform(
+              post("/api/posts/{postId}/translations", postId)
+                  .with(loginAsWriter())
+                  .with(csrf())
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("{\"targetLanguage\":\"fr\"}"))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("TRN_LANGUAGE_UNSUPPORTED"));
+    }
+
+    mockMvc
+        .perform(
+            post("/api/posts/{postId}/translations", postId)
+                .with(loginAsWriter())
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"targetLanguage\":\"ko\"}"))
+        .andExpect(status().isOk());
+  }
+
   // ===== 準備用の道具 =====
 
   private RequestPostProcessor loginAsWriter() {

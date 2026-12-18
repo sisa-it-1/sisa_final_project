@@ -6,6 +6,7 @@ import com.sisa.domain.community.entity.Comment;
 import com.sisa.domain.community.entity.Post;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.CommentRepository;
+import com.sisa.domain.translation.Language;
 import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.ratelimit.TranslationRateLimiter;
 import com.sisa.domain.translation.service.TranslationService;
@@ -18,7 +19,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>翻訳は外部 API を待つため、DB のトランザクションの外で呼ぶ（原文の取得だけ短いトランザクションで行う）。 翻訳に失敗しても投稿・コメントは変更しない。
  *
- * <p>順番は「読む権限の確認 → 呼び出し回数の確認 → 翻訳」。権限がない場合は回数を数えない。
+ * <p>順番は「読む権限の確認 → 翻訳先の言語の確認 → 呼び出し回数の確認 → 翻訳」。権限がない場合と、対応していない言語の場合は回数を数えない。
+ * 回数を数えた後に翻訳サービスが失敗しても、回数は戻さない（外部サービスへの繰り返しの呼び出しを防ぐため）。
  */
 @Service
 @RequiredArgsConstructor
@@ -33,6 +35,7 @@ public class CommunityTranslationService {
   public PostTranslationResponse translatePost(
       Long tenantId, Long userId, Long postId, String targetLanguage) {
     Post post = postService.read(tenantId, userId, postId);
+    Language.from(targetLanguage);
     rateLimiter.acquire(userId);
     TranslationResult title = translationService.translate(post.getTitle(), targetLanguage);
     TranslationResult content = translationService.translate(post.getContent(), targetLanguage);
@@ -47,6 +50,7 @@ public class CommunityTranslationService {
             .findActive(tenantId, commentId)
             .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
     postService.read(tenantId, userId, comment.getPostId());
+    Language.from(targetLanguage);
     rateLimiter.acquire(userId);
     TranslationResult content = translationService.translate(comment.getContent(), targetLanguage);
     return CommentTranslationResponse.of(comment, content);
