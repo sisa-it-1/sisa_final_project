@@ -18,7 +18,14 @@ public enum OrganizationErrorCode implements ErrorCode {
       HttpStatus.FORBIDDEN, "ORG_FORBIDDEN", "You do not have permission to perform this action."),
 
   BRANCH_CONFLICT(
-      HttpStatus.CONFLICT, "ORG_BRANCH_CONFLICT", "A branch with the same name already exists.");
+      HttpStatus.CONFLICT, "ORG_BRANCH_CONFLICT", "A branch with the same name already exists."),
+
+  INVITATION_CONFLICT(
+      HttpStatus.CONFLICT,
+      "ORG_INVITATION_CONFLICT",
+      "An active invitation already exists for this email."),
+
+  STATE_CONFLICT(HttpStatus.CONFLICT, "ORG_STATE_CONFLICT", "The invitation is no longer pending.");
 
   private final HttpStatus status;
   private final String code;
