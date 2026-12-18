@@ -1,12 +1,13 @@
 package com.sisa.domain.community.service;
 
 import com.sisa.domain.community.entity.Board;
-import com.sisa.domain.community.entity.BoardScope;
 import com.sisa.domain.community.error.CommunityErrorCode;
 import com.sisa.domain.community.repository.BoardRepository;
 import com.sisa.domain.organization.entity.Branch;
 import com.sisa.domain.organization.repository.BranchRepository;
 import com.sisa.global.error.BusinessException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,30 +23,28 @@ public class BoardService {
   private final BoardRepository boardRepository;
   private final BranchRepository branchRepository;
 
-  /** 会社全体の掲示板を用意する。既にあれば何もしない */
+  /**
+   * 会社全体の掲示板を用意する。既にあれば何もしない。
+   *
+   * <p>同時に呼ばれても1件だけ作られ、例外にならない（{@link BoardRepository#insertIfAbsent}）。
+   */
   @Transactional
   public void ensureTenantBoard(Long tenantId) {
-    if (boardRepository.findByTenantIdAndScope(tenantId, BoardScope.TENANT).isPresent()) {
-      return;
-    }
-    boardRepository.save(Board.createTenantBoard(tenantId, TENANT_BOARD_NAME));
+    insertIfAbsent(Board.createTenantBoard(tenantId, TENANT_BOARD_NAME));
   }
 
   /**
-   * 店舗の掲示板を用意する。既にあれば何もしない。
+   * 店舗の掲示板を用意する。既にあれば何もしない。同時に呼ばれても1件だけ作られる。
    *
    * <p>掲示板の名前は店舗名をそのまま使う。店舗名も掲示板名も最大100文字のため、文字を足すと入りきらない。
    */
   @Transactional
   public void ensureBranchBoard(Long tenantId, Long branchId) {
-    if (boardRepository.findByTenantIdAndBranchId(tenantId, branchId).isPresent()) {
-      return;
-    }
     Branch branch =
         branchRepository
             .findByTenantIdAndId(tenantId, branchId)
             .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
-    boardRepository.save(Board.createBranchBoard(tenantId, branchId, branch.getName()));
+    insertIfAbsent(Board.createBranchBoard(tenantId, branchId, branch.getName()));
   }
 
   /** 会社内の掲示板を ID で取得する。他社の掲示板は見つからない扱い */
@@ -53,5 +52,15 @@ public class BoardService {
     return boardRepository
         .findByTenantIdAndId(tenantId, boardId)
         .orElseThrow(() -> new BusinessException(CommunityErrorCode.NOT_FOUND));
+  }
+
+  /** Board の生成ルール（名前の長さなど）を通したうえで、なければ作る */
+  private void insertIfAbsent(Board board) {
+    boardRepository.insertIfAbsent(
+        board.getTenantId(),
+        board.getBranchId(),
+        board.getScope().name(),
+        board.getName(),
+        LocalDateTime.now(ZoneOffset.UTC));
   }
 }
