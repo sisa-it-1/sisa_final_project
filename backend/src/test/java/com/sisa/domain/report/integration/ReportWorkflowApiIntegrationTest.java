@@ -54,7 +54,8 @@ import org.springframework.test.web.servlet.request.AbstractMockHttpServletReque
       "app.report.review.enabled=true",
       "app.report.query.enabled=true",
       "app.report.attachment.enabled=true",
-      "app.report.cleanup.enabled=false"
+      "app.report.cleanup.enabled=true",
+      "app.report.cleanup.initial-delay=PT24H"
     })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -1707,5 +1708,211 @@ class ReportWorkflowApiIntegrationTest {
         .isEqualTo(1L);
 
     assertContent(attachment, staffToken);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.sisa.domain.report.service.AttachmentCleanupJob phase5CleanupJob;
+
+  @Test
+  void cleanupDeletesExpiredFilesAcrossTenantsAndPreservesValidFiles() throws Exception {
+
+    Fixture first = createFixture();
+    Fixture second = createFixture();
+
+    String firstToken = loginTenant(first.staffEmail(), first.tenantId());
+
+    String secondToken = loginTenant(second.staffEmail(), second.tenantId());
+
+    Uploaded firstExpired = upload(first.assignmentId(), firstToken);
+
+    Uploaded firstValid = upload(first.assignmentId(), firstToken);
+
+    Uploaded secondExpired = upload(second.assignmentId(), secondToken);
+
+    Uploaded secondAttached = upload(second.assignmentId(), secondToken);
+
+    String reportId = submit(second.assignmentId(), secondAttached.id(), 0L, 1, secondToken);
+
+    phase5Expire(first, firstExpired);
+    phase5Expire(second, secondExpired);
+
+    // 기존 트랜잭션 내부에서는 파일 정리를 시작할 수 없다.
+    var transaction =
+        new org.springframework.transaction.support.TransactionTemplate(phaseDTransactionManager);
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status -> phase5CleanupJob.cleanupExpiredAttachments()))
+        .isInstanceOf(IllegalStateException.class);
+
+    phase5AssertFilePresent(firstExpired);
+    phase5AssertFilePresent(secondExpired);
+
+    // 실제 Spring Bean으로 시스템 정리 실행.
+    var result = phase5CleanupJob.cleanupExpiredAttachments();
+
+    org.assertj.core.api.Assertions.assertThat(result.scanned()).isEqualTo(2);
+
+    org.assertj.core.api.Assertions.assertThat(result.deleted()).isEqualTo(2);
+
+    org.assertj.core.api.Assertions.assertThat(result.failed()).isZero();
+
+    org.assertj.core.api.Assertions.assertThat(result.skipped()).isZero();
+
+    phase5AssertRemoved(first, firstExpired, firstToken);
+    phase5AssertRemoved(second, secondExpired, secondToken);
+
+    assertAssignment(first.assignmentId(), "ASSIGNED", 0L);
+    assertAssignment(second.assignmentId(), "IN_REVIEW", 1L);
+
+    phaseBAssertReportCount(first, 0L);
+    phaseBAssertReportCount(second, 1L);
+
+    assertAttachment(firstValid.id(), "STAGED", null);
+
+    assertAttachment(secondAttached.id(), "ATTACHED", Long.valueOf(reportId));
+
+    assertReport(reportId, "SUBMITTED", 0L, 1);
+
+    assertContent(firstValid, firstToken);
+    assertContent(secondAttached, secondToken);
+
+    var repeated = phase5CleanupJob.cleanupExpiredAttachments();
+
+    org.assertj.core.api.Assertions.assertThat(repeated.scanned()).isZero();
+
+    org.assertj.core.api.Assertions.assertThat(repeated.deleted()).isZero();
+  }
+
+  @Test
+  void concurrentCleanupExecutionsDeleteExpiredAttachmentOnlyOnce() throws Exception {
+
+    Fixture fixture = createFixture();
+
+    String token = loginTenant(fixture.staffEmail(), fixture.tenantId());
+
+    Uploaded expired = upload(fixture.assignmentId(), token);
+
+    phase5Expire(fixture, expired);
+
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+
+    var ready = new java.util.concurrent.CountDownLatch(2);
+
+    var start = new java.util.concurrent.CountDownLatch(1);
+
+    java.util.concurrent.Callable<com.sisa.domain.report.service.AttachmentCleanupJob.CleanupResult>
+        cleanup =
+            () -> {
+              ready.countDown();
+
+              if (!start.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+
+                throw new IllegalStateException("Cleanup start timeout");
+              }
+
+              return phase5CleanupJob.cleanupExpiredAttachments();
+            };
+
+    try {
+
+      var firstFuture = executor.submit(cleanup);
+      var secondFuture = executor.submit(cleanup);
+
+      org.assertj.core.api.Assertions.assertThat(
+              ready.await(15, java.util.concurrent.TimeUnit.SECONDS))
+          .isTrue();
+
+      start.countDown();
+
+      var first = firstFuture.get(60, java.util.concurrent.TimeUnit.SECONDS);
+
+      var second = secondFuture.get(60, java.util.concurrent.TimeUnit.SECONDS);
+
+      org.assertj.core.api.Assertions.assertThat(first.deleted() + second.deleted()).isEqualTo(1);
+
+      org.assertj.core.api.Assertions.assertThat(first.failed() + second.failed()).isZero();
+
+      org.assertj.core.api.Assertions.assertThat(first.scanned() + second.scanned())
+          .isBetween(1, 2);
+
+      org.assertj.core.api.Assertions.assertThat(first.skipped() + second.skipped())
+          .isEqualTo(first.scanned() + second.scanned() - 1);
+
+      phase5AssertRemoved(fixture, expired, token);
+
+      assertAssignment(fixture.assignmentId(), "ASSIGNED", 0L);
+
+      phaseBAssertReportCount(fixture, 0L);
+
+    } finally {
+
+      start.countDown();
+      executor.shutdownNow();
+
+      org.assertj.core.api.Assertions.assertThat(
+              executor.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS))
+          .isTrue();
+    }
+  }
+
+  private void phase5Expire(Fixture fixture, Uploaded attachment) {
+
+    int updated =
+        phaseBJdbc.update(
+            """
+            UPDATE report_attachments
+            SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
+            WHERE tenant_id = ?
+              AND assignment_id = ?
+              AND id = ?
+              AND status = 'STAGED'
+              AND report_id IS NULL
+            """,
+            fixture.tenantId(),
+            fixture.assignmentId(),
+            Long.valueOf(attachment.id()));
+
+    org.assertj.core.api.Assertions.assertThat(updated).isEqualTo(1);
+  }
+
+  private void phase5AssertFilePresent(Uploaded attachment) throws Exception {
+
+    try (var stream = phaseCStorage.open(attachment.storageKey())) {
+
+      org.assertj.core.api.Assertions.assertThat(stream.readAllBytes())
+          .isEqualTo(attachment.bytes());
+    }
+  }
+
+  private void phase5AssertRemoved(Fixture fixture, Uploaded attachment, String token)
+      throws Exception {
+
+    Long remaining =
+        phaseBJdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM report_attachments
+            WHERE tenant_id = ? AND id = ?
+            """,
+            Long.class,
+            fixture.tenantId(),
+            Long.valueOf(attachment.id()));
+
+    org.assertj.core.api.Assertions.assertThat(remaining).isZero();
+
+    phaseBExpectError(
+        get("/api/attachments/{id}/content", attachment.id())
+            .header(HttpHeaders.AUTHORIZATION, bearer(token)),
+        404,
+        "RPT_NOT_FOUND");
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> {
+              try (var stream = phaseCStorage.open(attachment.storageKey())) {
+                stream.read();
+              }
+            })
+        .isInstanceOf(java.nio.file.NoSuchFileException.class);
   }
 }
