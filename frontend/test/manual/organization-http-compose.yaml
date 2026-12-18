@@ -1,0 +1,46 @@
+services:
+  mysql:
+    image: mysql:8.4.11
+    environment:
+      MYSQL_ROOT_PASSWORD: o10-disposable-root
+      MYSQL_DATABASE: o10
+      MYSQL_USER: o10
+      MYSQL_PASSWORD: o10-disposable-mysql
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: [CMD-SHELL, 'mysqladmin ping -h 127.0.0.1 --silent']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:8.4.9-alpine
+    command: [redis-server, --requirepass, o10-disposable-redis, --save, ""]
+    tmpfs: [/data]
+  mailpit:
+    image: ghcr.io/axllent/mailpit:v1.33.1
+    ports: ['127.0.0.1::8025']
+  backend:
+    image: ${O10_BACKEND_IMAGE:?Set the verified backend image tag}
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_started}
+      mailpit: {condition: service_started}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/o10
+      SPRING_DATASOURCE_USERNAME: o10
+      SPRING_DATASOURCE_PASSWORD: o10-disposable-mysql
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: o10-disposable-redis
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      AUTH_REFRESH_COOKIE_SECURE: 'false'
+      AUTH_RATE_LIMIT_HMAC_SECRET: ${O10_RATE_KEY:?}
+      EMAIL_VERIFICATION_HMAC_SECRET: ${O10_EMAIL_KEY:?}
+      JWT_ACCESS_TOKEN_SECRET: ${O10_JWT_KEY:?}
+    ports: ['127.0.0.1::8080']
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/actuator/health]
+      interval: 2s
+      timeout: 3s
+      retries: 30

@@ -87,7 +87,10 @@ export default function MembershipListPage() {
                 <div className="min-w-0 flex-1 space-y-1">
                   <h2 className="font-semibold wrap-anywhere">
                     <Link
-                      to={`/organization/members/${member.id}/edit`}
+                      to={{
+                        pathname: `/organization/members/${member.id}/edit`,
+                        search: selectedBranchId ? new URLSearchParams({ branchId: selectedBranchId }).toString() : "",
+                      }}
                       className="hover:underline focus-visible:underline"
                     >
                       {member.displayName ?? member.userId}

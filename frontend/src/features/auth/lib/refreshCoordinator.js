@@ -34,6 +34,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   let active = null
   let control
   let sessionTarget = null
+  let activeContext = null
   let csrf = null
   let ending = null
   let logoutAttempt = null
@@ -52,6 +53,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     generation++
     blocked = true
     sessionTarget = null
+    activeContext = null
     tokens.clearAccessToken()
     const obsolete = active
     const pendingCsrf = csrf
@@ -64,10 +66,13 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   function commit(expected, candidate, user, replacesContext, context = { scope: "ACCOUNT", tenantId: null }) {
     check(expected)
     tokens.setAccessToken(candidate)
-    if (replacesContext) {
+    const contextChanged = activeContext &&
+      (activeContext.scope !== context.scope || activeContext.tenantId !== context.tenantId)
+    if (replacesContext || contextChanged) {
       generation++
       blocked = false
     }
+    activeContext = context
     const session = Object.freeze({ user, expiresAt: candidate.expiresAt, ...context })
     if (control) sessionTarget = control.capture()
     const committed = generation

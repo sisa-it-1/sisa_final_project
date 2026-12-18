@@ -31,6 +31,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   let coordinator
   let initialization
   let renewal
+  let renewalGeneration
   let signingOut
   let tenantSelectionAllowedAt = 0
   let retiredGeneration = -1
@@ -146,6 +147,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
 
   function renew() {
     if (!renewal) {
+      renewalGeneration = coordinator.generation
       renewal = refresh(false).finally(() => { renewal = null })
       publish(tokens.hasAccessToken(session.expiresAt)
         ? { ...snapshot, status: "refreshing" }
@@ -203,10 +205,12 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     current,
     prepare(operation, rejectedToken) {
       const token = current(operation)
-      if (renewal) return renewal
-      if (coordinator.contextActive) throw new ApiError("busy")
+      if (renewal && renewalGeneration === operation.generation) return renewal
       if (coordinator.controlStatus === "pending") throw new ApiError("busy")
-      if (!token || token.accessToken === rejectedToken) return renew()
+      if (!token || token.accessToken === rejectedToken) {
+        if (coordinator.contextActive) throw new ApiError("busy")
+        return renew()
+      }
     },
     mutate: operation => coordinator.mutate(operation),
   })

@@ -268,6 +268,40 @@ function selectedTenant(tenantId) {
   })
 }
 
+test("a changed refresh context cancels old reads and queued writes before using the new token", async t => {
+  const env = setup(t)
+  env.replies.refresh = () => selectedTenant("101")
+  const owner = env.open()
+  await owner.initialize()
+  const oldResponse = pause()
+  const refreshResponse = pause()
+  const dispatched = []
+  env.business = async request => {
+    const path = new URL(request.url).pathname
+    dispatched.push([request.method, path])
+    if (path.endsWith("/old-context")) await oldResponse.wait()
+    return Response.json({ ok: true })
+  }
+  const oldRead = assert.rejects(owner.protectedApi.get("/fixtures/old-context"), { kind: "cancelled" })
+  await oldResponse.started
+  env.replies.refresh = async () => {
+    await refreshResponse.wait()
+    return selectedTenant("102")
+  }
+  t.mock.timers.tick(90000)
+  await refreshResponse.started
+  const oldWrite = assert.rejects(owner.protectedApi.patch("/fixtures/queued", { name: "old" }), {
+    kind: "cancelled",
+  })
+  refreshResponse.release()
+  await owner.whenSettled()
+  oldResponse.release()
+  await Promise.all([oldRead, oldWrite])
+  assert.equal(owner.getSnapshot().tenantId, "102")
+  assert.deepEqual(dispatched, [["GET", "/api/fixtures/old-context"]])
+  assert.deepEqual(await owner.protectedApi.get("/fixtures/new-context"), { ok: true })
+})
+
 test("company selection sends a string ID, verifies Me and invalidates the old context", async t => {
   const env = setup(t)
   const owner = env.open()
@@ -313,6 +347,23 @@ test("membership rejection keeps the current company, token and cache", async t 
   assert.equal(env.client.getQueryData(["old-context"]), "old")
   assert.equal(env.read().state, "ready")
   assert.deepEqual(env.calls, [...rotation, "csrf", "tenant-context"])
+})
+
+test("company list can reload as soon as the selected context is published", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies["tenant-context"] = () => selectedTenant("101")
+  env.business = request => {
+    assert.equal(request.headers.get("Authorization"), "Bearer " + selectedToken)
+    return Response.json({ items: [{ tenantId: "101" }] })
+  }
+  let reload
+  owner.subscribe(() => {
+    if (owner.getSnapshot().tenantId === "101") reload = owner.protectedApi.get("/fixtures/company-list")
+  })
+  await owner.actions.selectTenant("101")
+  assert.deepEqual(await reload, { items: [{ tenantId: "101" }] })
 })
 
 test("a lost selection response blocks the session without retry", async t => {
