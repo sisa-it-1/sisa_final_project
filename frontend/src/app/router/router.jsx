@@ -114,11 +114,17 @@ export const router = createBrowserRouter([
           { path: "app/reports", Component: ReportPage },
           ...(import.meta.env.DEV
             ? [
-                { path: "community", Component: BoardListPage },
-                { path: "community/boards/:boardId", Component: PostListPage },
-                { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
-                { path: "community/posts/:postId", Component: PostDetailPage },
-                { path: "community/posts/:postId/edit", Component: PostEditPage },
+                {
+                  // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
+                  Component: TenantRequired,
+                  children: [
+                    { path: "community", Component: BoardListPage },
+                    { path: "community/boards/:boardId", Component: PostListPage },
+                    { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
+                    { path: "community/posts/:postId", Component: PostDetailPage },
+                    { path: "community/posts/:postId/edit", Component: PostEditPage },
+                  ],
+                },
                 {
                   path: "tenants/select",
                   Component: TenantSelectPage,
