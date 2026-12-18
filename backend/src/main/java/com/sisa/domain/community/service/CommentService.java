@@ -9,6 +9,7 @@ import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -84,12 +85,15 @@ public class CommentService {
   @Transactional
   public void delete(Long tenantId, Long userId, Long commentId, Long version) {
     Comment comment = findForChange(tenantId, userId, commentId, version);
-    comment.delete(LocalDateTime.now());
+    comment.delete(LocalDateTime.now(ZoneOffset.UTC));
     flushOrConflict();
   }
 
   /** 修正・削除の前に、親投稿 → コメントの順にロックし、作成者と version を確認する */
   private Comment findForChange(Long tenantId, Long userId, Long commentId, Long version) {
+    if (version == null) {
+      throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+    }
     Long postId =
         commentRepository
             .findActivePostId(tenantId, commentId)

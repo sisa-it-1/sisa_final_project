@@ -143,6 +143,32 @@ class CommentServiceTest {
   }
 
   @Test
+  void rejectsListOfDeletedPost() {
+    createComment("了解です");
+    postService.delete(tenantAId, writerId, postId, 0L);
+
+    // 削除済み投稿のコメントは一覧 API からも返さない
+    assertThatThrownBy(() -> commentService.list(tenantAId, writerId, postId, 0, 20))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
+  }
+
+  @Test
+  void rejectsCommentChangeWithoutVersion() {
+    Long commentId = createComment("了解です");
+
+    assertThatThrownBy(() -> commentService.edit(tenantAId, writerId, commentId, null, "修正"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+    assertThatThrownBy(() -> commentService.delete(tenantAId, writerId, commentId, null))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
   void rejectsEditAfterPostDeleted() {
     Long commentId = createComment("了解です");
     postService.delete(tenantAId, writerId, postId, 0L);

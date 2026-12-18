@@ -7,11 +7,13 @@ import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,7 +83,7 @@ public class PostService {
     } catch (IllegalArgumentException e) {
       throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
     }
-    postRepository.flush();
+    flushOrConflict();
     return post;
   }
 
@@ -89,11 +91,15 @@ public class PostService {
   @Transactional
   public void delete(Long tenantId, Long userId, Long postId, Long version) {
     Post post = findForChange(tenantId, userId, postId, version);
-    post.delete(LocalDateTime.now());
+    post.delete(LocalDateTime.now(ZoneOffset.UTC));
+    flushOrConflict();
   }
 
   /** 修正・削除の前に、行をロックして作成者と version を確認する */
   private Post findForChange(Long tenantId, Long userId, Long postId, Long version) {
+    if (version == null) {
+      throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+    }
     Post post =
         postRepository
             .findForUpdate(tenantId, postId)
@@ -106,5 +112,14 @@ public class PostService {
       throw new BusinessException(CommunityErrorCode.STATE_CONFLICT);
     }
     return post;
+  }
+
+  /** 変更を DB に反映する。commit 時ではなくここで反映し、version の衝突は 409 として返す（意図しない 500 にしない）。 */
+  private void flushOrConflict() {
+    try {
+      postRepository.flush();
+    } catch (ObjectOptimisticLockingFailureException e) {
+      throw new BusinessException(CommunityErrorCode.STATE_CONFLICT);
+    }
   }
 }

@@ -116,6 +116,24 @@ class CommunityConcurrencyTest {
     assertThat(version).isEqualTo(1);
   }
 
+  @Test
+  void onlyOneOfConcurrentPostEditAndDeleteSucceeds() throws Exception {
+    List<Object> results =
+        runTogether(
+            () -> postService.edit(tenantId, writerId, postId, 0L, "修正", null),
+            () -> {
+              postService.delete(tenantId, writerId, postId, 0L);
+              return null;
+            });
+
+    // 先に終わった方だけが成功し、もう一方は 409（version 違い）または 404（削除済み）になる
+    assertThat(results).filteredOn(SUCCESS::equals).hasSize(1);
+    assertThat(results)
+        .filteredOn(result -> !SUCCESS.equals(result))
+        .singleElement()
+        .isIn(CommunityErrorCode.STATE_CONFLICT, CommunityErrorCode.NOT_FOUND);
+  }
+
   /** 2つの処理を同時に開始し、それぞれの結果を返す。成功なら SUCCESS、失敗ならエラーコード。 */
   private List<Object> runTogether(Callable<?> first, Callable<?> second) throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(2);

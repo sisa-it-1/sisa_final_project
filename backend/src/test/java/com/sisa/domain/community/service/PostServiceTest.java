@@ -142,6 +142,81 @@ class PostServiceTest {
   }
 
   @Test
+  void keepsVersionWhenEditedWithSameContent() {
+    Long postId = createPost("会議のお知らせ");
+
+    // 内容が変わらない編集は「変更なし」として扱い、version は進めない（仕様）
+    Post edited = postService.edit(tenantAId, writerId, postId, 0L, "会議のお知らせ", "本文です");
+
+    assertThat(edited.getVersion()).isEqualTo(0L);
+  }
+
+  @Test
+  void rejectsEditAndDeleteOfDeletedPost() {
+    Long postId = createPost("削除する投稿");
+    postService.delete(tenantAId, writerId, postId, 0L);
+
+    assertThatThrownBy(() -> postService.edit(tenantAId, writerId, postId, 1L, "再編集", null))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
+    assertThatThrownBy(() -> postService.delete(tenantAId, writerId, postId, 1L))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
+  }
+
+  @Test
+  void rejectsChangeWithoutVersion() {
+    Long postId = createPost("会議のお知らせ");
+
+    assertThatThrownBy(() -> postService.edit(tenantAId, writerId, postId, null, "修正", null))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+    assertThatThrownBy(() -> postService.delete(tenantAId, writerId, postId, null))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void rejectsInvalidPageOrSize() {
+    for (int[] pageAndSize : new int[][] {{-1, 20}, {0, 0}, {0, 101}}) {
+      assertThatThrownBy(
+              () -> postService.list(tenantAId, writerId, boardAId, pageAndSize[0], pageAndSize[1]))
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+    }
+  }
+
+  @Test
+  void rejectsDeleteByOtherUser() {
+    Long postId = createPost("会議のお知らせ");
+
+    assertThatThrownBy(() -> postService.delete(tenantAId, otherId, postId, 0L))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.FORBIDDEN);
+    assertThat(postService.get(tenantAId, postId).getTitle()).isEqualTo("会議のお知らせ");
+  }
+
+  @Test
+  void hidesPostOfOtherTenantFromChanges() {
+    Long postId = createPost("会議のお知らせ");
+
+    assertThatThrownBy(() -> postService.edit(tenantBId, writerId, postId, 0L, "修正", null))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
+    assertThatThrownBy(() -> postService.delete(tenantBId, writerId, postId, 0L))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(CommunityErrorCode.NOT_FOUND);
+  }
+
+  @Test
   void memberReadsOthersPost() {
     Long postId = createPost("会議のお知らせ");
 
