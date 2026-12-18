@@ -3,6 +3,7 @@ package com.sisa.domain.report.config;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.controller.AttachmentController;
 import com.sisa.domain.report.controller.ReportQueryController;
 import com.sisa.domain.report.controller.ReportReviewController;
@@ -26,6 +27,7 @@ import com.sisa.domain.report.service.ReportSubmissionAccess;
 import com.sisa.domain.report.storage.FileStorage;
 import com.sisa.domain.report.storage.FileValidator;
 import com.sisa.domain.report.storage.StorageProperties;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -48,7 +50,6 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("기본 설정에서는 보고 API를 활성화하지 않는다")
   void disablesReportApisByDefault() {
-
     contextRunner.run(
         context -> {
           assertNull(context.getStartupFailure());
@@ -72,12 +73,13 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("제출 기능을 활성화하면 제출 Service와 Controller를 등록한다")
   void enablesSubmitApi() {
-
     contextRunner
         .withPropertyValues("app.report.submit.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
         .withBean(ReportAttachmentRepository.class, () -> mock(ReportAttachmentRepository.class))
         .withBean(ReportSubmissionAccess.class, () -> mock(ReportSubmissionAccess.class))
+        .withBean(TaskAssignmentRepository.class, () -> mock(TaskAssignmentRepository.class))
+        .withBean(NotificationCreationService.class, () -> mock(NotificationCreationService.class))
         .run(
             context -> {
               assertNull(context.getStartupFailure());
@@ -94,11 +96,11 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("검토 기능을 활성화하면 승인 및 반려 Bean을 등록한다")
   void enablesReviewApi() {
-
     contextRunner
         .withPropertyValues("app.report.review.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
         .withBean(ReportReviewAccess.class, () -> mock(ReportReviewAccess.class))
+        .withBean(NotificationCreationService.class, () -> mock(NotificationCreationService.class))
         .run(
             context -> {
               assertNull(context.getStartupFailure());
@@ -113,7 +115,6 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("사진 기능을 활성화하면 사진 관리 Bean을 등록한다")
   void enablesAttachmentApi() {
-
     contextRunner
         .withPropertyValues("app.report.attachment.enabled=true")
         .withBean(ReportAttachmentRepository.class, () -> mock(ReportAttachmentRepository.class))
@@ -141,7 +142,6 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("만료 사진 정리 기능을 활성화하면 CleanupJob을 등록한다")
   void enablesAttachmentCleanup() {
-
     contextRunner
         .withPropertyValues("app.report.cleanup.enabled=true")
         .withBean(ReportAttachmentRepository.class, () -> mock(ReportAttachmentRepository.class))
@@ -161,7 +161,6 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("조회 기능을 활성화하면 조회 Service와 Controller를 등록한다")
   void enablesQueryApi() {
-
     contextRunner
         .withPropertyValues("app.report.query.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
@@ -179,7 +178,6 @@ class ReportServiceConfigurationTest {
   @Test
   @DisplayName("제출 권한 구현체가 없으면 잘못된 활성화를 차단한다")
   void failsWithoutSubmissionAccess() {
-
     contextRunner
         .withPropertyValues("app.report.submit.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))

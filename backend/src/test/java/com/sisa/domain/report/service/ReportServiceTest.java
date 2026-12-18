@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportSubmitRequest;
 import com.sisa.domain.report.dto.response.ReportSubmitResponse;
 import com.sisa.domain.report.entity.Report;
@@ -21,6 +22,8 @@ import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionContext;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionState;
+import com.sisa.domain.task.entity.TaskAssignment;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.Clock;
@@ -52,21 +55,36 @@ class ReportServiceTest {
   private ReportAttachmentRepository attachmentRepository;
   private ReportSubmissionAccess submissionAccess;
   private ReportService reportService;
+  private TaskAssignmentRepository taskAssignmentRepository;
+  private NotificationCreationService notificationCreationService;
+  private TaskAssignment taskAssignment;
+
+  private static final Long BRANCH_ID = 501L;
 
   /** 각 테스트 실행 전에 독립적인 테스트 객체를 생성한다. */
   @BeforeEach
   void setUp() {
-
     reportRepository = mock(ReportRepository.class);
     attachmentRepository = mock(ReportAttachmentRepository.class);
     submissionAccess = mock(ReportSubmissionAccess.class);
+    taskAssignmentRepository = mock(TaskAssignmentRepository.class);
+    notificationCreationService = mock(NotificationCreationService.class);
+
+    taskAssignment = mock(TaskAssignment.class);
+
+    when(taskAssignment.getBranchId()).thenReturn(BRANCH_ID);
+
+    when(taskAssignmentRepository.findByTenantIdAndId(TENANT_ID, ASSIGNMENT_ID))
+        .thenReturn(Optional.of(taskAssignment));
 
     reportService =
         new ReportService(
             reportRepository,
             attachmentRepository,
             submissionAccess,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            taskAssignmentRepository,
+            notificationCreationService);
   }
 
   @Test
@@ -101,6 +119,8 @@ class ReportServiceTest {
     // 업무 배정 상태 변경이 호출되었는지 확인한다.
     verify(submissionAccess).markInReview(context);
     verify(reportRepository).flush();
+    verify(notificationCreationService)
+        .notifyReportSubmitted(TENANT_ID, BRANCH_ID, ASSIGNMENT_ID, 701L);
   }
 
   @Test
@@ -131,6 +151,8 @@ class ReportServiceTest {
     assertEquals(ReportStatus.REJECTED, previousReport.getStatus());
 
     verify(submissionAccess).markInReview(context);
+    verify(notificationCreationService)
+        .notifyReportSubmitted(TENANT_ID, BRANCH_ID, ASSIGNMENT_ID, 701L);
   }
 
   @Test

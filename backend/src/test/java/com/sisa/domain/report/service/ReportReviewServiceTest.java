@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.sisa.domain.notification.entity.NotificationEventType;
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportApproveRequest;
 import com.sisa.domain.report.dto.request.ReportRejectRequest;
 import com.sisa.domain.report.dto.response.ReviewResponse;
@@ -33,6 +35,7 @@ class ReportReviewServiceTest {
   private ReportRepository repository;
   private ReportReviewAccess reviewAccess;
   private ReportReviewService service;
+  private NotificationCreationService notificationCreationService;
 
   // 테스트에서 사용할 회사 및 사용자 정보
   private static final Long TENANT_ID = 1L;
@@ -58,11 +61,16 @@ class ReportReviewServiceTest {
   /** 각 테스트 실행 전에 필요한 객체를 초기화한다. */
   @BeforeEach
   void setUp() {
-
     repository = mock(ReportRepository.class);
     reviewAccess = mock(ReportReviewAccess.class);
+    notificationCreationService = mock(NotificationCreationService.class);
 
-    service = new ReportReviewService(repository, reviewAccess, Clock.fixed(NOW, ZoneOffset.UTC));
+    service =
+        new ReportReviewService(
+            repository,
+            reviewAccess,
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            notificationCreationService);
   }
 
   @Test
@@ -103,6 +111,13 @@ class ReportReviewServiceTest {
     verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong());
 
     verify(repository).flush();
+    verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_APPROVED);
   }
 
   @Test
@@ -141,6 +156,14 @@ class ReportReviewServiceTest {
     verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong());
 
     verify(repository).flush();
+
+    verify(notificationCreationService)
+        .notifyReportReviewed(
+            TENANT_ID,
+            SUBMITTER_ID,
+            ASSIGNMENT_ID,
+            REPORT_ID,
+            NotificationEventType.REPORT_REJECTED);
   }
 
   @Test

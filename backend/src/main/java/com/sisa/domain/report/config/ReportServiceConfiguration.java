@@ -1,5 +1,6 @@
 package com.sisa.domain.report.config;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.AttachmentCleanupAccess;
@@ -17,6 +18,7 @@ import com.sisa.domain.report.service.ReportSubmissionAccess;
 import com.sisa.domain.report.storage.FileStorage;
 import com.sisa.domain.report.storage.FileValidator;
 import com.sisa.domain.report.storage.StorageProperties;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -36,20 +38,29 @@ public class ReportServiceConfiguration {
   public ReportService reportService(
       ReportRepository reportRepository,
       ReportAttachmentRepository attachmentRepository,
-      ReportSubmissionAccess submissionAccess) {
+      ReportSubmissionAccess submissionAccess,
+      TaskAssignmentRepository taskAssignmentRepository,
+      NotificationCreationService notificationCreationService) {
 
-    // 보고서 저장, 첨부파일 연결 및 업무 상태 변경을 담당한다.
-    return new ReportService(reportRepository, attachmentRepository, submissionAccess, CLOCK);
+    return new ReportService(
+        reportRepository,
+        attachmentRepository,
+        submissionAccess,
+        CLOCK,
+        taskAssignmentRepository,
+        notificationCreationService);
   }
 
   /** 보고서 승인 및 반려 서비스를 등록한다. */
   @Bean
   @ConditionalOnProperty(prefix = "app.report.review", name = "enabled", havingValue = "true")
   public ReportReviewService reportReviewService(
-      ReportRepository reportRepository, ReportReviewAccess reviewAccess) {
+      ReportRepository reportRepository,
+      ReportReviewAccess reviewAccess,
+      NotificationCreationService notificationCreationService) {
 
-    // 보고서 검토 권한 및 업무 배정 상태 변경을 담당한다.
-    return new ReportReviewService(reportRepository, reviewAccess, CLOCK);
+    return new ReportReviewService(
+        reportRepository, reviewAccess, CLOCK, notificationCreationService);
   }
 
   /** 사진 업로드 서비스를 등록한다. */
@@ -63,7 +74,6 @@ public class ReportServiceConfiguration {
       AttachmentUploadAccess uploadAccess,
       PlatformTransactionManager transactionManager) {
 
-    // 사진 검증, 실제 파일 저장 및 DB 저장을 담당한다.
     return new AttachmentService(
         attachmentRepository,
         fileValidator,
@@ -82,7 +92,6 @@ public class ReportServiceConfiguration {
       FileStorage fileStorage,
       AttachmentReadAccess readAccess) {
 
-    // 접근 권한 검사 후 실제 사진 데이터를 반환한다.
     return new AttachmentContentService(attachmentRepository, fileStorage, readAccess, CLOCK);
   }
 
@@ -95,7 +104,6 @@ public class ReportServiceConfiguration {
       AttachmentDeleteAccess deleteAccess,
       PlatformTransactionManager transactionManager) {
 
-    // DB 커밋 이후 실제 사진을 삭제한다.
     return new AttachmentDeleteService(
         attachmentRepository, fileStorage, deleteAccess, transactionManager);
   }
@@ -109,7 +117,6 @@ public class ReportServiceConfiguration {
       AttachmentCleanupAccess cleanupAccess,
       PlatformTransactionManager transactionManager) {
 
-    // 만료된 STAGED 첨부파일을 정리한다.
     return new AttachmentCleanupJob(
         attachmentRepository, fileStorage, cleanupAccess, transactionManager, CLOCK);
   }
