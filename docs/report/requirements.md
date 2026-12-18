@@ -60,3 +60,58 @@ R01~R10은 실제 GitHub Issue 번호가 아닌 개발지시서의 작업 ID다.
 ### 범위 제외 및 인수
 
 업무 원본/배정 직접 변경, 보고 수정·삭제 API, 공개 파일 URL, 임시 보고 DB 저장, 실시간 알림은 범위 외. NTF-API-01/02는 공동 담당 후보(P1). E2E-04: 301의 701/801 반려 → 702/802 신규 회차 승인, 301 APPROVED, 302 ASSIGNED, 집계 1/2; 기존 사진·본문·반려 사유 유지. 타 회사·무권한 지점·소속 해제 접근 거부.
+
+## T07 연동 계약 확정 및 잔여 요구사항
+
+이 절은 PR #137에서 구현된 Task 공개 계약을 반영한다.
+기존 요구사항의 연동 후보 또는 협의 사항과 충돌하는 경우
+이 절과 [API 설계](api-design.md)의 확정 계약을 우선 적용한다.
+
+### Task 측 구현 완료
+
+| 항목 | 상태 |
+|---|---|
+| AssignmentAccess.requireAccessible | 구현 및 검증 완료 |
+| AssignmentMutationAccess.requireForMutation | 구현 및 검증 완료 |
+| AssignmentTransitions.transition | 구현 및 검증 완료 |
+| AssignmentView.canSubmit | 구현 및 검증 완료 |
+| AssignmentView.canReview | 구현 및 검증 완료 |
+| Assignment expectedVersion | 구현 및 검증 완료 |
+| Task → Assignment 잠금 순서 | 구현 및 검증 완료 |
+| 외부 트랜잭션 참여 및 롤백 | Task 측 검증 완료 |
+
+### 확정된 업무 규칙
+
+- 인증된 TENANT scope 및 실제 유효 소속을 사용한다.
+- 제출은 대상 지점 직원의 본인 지정 또는 지점 공통 배정에 한한다.
+- 실제 제출 시 EXECUTE_TASK 권한을 확인한다.
+- 승인·반려는 본사 관리자 또는 해당 지점 관리자에게 허용한다.
+- 실제 검토 시 REVIEW_TASK 권한을 확인한다.
+- 부모 Task는 PUBLISHED 상태여야 한다.
+- ASSIGNED 또는 REJECTED에서 IN_REVIEW로 전이할 수 있다.
+- IN_REVIEW에서 APPROVED 또는 REJECTED로 전이할 수 있다.
+- 조회 권한과 작업별 권한을 상태·version 충돌보다 먼저 검증한다.
+- 제출 요청의 assignmentVersion을 검증한다.
+- 검토 요청의 Report version은 Assignment version과 구분한다.
+- canSubmit 및 canReview는 최종 서버 인가를 대체하지 않는다.
+- Report 및 Assignment의 DB 변경은 동일 트랜잭션으로 처리한다.
+
+### Report 측 잔여 인수 조건
+
+아래 항목은 T07의 Task 테스트만으로 완료 처리하지 않는다.
+
+- [ ] 실제 Task 공개 인터페이스를 이용한 Report 제출·재제출.
+- [ ] 실제 Task 공개 인터페이스를 이용한 승인·반려.
+- [ ] Report·Attachment·Assignment의 DB 원자성 검증.
+- [ ] 중복 제출 및 중복 회차 생성 방지.
+- [ ] 동시 승인·반려의 정합성 검증.
+- [ ] 담당자 변경과 제출 간 경합 검증.
+- [ ] Report 자체 접근 권한 및 테넌트 분리 검증.
+- [ ] 상태·version 충돌 오류의 HTTP 응답 검증.
+- [ ] 외부 파일 저장소 보상 및 커밋 이후 알림 검증.
+
+ReportHistoryAccess는 향후 배포된 Task 취소 정책 확장용
+후보 계약으로 유지하며 현재 구현 완료 범위에 포함하지 않는다.
+
+기존 업무 요구사항, 첨부 제한, 화면 범위 및 API 구조는
+이 문서 변경만으로 확정하거나 변경하지 않는다.

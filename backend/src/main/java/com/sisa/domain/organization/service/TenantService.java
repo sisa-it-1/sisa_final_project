@@ -8,6 +8,7 @@ import com.sisa.domain.organization.entity.Tenant;
 import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.entity.TenantRole;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
+import com.sisa.domain.organization.event.TenantCreatedEvent;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.domain.user.entity.User;
@@ -16,6 +17,7 @@ import com.sisa.global.error.BusinessException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +28,7 @@ public class TenantService {
   private final TenantRepository tenantRepository;
   private final TenantMembershipRepository tenantMembershipRepository;
   private final MembershipAccess membershipAccess;
+  private final ApplicationEventPublisher eventPublisher;
 
   @Transactional
   public Tenant create(Long userId, String name) {
@@ -49,6 +52,7 @@ public class TenantService {
             LocalDateTime.now(ZoneOffset.UTC));
 
     tenantMembershipRepository.save(membership);
+    eventPublisher.publishEvent(new TenantCreatedEvent(tenant.getId()));
 
     return tenant;
   }

@@ -34,6 +34,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   let active = null
   let control
   let sessionTarget = null
+  let activeContext = null
   let csrf = null
   let ending = null
   let logoutAttempt = null
@@ -52,6 +53,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     generation++
     blocked = true
     sessionTarget = null
+    activeContext = null
     tokens.clearAccessToken()
     const obsolete = active
     const pendingCsrf = csrf
@@ -61,14 +63,17 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     onChange(null)
   }
 
-  function commit(expected, candidate, user, newLogin) {
+  function commit(expected, candidate, user, replacesContext, context = { scope: "ACCOUNT", tenantId: null }) {
     check(expected)
     tokens.setAccessToken(candidate)
-    if (newLogin) {
+    const contextChanged = activeContext &&
+      (activeContext.scope !== context.scope || activeContext.tenantId !== context.tenantId)
+    if (replacesContext || contextChanged) {
       generation++
       blocked = false
     }
-    const session = Object.freeze({ user, expiresAt: candidate.expiresAt })
+    activeContext = context
+    const session = Object.freeze({ user, expiresAt: candidate.expiresAt, ...context })
     if (control) sessionTarget = control.capture()
     const committed = generation
     try {
@@ -90,7 +95,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   }
 
   async function verify(flight, transaction) {
-    const { generation: expected, signal, credentials } = flight
+    const { generation: expected, signal, credentials, tenant } = flight
     check(expected)
     flight.started = true
     if (credentials) flight.target = control.capture()
@@ -98,13 +103,18 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     const previous = current === null ? null : profile(current)
     if (!credentials && !previous && tokens.getAccessToken()) throw new ApiError("authentication")
 
-    const { candidate, user } = credentials
-      ? await api.login(credentials, undefined, transaction.beforePost)
-      : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
+    const { candidate, user, context } = tenant
+      ? await api.selectTenant(tenant.id, tenant.token, transaction.beforePost)
+      : credentials
+        ? await api.login(credentials, undefined, transaction.beforePost)
+        : await api.refresh(transaction ? undefined : signal, transaction?.beforePost)
     transaction?.received()
     if (credentials) flight.accepted = true
     check(expected)
     if (signal.aborted) throw new ApiError("cancelled")
+    if (tenant && (context.scope !== "TENANT" || context.tenantId !== tenant.id)) {
+      throw new ApiError("invalidResponse")
+    }
     store.requireAccessToken(candidate)
     const refreshed = profile(user)
     flight.confirming = true
@@ -125,7 +135,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     store.requireAccessToken(candidate)
     return () => {
       if (signal.aborted) throw new ApiError("cancelled")
-      return commit(expected, candidate, me, Boolean(credentials))
+      return commit(expected, candidate, me, Boolean(credentials || tenant), context)
     }
   }
 
@@ -134,7 +144,8 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     try {
       check(expected)
       if (control) {
-        return await control.run(flight.credentials ? "login" : "refresh", flight.signal,
+        const kind = flight.tenant ? "tenant-context" : flight.credentials ? "login" : "refresh"
+        return await control.run(kind, flight.signal,
           transaction => verify(flight, transaction),
           () => { if (expected === generation) invalidate(expected) })
       }
@@ -148,10 +159,10 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     }
   }
 
-  function start(expected, credentials, signal) {
+  function start(expected, { credentials, signal, tenant } = {}) {
     const controller = new AbortController()
     const flight = {
-      generation: expected, credentials, controller, waiters: 0, started: false,
+      generation: expected, credentials, tenant, controller, waiters: 0, started: false,
       target: control?.capture(),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     }
@@ -164,16 +175,26 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (ending || active || csrf) throw new ApiError("busy")
     const expected = generation
-    const session = await start(expected, { email, password }, signal).promise
+    const session = await start(expected, { credentials: { email, password }, signal }).promise
     check(expected + 1)
     return session
+  }
+
+  async function selectTenant(id, token) {
+    api.validateTenantSelection(id)
+    if (disposed) throw new ApiError("cancelled")
+    if (ending || active || csrf) throw new ApiError("busy")
+    if (!getUser() || !sessionTarget) throw new ApiError("authentication")
+    const expected = generation
+    await start(expected, { tenant: { id, token } }).promise
+    check(expected + 1)
   }
 
   async function request(signal, expected = generation) {
     if (signal?.aborted) throw new ApiError("cancelled")
     check(expected)
     if (blocked) throw new ApiError("authentication")
-    if (csrf || active?.credentials) throw new ApiError("busy")
+    if (csrf || active?.credentials || active?.tenant) throw new ApiError("busy")
     const flight = active?.generation === expected ? active : start(expected)
     flight.waiters++
 
@@ -210,6 +231,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
     get blocked() { return blocked },
     get active() { return active !== null || ending !== null },
     get csrfActive() { return csrf !== null },
+    get contextActive() { return Boolean(active?.tenant) },
     get controlStatus() { return control?.status },
     // Only the initiating tab can distinguish a rejection from a pre-dispatch failure.
     get logoutPhase() {
@@ -320,7 +342,7 @@ function createCoordinator({ getUser, onChange, sendMutation }, api, tokens, opt
   }
 
   return Object.assign(coordinator, {
-    login, logout, dispose, reconcile: control.reconcile,
+    login, logout, selectTenant, dispose, reconcile: control.reconcile,
     mutate: operation => withCsrf(operation.signal, tx => sendMutation(operation, tx)),
     getCsrfToken: signal => withCsrf(signal, () => api.getCsrfToken()),
     signup: (data, signal) => withCsrf(signal, tx => api.signup(data, undefined, tx.beforePost)),
