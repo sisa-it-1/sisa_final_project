@@ -87,3 +87,60 @@ FileStorage 후보: store(key, stream, length, contentType), open(key), delete(k
 - R06 제출: 잠금·assignmentVersion 일치, REJECTED일 때 최신 보고 REJECTED 확인, 첨부 ID 순서 잠금, 같은 회사/배정/업로더 및 만료 전 STAGED 확인 → 새 회차, 첨부 연결, IN_REVIEW, flush/commit. 중복 전송은 상태/버전으로 거부.
 - R08 검토: 최신 SUBMITTED 및 IN_REVIEW, report version과 검토 권한 확인. 검토 목록과 count에 동일한 범위 필터 적용. 승인/반려 후 알림은 커밋 이후 별도 처리; NTF API 01/02 및 event_key 중복 방지는 담당 3과 협의.
 - MockMvc 9 API, ProblemDetail/CSRF/REST Docs, FileValidator/LocalFileStorage 단위 테스트, Testcontainers 동시성·롤백, 실제 JWT 연동은 별도 검증. 운영 인증 우회 금지.
+
+## RPT-API-05~07 구현 및 테스트 결과 (2026-12-15)
+
+관련 Issue: #93
+
+### 구현 완료 항목
+
+- RPT-API-05: 업무 보고 이력 조회
+- RPT-API-06: 업무 보고 상세 조회
+- RPT-API-07: 승인 대기 목록 조회
+- 조회 응답 DTO 4개 구현
+- Repository 페이지 조회 및 최신 회차 필터링
+- 회사 및 업무 배정 범위 필터링
+- 본인이 제출한 보고서의 검토 대상 제외
+- 목록 조회 및 countQuery 조건 일치
+- ReportQueryAccess 연동 계약 정의
+- ReportQueryService 구현
+- ReportQueryController 구현
+- ReportQueryConfiguration 구현
+
+### 페이지 처리 정책
+
+- 기본 페이지 번호: 0
+- 기본 페이지 크기: 20
+- 최대 페이지 크기: 100 (임시 정책)
+- 보고 이력: revisionNo DESC
+- 승인 대기 목록: submittedAt ASC, id ASC
+
+### 테스트 결과
+
+| 테스트 구분 | 테스트 수 | 결과 |
+|---|---:|---|
+| ReportQueryResponseTest | 6 | PASS |
+| ReportQueryServiceTest | 12 | PASS |
+| ReportQueryControllerTest | 10 | PASS |
+| 신규 테스트 합계 | 28 | PASS |
+| 보고 도메인 전체 테스트 | 200 | PASS |
+
+- 실패: 0
+- 오류: 0
+- 건너뜀: 0
+- Spotless Check: SUCCESS
+- 강제 재컴파일 및 재테스트: SUCCESS
+
+### 미완료 및 연동 예정 항목
+
+- V3 업무 배정 테이블 머지 이후 DB 통합 테스트
+- 실제 인증 및 회사 소속 권한 연동
+- 지점 및 업무 배정 접근 권한 연동
+- JWT 및 Spring Security 통합 검증
+- 조회 API 조건부 활성화 검증
+- 프론트엔드 연동
+- 전체 프로젝트 통합 테스트 재수행
+
+현재 조회 API는 app.report.query.enabled 설정으로 조건부 활성화한다.
+실제 권한 구현체 연동 전까지 기본 비활성화 상태를 유지한다.
+
