@@ -13,6 +13,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface InvitationRepository extends JpaRepository<Invitation, Long> {
+  @Query("SELECT i.tenantId FROM Invitation i WHERE i.tokenHash = :tokenHash")
+  Optional<Long> findTenantIdByTokenHash(@Param("tokenHash") String tokenHash);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT i FROM Invitation i WHERE i.tokenHash = :tokenHash")
   Optional<Invitation> findByTokenHashForUpdate(@Param("tokenHash") String tokenHash);

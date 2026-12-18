@@ -25,7 +25,18 @@ public enum OrganizationErrorCode implements ErrorCode {
       "ORG_INVITATION_CONFLICT",
       "An active invitation already exists for this email."),
 
-  STATE_CONFLICT(HttpStatus.CONFLICT, "ORG_STATE_CONFLICT", "The invitation is no longer pending.");
+  STATE_CONFLICT(HttpStatus.CONFLICT, "ORG_STATE_CONFLICT", "The invitation is no longer pending."),
+
+  INVITATION_INVALID(
+      HttpStatus.BAD_REQUEST, "ORG_INVITATION_INVALID", "The invitation is invalid or expired."),
+
+  INVITATION_FORBIDDEN(
+      HttpStatus.FORBIDDEN, "ORG_INVITATION_FORBIDDEN", "This invitation cannot be accepted."),
+
+  MEMBERSHIP_CONFLICT(
+      HttpStatus.CONFLICT,
+      "ORG_MEMBERSHIP_CONFLICT",
+      "The current membership conflicts with this change.");
 
   private final HttpStatus status;
   private final String code;
