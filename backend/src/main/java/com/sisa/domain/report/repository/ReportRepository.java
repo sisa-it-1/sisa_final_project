@@ -15,6 +15,9 @@ import org.springframework.data.repository.query.Param;
 /** 업무 보고서의 저장 및 조회를 담당하는 Repository. */
 public interface ReportRepository extends JpaRepository<Report, Long> {
 
+  Page<Report> findAllByTenantIdAndAssignmentIdAndSubmittedByOrderByRevisionNoDesc(
+      Long tenantId, Long assignmentId, Long submittedBy, Pageable pageable);
+
   // 회사 ID와 보고서 ID를 기준으로 특정 보고서를 조회한다.
   Optional<Report> findByTenantIdAndId(Long tenantId, Long id);
 

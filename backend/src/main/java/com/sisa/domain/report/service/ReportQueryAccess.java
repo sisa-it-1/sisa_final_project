@@ -5,6 +5,11 @@ import java.util.List;
 /** 업무 보고서 조회에 필요한 인증 및 업무 배정 연동 계약. */
 public interface ReportQueryAccess {
 
+  enum HistoryReadScope {
+    OWN_ONLY,
+    ALL
+  }
+
   /**
    * 현재 인증된 조회 사용자의 정보를 반환한다.
    *
@@ -17,7 +22,7 @@ public interface ReportQueryAccess {
    *
    * <p>RPT-API-05: 업무 보고 이력 조회. 현재 회사와 지점 및 업무 배정에 대한 접근 권한을 확인한다.
    */
-  void requireHistoryReadAllowed(QueryContext context, Long assignmentId);
+  HistoryReadScope requireHistoryReadAllowed(QueryContext context, Long assignmentId);
 
   /**
    * 특정 보고서의 상세 조회 권한을 검사한다.

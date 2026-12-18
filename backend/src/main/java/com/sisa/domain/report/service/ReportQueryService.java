@@ -9,6 +9,7 @@ import com.sisa.domain.report.entity.ReportStatus;
 import com.sisa.domain.report.error.ReportErrorCode;
 import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
+import com.sisa.domain.report.service.ReportQueryAccess.HistoryReadScope;
 import com.sisa.domain.report.service.ReportQueryAccess.QueryContext;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -51,12 +52,21 @@ public class ReportQueryService {
     validateContext(context);
 
     // 해당 업무 배정의 보고 이력을 조회할 권한이 있는지 확인한다.
-    queryAccess.requireHistoryReadAllowed(context, assignmentId);
+    HistoryReadScope scope = queryAccess.requireHistoryReadAllowed(context, assignmentId);
+    if (scope == null) {
+      throw new BusinessException(ReportErrorCode.FORBIDDEN);
+    }
 
     // 동일 회사와 업무 배정에 속한 보고서를 최신 회차순으로 조회한다.
     Page<Report> reports =
-        reportRepository.findAllByTenantIdAndAssignmentIdOrderByRevisionNoDesc(
-            context.tenantId(), assignmentId, pageable);
+        switch (scope) {
+          case ALL ->
+              reportRepository.findAllByTenantIdAndAssignmentIdOrderByRevisionNoDesc(
+                  context.tenantId(), assignmentId, pageable);
+          case OWN_ONLY ->
+              reportRepository.findAllByTenantIdAndAssignmentIdAndSubmittedByOrderByRevisionNoDesc(
+                  context.tenantId(), assignmentId, context.userId(), pageable);
+        };
 
     // 보고서 엔티티를 요약 응답 DTO로 변환한다.
     return ReportPageResponse.from(reports.map(ReportSummary::from));

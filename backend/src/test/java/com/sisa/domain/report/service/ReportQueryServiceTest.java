@@ -13,6 +13,7 @@ import com.sisa.domain.report.entity.ReportStatus;
 import com.sisa.domain.report.error.ReportErrorCode;
 import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
+import com.sisa.domain.report.service.ReportQueryAccess.HistoryReadScope;
 import com.sisa.domain.report.service.ReportQueryAccess.QueryContext;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -64,6 +65,8 @@ class ReportQueryServiceTest {
   @Test
   @DisplayName("업무 보고 이력을 페이지 단위로 조회한다")
   void getsReportHistory() {
+    when(queryAccess.requireHistoryReadAllowed(context, ASSIGNMENT_ID))
+        .thenReturn(HistoryReadScope.ALL);
 
     Report report = createReport();
 
