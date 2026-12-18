@@ -100,7 +100,7 @@ export function useUpdateComment(postId) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ commentId, content, version }) => api.updateComment(commentId, content, version),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] }),
   })
 }
 

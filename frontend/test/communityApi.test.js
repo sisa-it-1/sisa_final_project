@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ApiError } from "../src/api/errors.js"
 import { createCommunityApi } from "../src/features/community/api/communityApiClient.js"
+import { currentTranslation } from "../src/features/community/lib/translationResult.js"
 
 // protectedApi の代わりに、呼ばれた内容を記録する偽物を使う
 function recorder(reply = () => Promise.resolve({ ok: true })) {
@@ -96,4 +97,25 @@ test("passes API errors through without falling back to mock data", async () => 
 
     await assert.rejects(community.fetchBoards(), error => error === failure)
   }
+})
+
+test("shows a translation only for the current target, version and language", () => {
+  const post = { postId: "7", sourceVersion: 2, targetLanguage: "ko", translatedContent: "번역" }
+  const view = { idField: "postId", id: "7", sourceVersion: 2, targetLanguage: "ko" }
+
+  assert.equal(currentTranslation(post, view), post)
+  assert.equal(currentTranslation(undefined, view), null)
+  assert.equal(currentTranslation(post, { ...view, id: "8" }), null)
+  assert.equal(currentTranslation(post, { ...view, sourceVersion: 3 }), null)
+  assert.equal(currentTranslation(post, { ...view, targetLanguage: "en" }), null)
+
+  const comment = { commentId: "9", sourceVersion: 0, targetLanguage: "en" }
+  assert.equal(
+    currentTranslation(comment, { idField: "commentId", id: "9", sourceVersion: 0, targetLanguage: "en" }),
+    comment,
+  )
+  assert.equal(
+    currentTranslation(comment, { idField: "postId", id: "9", sourceVersion: 0, targetLanguage: "en" }),
+    null,
+  )
 })
