@@ -8,6 +8,7 @@ import com.sisa.domain.report.entity.ReportStatus;
 import com.sisa.domain.report.error.ReportErrorCode;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportReviewAccess.AssignmentReviewState;
+import com.sisa.domain.report.service.ReportReviewAccess.LockedReview;
 import com.sisa.domain.report.service.ReportReviewAccess.ReviewContext;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -80,10 +81,10 @@ public class ReportReviewService {
 
     // Task → Assignment 순서로 잠금을 획득한다.
     // 동시에 현재 사용자의 검토 권한을 확인한다.
-    AssignmentReviewState assignmentState = reviewAccess.lockForReview(context, assignmentId);
+    LockedReview lockedReview = reviewAccess.lockForReview(context, assignmentId);
 
     // 업무 배정이 검토 대기 상태여야 한다.
-    if (assignmentState != AssignmentReviewState.IN_REVIEW) {
+    if (lockedReview == null || lockedReview.state() != AssignmentReviewState.IN_REVIEW) {
 
       throw new BusinessException(ReportErrorCode.STATE_CONFLICT);
     }
@@ -111,7 +112,7 @@ public class ReportReviewService {
         report.approve(context.userId(), now);
 
         // 해당 업무 배정도 승인 상태로 변경한다.
-        reviewAccess.markApproved(context, assignmentId);
+        reviewAccess.markApproved(context, assignmentId, lockedReview.version());
 
       } else if (targetStatus == ReportStatus.REJECTED) {
 
@@ -119,7 +120,7 @@ public class ReportReviewService {
         report.reject(context.userId(), now, rejectionReason);
 
         // 해당 업무 배정도 반려 상태로 변경한다.
-        reviewAccess.markRejected(context, assignmentId);
+        reviewAccess.markRejected(context, assignmentId, lockedReview.version());
 
       } else {
 

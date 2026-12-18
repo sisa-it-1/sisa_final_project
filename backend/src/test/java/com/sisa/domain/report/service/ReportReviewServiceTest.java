@@ -12,6 +12,7 @@ import com.sisa.domain.report.entity.ReportStatus;
 import com.sisa.domain.report.error.ReportErrorCode;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportReviewAccess.AssignmentReviewState;
+import com.sisa.domain.report.service.ReportReviewAccess.LockedReview;
 import com.sisa.domain.report.service.ReportReviewAccess.ReviewContext;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -45,6 +46,7 @@ class ReportReviewServiceTest {
 
   // 최초 보고서의 버전
   private static final Long VERSION = 0L;
+  private static final long ASSIGNMENT_VERSION = 3L;
 
   // 테스트 기준 시각
   private static final Instant NOW = Instant.parse("2026-12-14T02:30:00Z");
@@ -98,9 +100,9 @@ class ReportReviewServiceTest {
     assertNull(response.rejectionReason());
 
     // 업무 배정 상태도 승인으로 변경되어야 한다.
-    verify(reviewAccess).markApproved(CONTEXT, ASSIGNMENT_ID);
+    verify(reviewAccess).markApproved(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
 
-    verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong());
+    verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository).flush();
   }
@@ -136,9 +138,9 @@ class ReportReviewServiceTest {
     assertEquals(REJECTION_REASON, response.rejectionReason());
 
     // 업무 배정 상태도 반려로 변경되어야 한다.
-    verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID);
+    verify(reviewAccess).markRejected(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
 
-    verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong());
+    verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository).flush();
   }
@@ -289,7 +291,7 @@ class ReportReviewServiceTest {
     mockReview(report);
 
     when(reviewAccess.lockForReview(CONTEXT, ASSIGNMENT_ID))
-        .thenReturn(AssignmentReviewState.ASSIGNED);
+        .thenReturn(new LockedReview(AssignmentReviewState.ASSIGNED, ASSIGNMENT_VERSION));
 
     assertApproveError(ReportErrorCode.STATE_CONFLICT);
 
@@ -397,7 +399,7 @@ class ReportReviewServiceTest {
 
     doThrow(new BusinessException(ReportErrorCode.STATE_CONFLICT))
         .when(reviewAccess)
-        .markApproved(CONTEXT, ASSIGNMENT_ID);
+        .markApproved(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
 
     assertApproveError(ReportErrorCode.STATE_CONFLICT);
 
@@ -450,7 +452,7 @@ class ReportReviewServiceTest {
         .findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(TENANT_ID, ASSIGNMENT_ID);
 
     // 업무 배정의 상태를 승인으로 변경한다.
-    order.verify(reviewAccess).markApproved(CONTEXT, ASSIGNMENT_ID);
+    order.verify(reviewAccess).markApproved(CONTEXT, ASSIGNMENT_ID, ASSIGNMENT_VERSION);
 
     // 변경된 데이터를 DB에 반영한다.
     order.verify(repository).flush();
@@ -478,7 +480,7 @@ class ReportReviewServiceTest {
     when(repository.findAssignmentId(TENANT_ID, REPORT_ID)).thenReturn(Optional.of(ASSIGNMENT_ID));
 
     when(reviewAccess.lockForReview(CONTEXT, ASSIGNMENT_ID))
-        .thenReturn(AssignmentReviewState.IN_REVIEW);
+        .thenReturn(new LockedReview(AssignmentReviewState.IN_REVIEW, ASSIGNMENT_VERSION));
 
     when(repository.findFirstForUpdateByTenantIdAndAssignmentIdOrderByRevisionNoDesc(
             TENANT_ID, ASSIGNMENT_ID))
@@ -512,9 +514,9 @@ class ReportReviewServiceTest {
   /** 검증 실패 시 업무 배정 상태가 변경되지 않았는지 확인한다. */
   private void verifyNoStateTransition() {
 
-    verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong());
+    verify(reviewAccess, never()).markApproved(any(ReviewContext.class), anyLong(), anyLong());
 
-    verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong());
+    verify(reviewAccess, never()).markRejected(any(ReviewContext.class), anyLong(), anyLong());
 
     verify(repository, never()).flush();
   }

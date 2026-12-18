@@ -15,21 +15,21 @@ public interface ReportReviewAccess {
    *
    * <p>Task → Assignment 순서로 잠금을 획득한다. 현재 회사 및 지점에 대한 검토 권한을 확인한다. 잠금 획득 이후의 업무 배정 상태를 반환한다.
    */
-  AssignmentReviewState lockForReview(ReviewContext context, Long assignmentId);
+  LockedReview lockForReview(ReviewContext context, Long assignmentId);
 
   /**
    * 검토 대기 상태의 업무 배정을 승인 상태로 변경한다.
    *
    * <p>기존 보고서 트랜잭션에 참여해야 한다.
    */
-  void markApproved(ReviewContext context, Long assignmentId);
+  void markApproved(ReviewContext context, Long assignmentId, long assignmentVersion);
 
   /**
    * 검토 대기 상태의 업무 배정을 반려 상태로 변경한다.
    *
    * <p>기존 보고서 트랜잭션에 참여해야 한다.
    */
-  void markRejected(ReviewContext context, Long assignmentId);
+  void markRejected(ReviewContext context, Long assignmentId, long assignmentVersion);
 
   /** 현재 인증된 보고서 검토자의 정보. */
   record ReviewContext(
@@ -41,6 +41,8 @@ public interface ReportReviewAccess {
       Long userId) {}
 
   /** 보고서 검토 시 확인할 업무 배정 상태. */
+  record LockedReview(AssignmentReviewState state, long version) {}
+
   enum AssignmentReviewState {
     ASSIGNED,
     IN_REVIEW,
