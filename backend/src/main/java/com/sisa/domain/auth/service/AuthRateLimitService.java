@@ -91,6 +91,9 @@ public class AuthRateLimitService {
       case REFRESH -> resolveIpOnlyEndpointScope(properties.refresh(), scope, endpoint);
 
       case LOGOUT -> resolveIpOnlyEndpointScope(properties.logout(), scope, endpoint);
+
+      case TENANT_CONTEXT ->
+          resolveIpOnlyEndpointScope(properties.tenantContext(), scope, endpoint);
     };
   }
 
@@ -114,6 +117,7 @@ public class AuthRateLimitService {
             case GOOGLE_LOGIN -> "Google Login";
             case REFRESH -> "Refresh";
             case LOGOUT -> "Logout";
+            case TENANT_CONTEXT -> "Tenant Context";
             default -> endpoint.getKey();
           };
 

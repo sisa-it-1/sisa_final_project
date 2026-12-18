@@ -69,6 +69,9 @@ class AuthRateLimitServiceTest {
   private static final IpOnlyEndpointPolicy REFRESH_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(60, Duration.ofMinutes(1)));
 
+  private static final IpOnlyEndpointPolicy TENANT_CONTEXT_POLICY =
+      new IpOnlyEndpointPolicy(new LimitPolicy(33, Duration.ofSeconds(57)));
+
   private static final IpOnlyEndpointPolicy LOGOUT_POLICY =
       new IpOnlyEndpointPolicy(new LimitPolicy(61, Duration.ofSeconds(45)));
 
@@ -98,7 +101,8 @@ class AuthRateLimitServiceTest {
             GOOGLE_CHALLENGE_POLICY,
             GOOGLE_LOGIN_POLICY,
             REFRESH_POLICY,
-            LOGOUT_POLICY);
+            LOGOUT_POLICY,
+            TENANT_CONTEXT_POLICY);
 
     hasher = new RateLimitIdentifierHasher(properties);
 
@@ -284,7 +288,9 @@ class AuthRateLimitServiceTest {
         Arguments.of(
             AuthRateLimitEndpoint.GOOGLE_LOGIN, RateLimitScope.IP, GOOGLE_LOGIN_POLICY.ip()),
         Arguments.of(AuthRateLimitEndpoint.REFRESH, RateLimitScope.IP, REFRESH_POLICY.ip()),
-        Arguments.of(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.IP, LOGOUT_POLICY.ip()));
+        Arguments.of(AuthRateLimitEndpoint.LOGOUT, RateLimitScope.IP, LOGOUT_POLICY.ip()),
+        Arguments.of(
+            AuthRateLimitEndpoint.TENANT_CONTEXT, RateLimitScope.IP, TENANT_CONTEXT_POLICY.ip()));
   }
 
   @ParameterizedTest
@@ -625,5 +631,44 @@ class AuthRateLimitServiceTest {
         new ClosedChannelException(),
         new RedisConnectionFailureException("Redis unavailable"),
         new QueryTimeoutException("Redis command timed out"));
+  }
+
+  @Test
+  @DisplayName("会社コンテキストAPIはメール単位の制限を許可しない")
+  void rejectsTenantContextEmailScope() {
+    assertThatThrownBy(() -> service.checkEmail(AuthRateLimitEndpoint.TENANT_CONTEXT, EMAIL))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Tenant Context endpoint supports IP rate limiting only.");
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("会社コンテキスト制限超過時はRetry-Afterを返す")
+  void rejectsTenantContextRateLimitExceeded() {
+    var endpoint = AuthRateLimitEndpoint.TENANT_CONTEXT;
+    String hash = hasher.hash(endpoint, RateLimitScope.IP, IP);
+    when(repository.consume(endpoint, RateLimitScope.IP, hash, TENANT_CONTEXT_POLICY.ip()))
+        .thenReturn(RateLimitResult.rejected(45001));
+    assertThatThrownBy(() -> service.checkIp(endpoint, IP))
+        .isInstanceOfSatisfying(
+            AuthRateLimitExceededException.class,
+            e -> assertThat(e.getRetryAfterSeconds()).isEqualTo(46L));
+    verify(repository).consume(endpoint, RateLimitScope.IP, hash, TENANT_CONTEXT_POLICY.ip());
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("会社コンテキスト制限のRedis障害時はFail Closedとする")
+  void rejectsTenantContextRateLimitUnavailable() {
+    var endpoint = AuthRateLimitEndpoint.TENANT_CONTEXT;
+    String hash = hasher.hash(endpoint, RateLimitScope.IP, IP);
+    when(repository.consume(endpoint, RateLimitScope.IP, hash, TENANT_CONTEXT_POLICY.ip()))
+        .thenThrow(new RedisConnectionFailureException("Redis unavailable."));
+    assertThatThrownBy(() -> service.checkIp(endpoint, IP))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(AuthErrorCode.RATE_LIMIT_UNAVAILABLE));
+    verify(repository).consume(endpoint, RateLimitScope.IP, hash, TENANT_CONTEXT_POLICY.ip());
+    verifyNoMoreInteractions(repository);
   }
 }

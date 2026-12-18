@@ -2,6 +2,7 @@ package com.sisa.domain.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,6 +17,8 @@ import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.auth.token.RotatedRefreshToken;
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
@@ -27,6 +30,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -86,11 +90,19 @@ class RefreshServiceTest {
 
   @Mock private AuthenticatedUserService authenticatedUserService;
 
+  @Mock private MembershipAccess membershipAccess;
+
   @Mock private JwtTokenProvider jwtTokenProvider;
 
   @Mock private RefreshTokenCookieFactory refreshTokenCookieFactory;
 
   private RefreshService service;
+
+  @AfterEach
+  void verifiesMembershipInteractions() {
+
+    verifyNoMoreInteractions(membershipAccess);
+  }
 
   @BeforeEach
   void setUp() {
@@ -121,6 +133,8 @@ class RefreshServiceTest {
     assertThat(response.scope()).isEqualTo(AuthScope.ACCOUNT);
 
     assertThat(response.tenantId()).isNull();
+
+    verifyNoInteractions(membershipAccess);
 
     assertThat(response.expiresIn()).isEqualTo(900L);
 
@@ -438,6 +452,7 @@ class RefreshServiceTest {
     return new RefreshService(
         refreshTokenService,
         authenticatedUserService,
+        membershipAccess,
         jwtTokenProvider,
         refreshTokenCookieFactory,
         clock);
@@ -507,9 +522,130 @@ class RefreshServiceTest {
 
     assertThat(result.refreshTokenCookie()).isSameAs(COOKIE);
 
-    verify(jwtTokenProvider).issueAccessToken(USER_ID, expectedContext);
+    InOrder order =
+        inOrder(
+            refreshTokenService,
+            authenticatedUserService,
+            membershipAccess,
+            jwtTokenProvider,
+            refreshTokenCookieFactory);
+
+    order.verify(refreshTokenService).rotateRefreshToken(OLD_REFRESH_TOKEN);
+
+    order.verify(authenticatedUserService).load(USER_ID);
+
+    order.verify(membershipAccess).requireTenant(USER_ID, Long.MAX_VALUE);
+
+    order.verify(jwtTokenProvider).issueAccessToken(USER_ID, expectedContext);
+
+    order.verify(refreshTokenCookieFactory).create(REFRESH_TOKEN);
+
+    order.verifyNoMoreInteractions();
 
     verifyNoMoreInteractions(
-        refreshTokenService, authenticatedUserService, jwtTokenProvider, refreshTokenCookieFactory);
+        refreshTokenService,
+        authenticatedUserService,
+        membershipAccess,
+        jwtTokenProvider,
+        refreshTokenCookieFactory);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = OrganizationErrorCode.class,
+      names = {"MEMBERSHIP_REQUIRED", "NOT_FOUND"})
+  @DisplayName("無効な会社所属では401を返しFamilyを失効させる")
+  void rejectsInvalidTenantMembership(OrganizationErrorCode errorCode) {
+
+    mockTenantRotationAndAuthentication();
+
+    doThrow(new BusinessException(errorCode)).when(membershipAccess).requireTenant(USER_ID, 101L);
+
+    when(refreshTokenService.revokeRefreshToken(NEW_REFRESH_TOKEN)).thenReturn(true);
+
+    assertRefreshFailure(service, AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    verifyTenantRejection();
+  }
+
+  @Test
+  @DisplayName("会社所属確認時のDB障害は500として扱う")
+  void rejectsMembershipDatabaseFailure() {
+
+    mockTenantRotationAndAuthentication();
+
+    doThrow(new IllegalStateException("Membership database failure. " + EMAIL))
+        .when(membershipAccess)
+        .requireTenant(USER_ID, 101L);
+
+    when(refreshTokenService.revokeRefreshToken(NEW_REFRESH_TOKEN)).thenReturn(true);
+
+    assertRefreshFailure(service, AuthErrorCode.REFRESH_TOKEN_OPERATION_FAILED);
+
+    verifyTenantRejection();
+  }
+
+  @Test
+  @DisplayName("想定外の組織エラーを所属不正と混同しない")
+  void rejectsUnexpectedOrganizationError() {
+
+    mockTenantRotationAndAuthentication();
+
+    doThrow(new BusinessException(OrganizationErrorCode.FORBIDDEN))
+        .when(membershipAccess)
+        .requireTenant(USER_ID, 101L);
+
+    when(refreshTokenService.revokeRefreshToken(NEW_REFRESH_TOKEN)).thenReturn(true);
+
+    assertRefreshFailure(service, AuthErrorCode.REFRESH_TOKEN_OPERATION_FAILED);
+
+    verifyTenantRejection();
+  }
+
+  @Test
+  @DisplayName("所属不正時のFamily失効障害でもTokenを発行しない")
+  void rejectsInvalidMembershipWhenCleanupFails() {
+
+    mockTenantRotationAndAuthentication();
+
+    doThrow(new BusinessException(OrganizationErrorCode.MEMBERSHIP_REQUIRED))
+        .when(membershipAccess)
+        .requireTenant(USER_ID, 101L);
+
+    when(refreshTokenService.revokeRefreshToken(NEW_REFRESH_TOKEN))
+        .thenThrow(new BusinessException(AuthErrorCode.REFRESH_TOKEN_UNAVAILABLE));
+
+    assertRefreshFailure(service, AuthErrorCode.REFRESH_TOKEN_INVALID);
+
+    verifyTenantRejection();
+  }
+
+  private void mockTenantRotationAndAuthentication() {
+
+    RotatedRefreshToken rotated =
+        new RotatedRefreshToken(USER_ID, REFRESH_TOKEN, TenantContext.tenant(101L));
+
+    when(refreshTokenService.rotateRefreshToken(OLD_REFRESH_TOKEN)).thenReturn(rotated);
+
+    when(authenticatedUserService.load(USER_ID)).thenReturn(AUTHENTICATED_USER);
+  }
+
+  private void verifyTenantRejection() {
+
+    InOrder order = inOrder(refreshTokenService, authenticatedUserService, membershipAccess);
+
+    order.verify(refreshTokenService).rotateRefreshToken(OLD_REFRESH_TOKEN);
+
+    order.verify(authenticatedUserService).load(USER_ID);
+
+    order.verify(membershipAccess).requireTenant(USER_ID, 101L);
+
+    order.verify(refreshTokenService).revokeRefreshToken(NEW_REFRESH_TOKEN);
+
+    order.verifyNoMoreInteractions();
+
+    verifyNoMoreInteractions(refreshTokenService, authenticatedUserService, membershipAccess);
+
+    verifyNoInteractions(jwtTokenProvider, refreshTokenCookieFactory);
   }
 }

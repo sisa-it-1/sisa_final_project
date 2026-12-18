@@ -1,5 +1,33 @@
 # Refresh Token Rotation・Reuse Detection設計・実装ガイド
 
+> **現在のランタイムはIssue #116のv3である。** 以下の「現在のv3契約」が現行仕様であり、第1〜12章およびIssue #100の節はv2当時の実装・連携・計測履歴として保持する。旧メソッド・Key・Lua Scriptは現行ランタイムの契約ではない。
+
+## 現在のv3契約（Issue #116）
+
+`RefreshTokenService` は `RefreshTokenV3Repository` のみを利用する。v1/v2 Repositoryとテストは履歴として保持する。
+
+| Key | 正規Record（区切り文字 `\|`） |
+| --- | --- |
+| `auth:refresh-token:v3:{tokenHash}` | `familyId / state / issuedAt / expiresAt` |
+| `auth:refresh-family:v3:{familyId}` | `userId / familyId / status / currentTokenHash / createdAt / expiresAt / scope / tenantId` |
+
+TokenはSecureRandom 32 bytesのBase64 URL-safe・Paddingなし43文字。SHA-256 HashをKeyに利用し、原文はRedis・MySQLに保存しない。Token状態はACTIVE / USED、Family状態はACTIVE / REVOKED。時刻は正規epoch milliseconds。ACCOUNTのtenantIdは `-`、TENANTは正のLongの正規文字列である。
+
+主な型は `RefreshTokenV3Repository`、`RefreshTokenV3Codec`、`RefreshTokenV3FamilyMetadata`、`VerifiedRefreshTokenV3`、`RefreshTokenV3RotationResult`、`RotatedRefreshToken`。v3の検証・Rotation結果は認証コンテキストを保持する。公開JWTのsidはFamily IDと一致する。
+
+- Local・Googleログインごとに独立ACCOUNT Familyを発行する。Familyのデフォルト絶対TTLは7日。Rotation時に期限と認証コンテキストを維持する。
+- Luaで旧TokenをUSED、新TokenをACTIVEとし、currentTokenHashを更新する。KEEPTTL・PXAT、TTLおよびPEXPIRETIMEの検証を維持する。Luaの原子性は全障害時のRollbackを保証しない。
+- Strict Rotation、Grace Periodなし。USED TokenをRotationに再利用すると対象Familyを失効し、別Familyには影響しない。Redisデータ不整合・障害はFail Closed。通信障害や結果不明のRotationを無条件に再試行しない。
+- TENANT RefreshはRotation後に会員と会社所属を再検証する。無効な所属は401とし、新Tokenで対象Familyの失効を試みる。詳細は [Refresh API](refresh-api.md)。
+- LogoutはACCOUNT / TENANTのACTIVE / USED Tokenで対象Familyを失効できる。所属再検証は不要。Access Tokenの即時失効は行わない。詳細は [Logout API](logout-api.md)。
+- v1/v2セッションは継続利用できない。再ログインが必要。旧Keyは既存TTLで自然失効し、全Redis初期化・一括削除・新旧Backend混在運用は行わない。v2 Refreshは401、v2 Logoutはv3に存在しないTokenとして204とCookie削除を返し、v2 Keyを変更しない。
+
+会社選択・切替・解除に伴う認証コンテキストの原子的更新はIssue #134で実装済み。`change-tenant-context-v3.lua` は検証済みJWT sid・userIdとCookieを照合し、同一FamilyのUSED再利用検出をContext比較より先に行う。ACTIVE TokenのContext不一致は変更せず409。旧TokenをUSED、新TokenをACTIVE、Familyのscope・tenantId・currentTokenHashを原子的に更新し、絶対期限を維持する。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
+
+---
+
+**ここから下はv2の歴史的記録であり、現行v3契約ではない。**
+
 - プロジェクト: Tsunagu-Work
 - 関連Issue: [#67](https://github.com/sisa-it-1/sisa_final_project/issues/67)
 - 前提: #56、#60、#62、#64
