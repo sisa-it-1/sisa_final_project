@@ -1,66 +1,42 @@
 import { MapPin, Store } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { protectedApi } from "@/api/protectedApi"
 import { useTranslation } from "react-i18next"
-import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
-import { mockBranches } from "../mocks/organization"
+import { branchListQueryOptions } from "../api/branchListQuery"
+import { OrganizationPagination, OrganizationQueryState } from "../components/OrganizationPageControls"
+import { useOrganizationRole } from "../hooks/useOrganizationRole"
 import { EmptyState } from "@/components/common/EmptyState"
-import { ErrorState } from "@/components/common/ErrorState"
-import { Link, useSearchParams } from "react-router"
+import { Link, useOutletContext } from "react-router"
 import { Button } from "@/components/ui/button"
 
 export default function BranchListPage() {
   const { t } = useTranslation()
-  const [searchParams] = useSearchParams()
-
-  const scenario = searchParams.get("scenario")
-  const simulateError = scenario === "error"
-  const branches = scenario === "empty" ? [] : mockBranches
-
-  const [isLoading, setIsLoading] = useState(true)
-  const [hasError, setHasError] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-
-  const isEmpty = branches.length === 0
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      setHasError(simulateError && attempt === 0)
-      setIsLoading(false)
-    }, 800)
-
-    return () => clearTimeout(timeoutId)
-  }, [attempt, simulateError])
-
-  function retry() {
-    setHasError(false)
-    setIsLoading(true)
-    setAttempt(previous => previous + 1)
-  }
+  const context = useOutletContext()
+  const [page, setPage] = useState(0)
+  const query = useQuery(branchListQueryOptions(protectedApi, { ...context, page }))
+  const { role } = useOrganizationRole()
+  const branches = query.data?.items ?? []
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("organization.branches.title")}
         description={t("organization.branches.description")}
-        actions={
+        actions={role === "HQ_ADMIN" && (
           <Button asChild>
             <Link to="/organization/branches/new">
               {t("organization.branches.create.title")}
             </Link>
           </Button>
-        }
+        )}
       />
 
-      <p className="text-sm text-muted-foreground">
-        {t("organization.branches.mockNotice")}
-      </p>
+      <OrganizationQueryState query={query} />
+      {query.isSuccess && branches.length === 0 && <EmptyState />}
 
-      {isLoading && <LoadingState />}
-      {!isLoading && hasError && <ErrorState onRetry={retry} />}
-      {!isLoading && !hasError && isEmpty && <EmptyState />}
-
-      {!isLoading && !hasError && !isEmpty && (
+      {query.isSuccess && branches.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {branches.map(branch => (
             <li
@@ -106,6 +82,7 @@ export default function BranchListPage() {
           ))}
         </ul>
       )}
+      {query.isSuccess && <OrganizationPagination data={query.data} onPage={setPage} />}
     </div>
   )
 }
