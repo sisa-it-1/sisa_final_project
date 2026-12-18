@@ -1,32 +1,33 @@
 # 커뮤니티·번역 API 설계
 
 - 담당: 안진형 (담당자 5)
-- 상태: 초안 (2026-12-09)
+- 상태: 구현 완료 (#128, 2026-12-18)
 - 기준 문서: 담당 5 개발 지시서 v0.1, 화면 설계서 v0.1, 시스템 아키텍처 설계서 v0.1
 
-> 개발 지시서의 API, 응답, 오류 코드를 따랐다. 전체 API 설계서와 대조한 뒤 확정한다.
+> 개발 지시서의 API, 응답, 오류 코드를 따르고, 12/15·12/17 팀 결정과 실제 구현(#125, #128)에 맞췄다.
 
 ## 1. API 목록
 
-| ID | 메서드 | 경로 | 기능 | 성공 |
-|---|---|---|---|---|
-| COM-API-01 | GET | /api/boards | 게시판 목록 | 200 |
-| COM-API-02 | GET | /api/boards/{boardId} | 게시판 상세 | 200 |
-| COM-API-03 | GET | /api/boards/{boardId}/posts | 글 목록·검색 | 200 |
-| COM-API-04 | POST | /api/boards/{boardId}/posts | 글 작성 | 201 |
-| COM-API-05 | GET | /api/posts/{postId} | 글 상세 | 200 |
-| COM-API-06 | PATCH | /api/posts/{postId} | 글 수정 | 200 |
-| COM-API-07 | DELETE | /api/posts/{postId} | 글 삭제 | 204 |
-| COM-API-08 | GET | /api/posts/{postId}/comments | 댓글 목록 | 200 |
-| COM-API-09 | POST | /api/posts/{postId}/comments | 댓글 작성 | 201 |
-| COM-API-10 | PATCH | /api/comments/{commentId} | 댓글 수정 | 200 |
-| COM-API-11 | DELETE | /api/comments/{commentId} | 댓글 삭제 | 204 |
-| TRN-API-01 | POST | /api/posts/{postId}/translations | 글 번역 | 200 |
-| TRN-API-02 | POST | /api/comments/{commentId}/translations | 댓글 번역 | 200 |
+| ID | 메서드 | 경로 | 기능 | 성공 | 권한 |
+|---|---|---|---|---|---|
+| COM-API-01 | GET | /api/boards | 게시판 목록 | 200 | READ_BOARD |
+| COM-API-02 | GET | /api/boards/{boardId} | 게시판 상세 | 200 | READ_BOARD |
+| COM-API-03 | GET | /api/boards/{boardId}/posts | 글 목록 | 200 | READ_BOARD |
+| COM-API-04 | POST | /api/boards/{boardId}/posts | 글 작성 | 201 | WRITE_BOARD |
+| COM-API-05 | GET | /api/posts/{postId} | 글 상세 | 200 | READ_BOARD |
+| COM-API-06 | PATCH | /api/posts/{postId} | 글 수정 | 200 | 작성자 + WRITE_BOARD |
+| COM-API-07 | DELETE | /api/posts/{postId} | 글 삭제 | 204 | 작성자 + WRITE_BOARD |
+| COM-API-08 | GET | /api/posts/{postId}/comments | 댓글 목록 | 200 | READ_BOARD |
+| COM-API-09 | POST | /api/posts/{postId}/comments | 댓글 작성 | 201 | WRITE_BOARD |
+| COM-API-10 | PATCH | /api/comments/{commentId} | 댓글 수정 | 200 | 작성자 + WRITE_BOARD |
+| COM-API-11 | DELETE | /api/comments/{commentId} | 댓글 삭제 | 204 | 작성자 + WRITE_BOARD |
+| TRN-API-01 | POST | /api/posts/{postId}/translations | 글 번역 | 200 | READ_BOARD |
+| TRN-API-02 | POST | /api/comments/{commentId}/translations | 댓글 번역 | 200 | READ_BOARD |
 
 ## 2. 공통 규칙
 
-- 모든 API는 로그인과 현재 회사 선택이 필요하다.
+- 모든 API는 로그인과 회사 선택(TENANT Scope)이 필요하다. 회사를 선택하지 않은 토큰(ACCOUNT Scope)은 403이다.
+- 회사 ID는 로그인 정보(`AuthenticatedUser.requireTenantId()`)에서 가져온다. 요청의 헤더·본문·쿼리로 받지 않는다.
 - POST, PATCH, DELETE는 CSRF 토큰이 필요하다.
 - ID는 문자열, version은 숫자, 시각은 UTC로 주고받는다.
 - page는 0부터 시작하고 size는 1~100, 기본값은 20이다.
@@ -34,9 +35,24 @@
 
 ## 3. 요청·응답 예시
 
-### 글 목록·검색
+### 게시판 목록
 
-`GET /api/boards/502/posts?keyword=ポスター&page=0&size=20`
+`GET /api/boards`
+
+읽을 수 있는 게시판만 배열로 돌려준다. 회사 게시판이 먼저 오고, 소속되지 않은 지점의 게시판은 포함하지 않는다.
+
+```json
+[
+  { "id": "501", "scope": "TENANT", "branchId": null, "name": "全社掲示板" },
+  { "id": "502", "scope": "BRANCH", "branchId": "7", "name": "新宿店" }
+]
+```
+
+지점 게시판의 name은 지점의 현재 이름이다.
+
+### 글 목록
+
+`GET /api/boards/502/posts?page=0&size=20`
 
 ```json
 {
@@ -56,6 +72,8 @@
 }
 ```
 
+새 글이 먼저 온다.
+
 ### 글 작성
 
 `POST /api/boards/502/posts`
@@ -67,7 +85,7 @@
 }
 ```
 
-응답 (201):
+응답 (201, `Location: /api/posts/601`):
 
 ```json
 {
@@ -95,7 +113,7 @@
 }
 ```
 
-보내지 않은 항목은 그대로 두고, 빈 값은 거부한다.
+보내지 않은 항목은 그대로 두고, 빈 값은 거부한다. version은 꼭 보낸다.
 
 ### 글 삭제
 
@@ -127,7 +145,7 @@
 
 댓글 번역 응답은 commentId, sourceVersion, targetLanguage, translatedContent를 반환한다.
 
-targetLanguage는 `ko`, `ja`, `en` 중 하나다. 팀 문서와 개발 지시서 v0.1에는 ko, ja만 있으므로 en을 추가해야 한다.
+targetLanguage는 `ko`, `ja`, `en` 중 하나다 (12/15 팀 결정). 번역문은 저장하지 않고 요청할 때마다 만든다.
 
 ## 4. 입력 제한
 
@@ -136,21 +154,26 @@ targetLanguage는 `ko`, `ja`, `en` 중 하나다. 팀 문서와 개발 지시서
 | 글 제목 | 1~200자 |
 | 글 본문 | 1~10,000자 |
 | 댓글 | 1~2,000자 |
-| 검색어 | 최대 100자 |
+| 한 페이지 크기 | 1~100 |
 
 ## 5. 오류
 
 | HTTP | code | 상황 |
 |---|---|---|
-| 400 | COMMON_VALIDATION_FAILED | 빈 제목, 길이 초과 |
+| 400 | COMMON_VALIDATION_FAILED | 빈 제목, 길이 초과, version 없음 |
 | 400 | TRN_LANGUAGE_UNSUPPORTED | 지원하지 않는 언어 |
 | 401 | (공통 인증 오류) | 로그인하지 않음 |
-| 403 | ORG_MEMBERSHIP_REQUIRED | 회사 소속이 없음 |
-| 403 | COM_FORBIDDEN | 다른 사람의 글 수정, 소속되지 않은 지점 |
+| 403 | (공통 보안 오류) | 회사를 선택하지 않음 (ACCOUNT Scope) |
+| 403 | ORG_MEMBERSHIP_REQUIRED | 회사 또는 지점에 소속되지 않음 (다른 지점 게시판 포함) |
+| 403 | ORG_FORBIDDEN | 소속은 있지만 그 작업의 권한이 없음 |
+| 403 | COM_FORBIDDEN | 다른 사람의 글·댓글을 수정·삭제하려고 함 |
 | 404 | COM_NOT_FOUND | 없는 글, 삭제된 글, 다른 회사의 글 |
-| 409 | COM_STATE_CONFLICT | 다른 곳에서 먼저 수정됨 |
+| 404 | ORG_NOT_FOUND | 지점이 없거나 사용 중지됨 |
+| 409 | COM_STATE_CONFLICT | 다른 곳에서 먼저 수정됨 (version 불일치) |
 | 429 | TRN_RATE_LIMITED | 번역 호출 제한 초과 |
 | 503 | TRN_PROVIDER_UNAVAILABLE | 번역 서비스 장애, 시간 초과, 키 없음 |
+
+다른 회사의 글은 존재 여부를 알 수 없도록 403이 아니라 404로 돌려준다.
 
 ## 6. 공통 번역 서비스
 
@@ -165,6 +188,26 @@ public interface TranslationService {
 - 패키지: `com.sisa.domain.translation`
 - 제공자: Azure Translator 무료 F0, 월 200만 자
 - 테스트에서는 FakeTranslationClient를 써서 실제 키와 인터넷 없이 확인한다.
-- 원문을 볼 권한이 있는지는 호출하는 쪽에서 먼저 확인한다.
+- 원문을 볼 권한이 있는지는 호출하는 쪽에서 먼저 확인한다. 커뮤니티는 READ_BOARD를 확인한 뒤 번역을 호출한다.
 - 번역이 실패해도 원문 조회와 업무 기능은 계속 동작해야 한다.
 - 비밀번호나 개인정보는 번역 요청에 넣지 않는다.
+
+## 7. 권한 확인 (#125)
+
+권한 확인은 장은지 님의 `MembershipAccess`를 사용한다 (`docs/organization/membership-access.md`).
+
+| 게시판 | 확인 | 결과 |
+|---|---|---|
+| 회사 게시판(TENANT) | `requireTenant(userId, tenantId)` | 회사 직원이면 읽기·쓰기 가능 |
+| 지점 게시판(BRANCH) | `requireBranch(userId, tenantId, branchId, READ_BOARD / WRITE_BOARD)` | 그 지점 소속만 가능. 본사 관리자도 지점 소속이 없으면 불가 |
+
+- 확인 순서: 대상이 있는지(404) → 작성자인지(COM_FORBIDDEN) → 게시판 권한(ORG_*) → version(409)
+- 게시판 목록은 게시판마다 READ_BOARD를 확인하고, 실패한 지점 게시판은 목록에서 뺀다.
+- 지점을 떠난 사람은 예전에 쓴 자기 글이어도 수정·삭제할 수 없다.
+
+## 8. 화면 연결 (#139)
+
+- 화면은 공통 `protectedApi`로 호출한다. 경로에는 `/api`를 붙이지 않는다 (`/boards`, `/posts/601`).
+- 부작용이 없는 GET만 `replay: true`로 보낸다.
+- 삭제는 `protectedApi.delete(path, { params: { version } })`로 보낸다 (12/17 결정. 공통 코드 대응 후 동작).
+- 개발 서버에서 `VITE_COMMUNITY_API_MODE=mock`일 때만 가짜 데이터를 쓴다. 오류가 나도 가짜 데이터로 바꾸지 않는다.
