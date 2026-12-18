@@ -32,6 +32,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   let initialization
   let renewal
   let signingOut
+  let tenantSelectionAllowedAt = 0
   let retiredGeneration = -1
   let renewAt
   let timer
@@ -108,7 +109,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     session = next
     // QueryClient.clear synchronously destroys (and cancels) all current queries.
     // There are no public queries yet. Never defer removal to a later session.
-    if (!previous || !next) queryClient.clear()
+    if (!previous || !next || previous.scope !== next.scope || previous.tenantId !== next.tenantId) {
+      queryClient.clear()
+    }
     if (disposed || next !== session) return
     if (!next) {
       if (signingOut) publish(snapshot, { propagate: true })
@@ -154,7 +157,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function checkSession() {
     if (disposed || !coordinator || signingOut) return
     coordinator.reconcile()
-    if (!session) return
+    if (!session || coordinator.contextActive) return
 
     const now = Date.now()
     const valid = tokens.hasAccessToken(session.expiresAt)
@@ -201,6 +204,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     prepare(operation, rejectedToken) {
       const token = current(operation)
       if (renewal) return renewal
+      if (coordinator.contextActive) throw new ApiError("busy")
       if (coordinator.controlStatus === "pending") throw new ApiError("busy")
       if (!token || token.accessToken === rejectedToken) return renew()
     },
@@ -308,6 +312,28 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     return signingOut
   }
 
+  async function selectTenant(tenantId) {
+    if (signingOut || renewal || coordinator?.contextActive) throw new ApiError("busy")
+    const remaining = Math.ceil((tenantSelectionAllowedAt - Date.now()) / 1000)
+    if (remaining > 0) throw new ApiError("rateLimit", { status: 429, retryAfterSeconds: remaining })
+    const token = current({})
+    if (!token) {
+      checkSession()
+      throw new ApiError("busy")
+    }
+    try {
+      await coordinator.selectTenant(tenantId, token)
+    } catch (error) {
+      if (error.retryAfterSeconds) {
+        tenantSelectionAllowedAt = Date.now() + error.retryAfterSeconds * 1000
+      }
+      if (!session && !signingOut && !disposed) publish(loss("auth.changed", error))
+      throw error
+    } finally {
+      checkSession()
+    }
+  }
+
   function guestOperation(name) {
     return async (data, signal) => {
       requireGuest(signal)
@@ -351,6 +377,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     actions: {
       signIn,
       signOut,
+      selectTenant,
       signup: guestOperation("signup"),
       verifyEmail: guestOperation("verifyEmail"),
       resendVerificationCode: guestOperation("resendVerificationCode"),

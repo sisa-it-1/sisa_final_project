@@ -26,12 +26,20 @@ const resendResult = z.object({
   status: z.literal("PENDING"),
   verificationDeliveryStatus: z.enum(["SENT", "NOT_CONFIRMED"]),
 })
-const tokenResult = z.object({
+const tokenFields = {
   accessToken: text,
   tokenType: z.literal("Bearer"),
   expiresIn: z.number().int().positive(),
   user: activeUser,
-})
+}
+const tenantId = z.string().regex(/^[1-9][0-9]{0,18}$/).refine(
+  value => value.length < 19 || value <= "9223372036854775807",
+)
+const accountTokenResult = z.object({ ...tokenFields, scope: z.literal("ACCOUNT"), tenantId: z.null() })
+const refreshTokenResult = z.discriminatedUnion("scope", [
+  accountTokenResult,
+  z.object({ ...tokenFields, scope: z.literal("TENANT"), tenantId }),
+])
 
 function readResult(response, schema, status, signal) {
   if (signal?.aborted) throw new ApiError("cancelled")
@@ -71,16 +79,38 @@ export function resendVerificationCode({ email, password }, signal, beforePost) 
 
 export async function login({ email, password }, signal, beforePost) {
   const startedAt = Date.now()
-  const result = await post("/auth/login", { email, password }, tokenResult, signal, 200, beforePost)
-  return { candidate: createAccessToken(result, startedAt), user: result.user }
+  const result = await post("/auth/login", { email, password }, accountTokenResult, signal, 200, beforePost)
+  return candidateSession(result, startedAt)
 }
 
 export async function refresh(signal, beforePost) {
   const startedAt = Date.now()
-  const result = await post("/auth/refresh", undefined, tokenResult, signal, 200, beforePost)
-  const candidate = createAccessToken(result, startedAt)
+  const result = await post("/auth/refresh", undefined, refreshTokenResult, signal, 200, beforePost)
+  const session = candidateSession(result, startedAt)
   if (signal?.aborted) throw new ApiError("cancelled")
-  return { candidate, user: result.user }
+  return session
+}
+
+export function validateTenantSelection(value) {
+  if (!tenantId.safeParse(value).success) throw new ApiError("validation")
+}
+
+export function selectTenant(value, currentToken, beforePost) {
+  validateTenantSelection(value)
+  return withCsrfToken(undefined, async ({ headerName, token }) => {
+    const bearer = requireAccessToken(currentToken)
+    beforePost()
+    const startedAt = Date.now()
+    const response = await api.post("/auth/tenant-context", { tenantId: value }, {
+      bearer, headers: { [headerName]: token },
+    })
+    return candidateSession(readResult(response, refreshTokenResult, 200), startedAt)
+  })
+}
+
+function candidateSession(result, startedAt) {
+  const { user, scope, tenantId } = result
+  return { candidate: createAccessToken(result, startedAt), user, context: { scope, tenantId } }
 }
 
 export async function logout(signal, beforePost) {
