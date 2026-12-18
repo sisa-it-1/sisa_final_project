@@ -644,7 +644,32 @@ cd backend
 
 `backend/build/reports/tests/test/index.html`
 
-#### 最新のテスト実行結果（Issue #85）
+#### 最新のテスト実行結果（Issue #134）
+
+Commit 5のローカルGradle XML・JaCoCo XML集計。実行時HEADは `23b22d5`（新規テスト未コミット）、最終検証後のCommitは `c952550`。PR CI・本番検証とは区別します。
+
+| 項目 | 結果 |
+| --- | ---: |
+| Test classes | 167 |
+| Total / Passed | 3151 / 3150 |
+| Failures / Errors / Skipped | 0 / 0 / 1 |
+| Auth / Global Security | 2572 / 298（全成功） |
+| Organization / User / Other | 133 / 7 / 141（Otherの既存Skip 1件） |
+| Issue #134開始時からの増加 | +405 |
+| Commit 5の新規統合テスト | 43 / 43 |
+
+| JaCoCo | 全体 | Auth |
+| --- | ---: | ---: |
+| Instruction | 96.86% | 99.45% |
+| Branch | 91.61% | 99.04% |
+| Line | 97.22% | 99.24% |
+| Complexity | 90.29% | 98.74% |
+| Method | 98.07% | 99.53% |
+| Class | 99.49% | 100.00% |
+
+Skipは既存Azure実接続テストです。詳しくは [会社コンテキストAPI設計・Frontend連携ガイド](docs/auth/tenant-context-api.md) を参照してください。
+
+#### Issue #85時点のテスト実行結果（履歴）
 
 2026-12-14、Commit `a83e5b4` のローカルGradle XML・JaCoCo XML集計結果です。PR CIとは区別します。
 
@@ -1366,7 +1391,7 @@ cd backend
 - HTTP Basic認証を無効にする。
 - デフォルトの認証ユーザー生成を無効にする。
 - CSRF対策を有効にする。
-- 公開対象以外のAPIには認証を要求する。
+- 公開対象以外のAPIには認証を要求し、保護対象APIではACCOUNT / TENANT Scopeを検証する（Issue #116）。
 
 ### パッケージ構成
 
@@ -1378,6 +1403,8 @@ global/security/
 ├── CustomAuthenticationEntryPoint.java
 ├── CustomAccessDeniedHandler.java
 ├── AuthenticatedUser.java
+├── AuthScope.java
+├── TenantContext.java
 ├── BearerTokenResolver.java
 ├── PublicApiEndpoints.java
 └── JwtAuthenticationFilter.java
@@ -1390,7 +1417,8 @@ global/security/
 | SecurityErrorResponseWriter    | エラーレスポンスの生成         |
 | CustomAuthenticationEntryPoint | 認証エラーの処理               |
 | CustomAccessDeniedHandler      | アクセス拒否エラーの処理       |
-| AuthenticatedUser | 不変の認証Principal |
+| AuthenticatedUser | 会員情報と検証済みTenantContextを保持する不変Principal |
+| AuthScope / TenantContext | ACCOUNT / TENANTと会社IDの整合性 |
 | BearerTokenResolver | Authorization Header解析 |
 | PublicApiEndpoints | 公開APIのMethod・Path管理 |
 | JwtAuthenticationFilter | JWT検証・会員状態確認・SecurityContext設定 |
@@ -1406,14 +1434,34 @@ global/security/
 | POST   | `/api/auth/resend-verification-code` | 不要 | 必要                     |
 | POST   | `/api/auth/login` | 不要 | 必要 |
 | POST | `/api/auth/refresh` | Access Token不要（Refresh Cookie必須） | 必要 |
+| POST | `/api/auth/google/challenge` | 不要 | 必要 |
+| POST | `/api/auth/google/login` | 不要（Challenge Cookie必須） | 必要 |
 | POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 |
 | GET | `/api/auth/me` | 必要 | 不要 |
-| その他 | その他のAPI                          | 必要 | HTTPメソッドに応じて必要 |
+| その他 | その他の保護対象API | 必要（下記Scope表参照） | HTTPメソッドに応じて必要 |
 
 公開APIはHTTPメソッドおよびパスを個別に指定します。
 会員登録、メール認証、再発行、ログイン、Refresh、Logout APIはAccess Tokenによる認証なしでアクセスできますが、
 POSTでは有効なCSRFトークンが必要です。
 permitAllはCSRF検証を無効化しません。公開APIはJWT Filterの対象外です。保護APIではAuthorization HeaderのBearer Tokenを検証します。
+
+#### Scope別APIアクセス制御（Issue #116）
+
+| API | ACCOUNT | TENANT |
+| --- | --- | --- |
+| GET /api/auth/me | 許可 | 許可 |
+| GET /api/tenants/me | 許可 | 許可 |
+| POST /api/tenants | 許可 | 拒否 |
+| POST /api/invitations/accept | 許可 | 許可 |
+| POST /api/auth/tenant-context | 許可 | 許可 |
+| DELETE /api/auth/tenant-context | 許可 | 許可 |
+| GET /api/tenants/current | 拒否 | 許可 |
+| PATCH /api/tenants/current | 拒否 | 許可 |
+| その他の保護対象 /api/** | 拒否 | 許可 |
+
+上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はIssue #134で実装済み（Bearer、Refresh Cookie、CSRF必須）。GET `/api/tenants/me` とGET/PATCH `/api/tenants/current` はこの実装基準ではController未実装。実際のGET `/api/organizations/me/memberships` はACCOUNT例外に含まれずACCOUNTでは403となる。組織担当とのPath統一・連携確認が必要。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
+
+詳細：[Tenant Context認証基盤・連携ガイド](docs/auth/tenant-context-authentication.md)。
 
 ### 認証・認可エラー
 
@@ -1522,8 +1570,8 @@ Issue #62でLocalログインとIP・メール単位の試行制限を実装済�
 
 - 未認証アカウントの安全な復旧および再登録
 - アカウント列挙への追加対策
-- Google OAuth2 / OIDC認証
-- Googleアカウント連携
+- GoogleログインのFrontend連携・実Googleアカウント検証
+- Googleアカウント手動連携
 - テナントおよび店舗単位の権限管理
 
 ## 会員・認証の永続化基盤
@@ -1624,7 +1672,7 @@ Redisによる認証コード管理および認証メール送信処理を
 メールアドレス認証APIおよび会員ステータスの有効化はIssue #48、
 認証コード再発行はIssue #52、Rate LimitingはIssue #54、
 JWT Access Token発行・検証基盤はIssue #56、Redis Refresh Token内部管理基盤はIssue #60で実装済みです。
-LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Issue #67でRefresh Tokenのv2管理・Rotation・Reuse Detection・Family失効を実装済みです。Issue #85で公開更新APIを実装済みです。Google OAuth2 / OIDC認証は後続Issueで実装します。
+LocalログインはIssue #62、JWT認証Filterおよび会員情報取得APIはIssue #64で実装済みです。Issue #67でRefresh Tokenのv2管理・Rotation・Reuse Detection・Family失効を実装済みです。Issue #85で公開更新APIを実装済みです。Issue #92でログアウトAPI、Issue #100でGoogle ID Tokenによる登録・ログインを実装済みです。手動アカウント連携は後続課題です。
 
 ## メールアドレス・パスワードによる会員登録
 
@@ -2478,7 +2526,10 @@ Issue #54では認証関連APIへの過剰なリクエストを
 | POST /api/auth/resend-verification-code | 20回 / 1分 | 5回 / 10分  |
 | POST /api/auth/login | 30回 / 1分 | 5回 / 5分 |
 | POST /api/auth/refresh | 60回 / 1分 | 対象外 |
+| POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
+| POST /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST /api/auth/logout | 60回 / 1分 | 対象外 |
+| POST / DELETE /api/auth/tenant-context（共有） | 30回 / 1分 | 対象外 |
 
 ### 処理順序
 
@@ -2561,11 +2612,12 @@ API・Security統合テストおよび
 
 ## JWT Access Token発行・検証基盤
 
-Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利用するJWT Access Tokenの内部発行・検証基盤を実装しました。
+Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装し、Issue #116でACCOUNT / TENANTの認証コンテキストを追加しました。
 
 - Spring Security OAuth2 JOSE / Nimbus JOSE + JWT、HS256、TTL 15分、Clock Skew 30秒。
 - `sub` は正のLong会員IDの文字列、`jti` はUUID、`token_use` は `access`。
-- `JwtTokenProvider.issueAccessToken(Long)` と `verifyAccessToken(String)` を提供。
+- `JwtTokenProvider.issueAccessToken(Long, AccessTokenContext)` と `verifyAccessToken(String)` を提供。
+- `scope`、`sid`（Family ID）、TENANTのみ `tenant_id`（正のLongの正規文字列）を追加。ACCOUNTは9 Claim、TENANTは10 Claim。ACCOUNTにtenant_idが存在する場合（nullを含む）、scope・sidの欠落や不正値を拒否する。役割・店舗IDはJWTに格納しない。
 - 検証時は署名・必須Claim・時刻・用途を検証し、検証結果にToken原文を保持しない。
 - 不正・期限切れTokenと内部検証障害を区別する。JWT検証成功だけでは会員の存在・ACTIVE状態・権限は保証しない。
 - Access TokenはMySQL・Redisへ保存しない。Refresh Token内部管理基盤はIssue #60で実装済み。LocalログインAPIはIssue #62で実装済み。JWT認証FilterはIssue #64で実装済み。Refresh Token更新APIはIssue #85で実装済み。
@@ -2578,27 +2630,27 @@ Issue #56ではLocalログインおよびGoogle OAuth2 / OIDCで将来共通利�
 
 ## Redis Refresh Token管理基盤
 
-Issue #60でv1内部管理基盤を実装し、Issue #67で既存ログインをv2 Family管理へ切り替えました。
+Issue #60でv1内部管理基盤、Issue #67でv2 Family管理を実装し、Issue #116で現行のv3 Family管理へ切り替えました。
 
 - SecureRandom 32バイト、Base64 URL-safe 43文字のOpaque Token。SHA-256 Hashを利用し、原文はRedis・MySQLに保存しない。
-- Redis Keyは `auth:refresh-token:v2:{tokenHash}` と `auth:refresh-family:v2:{familyId}`。Valueは区切り文字による正規Record。
+- Redis Keyは `auth:refresh-token:v3:{tokenHash}` と `auth:refresh-family:v3:{familyId}`。Token Recordは4項目、Family Recordは8項目（scope、tenantIdを含む）。ACCOUNTのtenantIdは `-`、TENANTは正のLongの正規文字列。
 - FamilyはACTIVE/REVOKED、TokenはACTIVE/USED。現在Hash・状態・期限・Redisの絶対有効期限を検証する。
 - TTLはデフォルト7日、1秒〜7日の整数秒。Rotationでも初回Familyの絶対期限を延長しない。
 - `issueRefreshToken`、`verifyRefreshToken`、`rotateRefreshToken`、`revokeRefreshToken` を提供する。
 - Redis Luaで原子的Rotation・Reuse Detection・Family単位の失効を行う。USED TokenによるRotationで対象Familyを失効し、他のFamilyには影響しない。
 - 厳格なRotation（猶予なし）を採用し、通信障害や結果不明時はFail Closed、自動再試行しない。
-- v1 Keyは使用せず元のTTLで自然消滅させる。旧Refresh Token利用者は再ログインが必要。Access Tokenの即時失効は行わない。
-- 公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済み。Google OAuth2 / OIDC、Frontend自動更新・ログアウト連携は後続課題。
+- v1/v2 Keyは現行ランタイムで使用せず元のTTLで自然失効させる。一括削除や新旧Backendの混在運用は行わない。旧セッションは再ログインが必要。Access Tokenの即時失効は行わない。
+- 公開更新APIはIssue #85、LogoutはIssue #92、Google認証BackendはIssue #100で実装済み。Issue #116でRefresh時の認証コンテキスト維持とTENANT所属再検証を追加。Frontendの実装・実環境検証状況は別途確認する。
 
 設定：`app.auth.refresh-token.ttl: 7d`。新規環境変数・ライブラリ・Flyway Migrationは不要です。
 
-詳細：[Refresh Token v2設計・実装ガイド](docs/auth/refresh-token-rotation.md) / [旧v1設計記録](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
+詳細：[Refresh Token Rotation設計・実装ガイド（現行v3・v2履歴）](docs/auth/refresh-token-rotation.md) / [旧v1設計記録](docs/auth/refresh-token.md) / [会員・認証API設計書](docs/auth/api-design.md)
 
 関連Issue：#60、#67
 
 ## メールアドレス・パスワードによるログイン
 
-Issue #62で `POST /api/auth/login` を実装しました。ACTIVEかつメール認証済みのLocal会員のみ認証し、JWT Access TokenをJSON、Opaque Refresh TokenをHttpOnly Cookieで返します。CSRFを維持し、IP30回/1分・メール5回/5分のRate Limitingを適用します。
+Issue #62で `POST /api/auth/login` を実装しました。ACTIVEかつメール認証済みのLocal会員のみ認証し、JWT Access TokenをJSON、Opaque Refresh TokenをHttpOnly Cookieで返します。Local / Googleログインは共通LoginSessionIssuerでv3 ACCOUNT Family → ACCOUNT JWT（sid = Family ID）→ Cookie → 応答の順で発行します。成功JSONはaccessToken、tokenType、expiresIn、user、scope、tenantIdの6項目で、ACCOUNTではtenantId:nullを省略しません。CSRFを維持し、IP30回/1分・メール5回/5分のRate Limitingを適用します。
 
 `AUTH_REFRESH_COOKIE_SECURE` は任意（未設定時true）。ローカルHTTPの場合のみ、既存 `.env` またはIntelliJ IDEAの実行構成に以下を追加する。
 
@@ -2608,7 +2660,7 @@ AUTH_REFRESH_COOKIE_SECURE=false
 
 本番ではHTTPSと `true` を必須とする。既存のJWT/HMAC秘密鍵は独立して管理し、`.env`・Password・Token原文をGitやログに公開しない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Google OAuth2 / OIDC、テナント・店舗単位の認可は未実装。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Issue #116でScope認可を実装済み。会社選択・切替・解除APIはIssue #134で実装済み。Googleアカウント手動連携は後続Issueとし、各業務Controllerは所属・役割を個別に検証する。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -2628,8 +2680,8 @@ Authorization: Bearer <access-token>
 HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`displayName`、`status` のみです。
 
 - JWT署名・Claims検証後、MySQLで会員の存在・ACTIVE・メール認証済みを毎回確認します。
-- Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal` と `principal.userId()` を使用します。
-- クライアント指定の会員IDを認証情報として信頼しません。テナント・店舗・業務の認可は各ドメインで別途実施します。
+- Controllerでは `@AuthenticationPrincipal AuthenticatedUser principal`、`principal.userId()`、会社単位の処理では `principal.requireTenantId()` を使用します。
+- クライアント指定の会員ID・会社IDを認証情報として信頼しません。JWTのTenantContextをPrincipalに伝播し、現在の会社所属・店舗所属・役割・操作権限はMembershipAccessと各ドメインで検証します。
 - MySQL障害時はFail Closed。Redis障害のみでは正常なJWT認証を妨げません。
 - Issue #67で内部Rotation・Reuse Detection・Family失効を実装済み。公開更新APIはIssue #85、ログアウトAPIはIssue #92で実装済みです。
 
@@ -2643,7 +2695,7 @@ HTTP 200、`Cache-Control: no-store`。レスポンスは `userId`、`email`、`
 
 ## Refresh Token更新API（Issue #85）
 
-`POST /api/auth/refresh` はAccess Token不要、Refresh CookieとCSRF Cookie・Header必須、Body不要です。IP制限60回/1分（メール制限なし）を適用し、Rotation・会員状態再確認の後に新しいAccess TokenをJSON、新しいRefresh TokenをHttpOnly Cookieで配送します。Familyの絶対期限は延長しません。旧Token再利用で該当Familyを失効します。Logout APIはIssue #92で実装済みです。FrontendのSingle Flight・タブ間競合対策・Logout連携は後続課題です。
+`POST /api/auth/refresh` はAccess Token不要、Refresh CookieとCSRF Cookie・Header必須、Body不要です。IP制限60回/1分（メール制限なし）を適用し、v3 Rotation・会員状態再確認・TENANTの場合の会社所属再検証の後に新しいAccess TokenをJSON、新しいRefresh TokenをHttpOnly Cookieで配送します。scope、tenantId、sidは維持し、TENANTのtenantIdはJSON文字列（例: `"101"`）です。無効な会社所属は401とし、対象Familyの失効を試みます。Familyの絶対期限は延長しません。旧Token再利用で該当Familyを失効します。Logout APIはIssue #92で実装済みです。FrontendはSingle Flight、タブ間調整、古い認証応答の破棄を考慮します。実装状況は別途確認します。
 
 詳細：[Refresh Token更新API設計・実装ガイド](docs/auth/refresh-api.md)。
 
@@ -2656,7 +2708,7 @@ Access TokenおよびBodyは不要ですが、有効なCSRF Cookie・Headerが�
 
 - IP Rate Limiting: 60回 / 1分。メール単位の制限なし。
 - Refresh Cookieから対象Familyを特定し、Redis上で失効する。
-- ACTIVE TokenおよびUSED Tokenの両方でFamily失効が可能。
+- ACCOUNT / TENANTのACTIVE TokenおよびUSED Tokenでv3 Family失効が可能。会社所属の再検証は不要。v2 TokenのLogoutは204とCookie削除を返し、旧Keyを変更しない。
 - Cookieの欠落・不正・重複・未発行・期限切れ・失効済みも正常終了とする。
 - 正常時は204 No Content、Cache-Control: no-store、Max-Age=0の削除用Cookieを返す。
 - Redis障害等のエラー時はCookieを削除せず、処理結果不明時の自動再試行を行わない。
@@ -2693,6 +2745,40 @@ Auth / Securityの範囲は `com.sisa.domain.auth.*` と
 `com.sisa.global.security.*` です。
 既存のテスト結果を置き換えるものではありません。
 
-Frontend連携・Google認証・本番環境検証は後続課題です。
+Google認証BackendはIssue #100で実装済みです。上記はIssue #92当時の計測記録です。Frontend連携、実Googleアカウント、本番環境の検証状況は別途確認してください。
 
 <!-- issue92-docs:v1 -->
+
+## Google認証（Issue #100）
+
+Google Identity Servicesから取得したID TokenをBackendで検証し、既存の会員・JWT・Refresh Token基盤を再利用する。
+
+- `POST /api/auth/google/challenge`：NonceとHttpOnly Challenge Cookieを発行。
+- `POST /api/auth/google/login`：署名・Claim・Nonceを検証し、登録またはログインを実行。
+- メールアドレスによる自動アカウント統合は禁止する。
+- Google専用のRS256 DecoderとアプリケーションのHS256 Access Tokenを分離する。
+- IP制限は各APIで30回/1分、既存のLocalログイン等とは独立する。
+- デフォルトは無効。ルート `.env` で `AUTH_GOOGLE_ENABLED=true` と `AUTH_GOOGLE_CLIENT_ID` を設定する。ComposeはGoogle設定をBackendへ渡す。
+- 成功時は共通LoginSessionIssuerでv3 ACCOUNT FamilyとACCOUNT JWTを発行する。Googleアカウント手動連携は未実装。Frontend画面・実Googleアカウント・本番環境の検証状況は別途確認する。
+
+2026-12-16、Commit 5 (`7d99608`) のローカル検証：全2,155件（2,154成功、失敗0、既存Azure実接続テスト1件Skip）、Auth + Security 2,052件成功、Google名の認証テスト255件成功。Google認証クラスのLine 99.15%、Branch 99.09%。
+
+詳細：[Google認証設計・実装ガイド](docs/auth/google-authentication.md) / [会員・認証API設計書](docs/auth/api-design.md)。
+
+<!-- issue100-docs:v1 -->
+
+## Tenant Context認証基盤（Issue #116）
+
+ACCOUNT / TENANTの認証モデル、JWT Claim、Redis v3、Principal伝播、Scope認可およびTENANT Refreshの所属再検証を実装しました。会社選択・切替・解除APIはIssue #134で実装済みです。TENANT Scopeは実際の業務権限を保証しないため、各ドメインでMembershipAccessとリソースの会社IDを検証してください。
+
+詳細：[Tenant Context認証基盤・連携ガイド](docs/auth/tenant-context-authentication.md)。
+
+<!-- issue116-docs:v1 -->
+
+## 会社コンテキストAPI（Issue #134）
+
+POST `/api/auth/tenant-context`（`{"tenantId":"101"}`）で会社選択・切替、DELETE（Bodyなし）でACCOUNTに戻ります。両方のScopeから利用可能で、Bearer JWT、Refresh Cookie、CSRFが必要です。200応答は既存RefreshResponseを使用し、更新後のAccess Token・scope・tenantIdと新Cookieを返します。
+
+対象所属検証、sid・userId・Context照合、Redis Luaによる原子的Context更新とRotation、絶対TTL維持、Strict Reuse Detection、発行失敗時の補償失効を実装しました。同一会社の再選択・ACCOUNTからの解除もRotationします。既発行JWTの即時失効は対象外です。
+
+会社一覧の実装PathとACCOUNT許可Pathの不一致が残っています。組織担当との連携確認が必要で、会社選択画面の完成や全業務APIの連携完了を意味しません。詳細は [会社コンテキストAPI設計・Frontend連携ガイド](docs/auth/tenant-context-api.md)。

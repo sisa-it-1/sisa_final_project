@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,10 +27,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -361,6 +364,90 @@ class AuthRateLimitFilterTest {
     verifyNoInteractions(authService);
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証APIのIP制限をCSRF検証前に一度だけ適用する")
+  void checksGoogleRateLimitBeforeCsrf(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    }))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("SECURITY_ACCESS_DENIED"));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証のIP制限超過時は429とRetry-Afterを返す")
+  void rejectsGoogleRateLimitBeforeCsrf(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    doThrow(new AuthRateLimitExceededException(45L))
+        .when(authRateLimitService)
+        .checkIp(endpoint, CLIENT_IP);
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    }))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"))
+        .andExpect(jsonPath("$.instance").value(path));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/api/auth/google/challenge, GOOGLE_CHALLENGE",
+    "/api/auth/google/login, GOOGLE_LOGIN"
+  })
+  @DisplayName("Google認証のRate Limiting障害時に503を返す")
+  void rejectsGoogleWhenRateLimitRedisFails(String path, AuthRateLimitEndpoint endpoint)
+      throws Exception {
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkIp(endpoint, CLIENT_IP);
+    mockMvc
+        .perform(
+            post(path)
+                .with(
+                    request -> {
+                      request.setRemoteAddr(CLIENT_IP);
+                      return request;
+                    })
+                .with(csrf()))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"))
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+    verify(authRateLimitService, times(1)).checkIp(endpoint, CLIENT_IP);
+    verifyNoInteractions(authService, loginService, jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"/api/auth/google/challenge", "/api/auth/google/login"})
+  @DisplayName("GETによるGoogle認証APIへのアクセスにはIP制限を適用しない")
+  void skipsGetGoogleRequests(String path) throws Exception {
+    mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+    verifyNoInteractions(authRateLimitService, jwtTokenProvider, authenticatedUserService);
+  }
+
   @Test
   @DisplayName("GETログインリクエストにはIP制限を適用しない")
   void skipsGetLoginRequest() throws Exception {
@@ -370,5 +457,103 @@ class AuthRateLimitFilterTest {
     verifyNoInteractions(authRateLimitService);
 
     verifyNoInteractions(authService);
+  }
+
+  private static final String TENANT_CONTEXT_URL = "/api/auth/tenant-context";
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキストの両メソッドに同じIP制限を一度だけ適用する")
+  void checksTenantContextBeforeCsrf(String method) throws Exception {
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    })
+                .header("X-Real-IP", "198.51.100.10"))
+        .andExpect(status().isForbidden());
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限超過時はCSRFより先に429を返す")
+  void rejectsTenantContextLimit(String method) throws Exception {
+    doThrow(new AuthRateLimitExceededException(45L))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(header().string(HttpHeaders.RETRY_AFTER, "45"))
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_EXCEEDED"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限の基盤障害時は503を返す")
+  void rejectsTenantContextUnavailable(String method) throws Exception {
+    doThrow(new BusinessException(AuthErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("AUTH_RATE_LIMIT_UNAVAILABLE"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"POST", "DELETE"})
+  @DisplayName("会社コンテキスト制限の内部障害時は500を返す")
+  void rejectsTenantContextUnexpectedFailure(String method) throws Exception {
+    doThrow(new IllegalStateException("internal-error"))
+        .when(authRateLimitService)
+        .checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    mockMvc
+        .perform(
+            request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL)
+                .with(
+                    r -> {
+                      r.setRemoteAddr(CLIENT_IP);
+                      return r;
+                    }))
+        .andExpect(status().isInternalServerError())
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+        .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_SERVER_ERROR"));
+    verify(authRateLimitService, times(1)).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, CLIENT_IP);
+    verifyNoInteractions(jwtTokenProvider, authenticatedUserService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "PUT", "PATCH"})
+  @DisplayName("会社コンテキストの対象外メソッドにはIP制限を適用しない")
+  void skipsOtherTenantContextMethods(String method) throws Exception {
+    mockMvc
+        .perform(request(HttpMethod.valueOf(method), TENANT_CONTEXT_URL).with(csrf()))
+        .andExpect(status().isUnauthorized());
+    verifyNoInteractions(authRateLimitService);
   }
 }

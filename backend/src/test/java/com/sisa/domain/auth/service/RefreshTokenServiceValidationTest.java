@@ -10,11 +10,12 @@ import static org.mockito.Mockito.when;
 
 import com.sisa.domain.auth.config.RefreshTokenProperties;
 import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.repository.RefreshTokenV2Repository;
+import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.TenantContext;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.ClosedChannelException;
@@ -63,7 +64,7 @@ class RefreshTokenServiceValidationTest {
 
   @Mock private RefreshTokenHasher hasher;
 
-  @Mock private RefreshTokenV2Repository repository;
+  @Mock private RefreshTokenV3Repository repository;
 
   private RefreshTokenService service;
 
@@ -79,12 +80,12 @@ class RefreshTokenServiceValidationTest {
   @DisplayName("正常なRefresh Tokenを検証する")
   void verifiesValidRefreshToken() {
 
-    VerifiedRefreshToken metadata =
+    VerifiedRefreshTokenV3 metadata =
         createMetadata(USER_ID, NOW.minusSeconds(60), NOW.plusSeconds(600));
 
     mockLookup(Optional.of(metadata));
 
-    VerifiedRefreshToken verified = service.verifyRefreshToken(TOKEN_VALUE);
+    VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(TOKEN_VALUE);
 
     assertThat(verified.userId()).isEqualTo(USER_ID);
 
@@ -109,12 +110,12 @@ class RefreshTokenServiceValidationTest {
   @DisplayName("Long型の最大会員IDを取得できる")
   void verifiesMaximumUserId() {
 
-    VerifiedRefreshToken metadata =
+    VerifiedRefreshTokenV3 metadata =
         createMetadata(Long.MAX_VALUE, NOW.minusSeconds(60), NOW.plusSeconds(600));
 
     mockLookup(Optional.of(metadata));
 
-    VerifiedRefreshToken verified = service.verifyRefreshToken(TOKEN_VALUE);
+    VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(TOKEN_VALUE);
 
     assertThat(verified.userId()).isEqualTo(Long.MAX_VALUE);
   }
@@ -147,7 +148,7 @@ class RefreshTokenServiceValidationTest {
   void validatesTimestampBoundaries(
       long issuedOffsetMillis, long expiresOffsetMillis, boolean expectedValid) {
 
-    VerifiedRefreshToken metadata =
+    VerifiedRefreshTokenV3 metadata =
         createMetadata(
             USER_ID, NOW.plusMillis(issuedOffsetMillis), NOW.plusMillis(expiresOffsetMillis));
 
@@ -155,7 +156,7 @@ class RefreshTokenServiceValidationTest {
 
     if (expectedValid) {
 
-      VerifiedRefreshToken verified = service.verifyRefreshToken(TOKEN_VALUE);
+      VerifiedRefreshTokenV3 verified = service.verifyRefreshToken(TOKEN_VALUE);
 
       assertThat(verified.userId()).isEqualTo(USER_ID);
 
@@ -268,17 +269,18 @@ class RefreshTokenServiceValidationTest {
     verifyNoInteractions(generator, repository);
   }
 
-  private void mockLookup(Optional<VerifiedRefreshToken> metadata) {
+  private void mockLookup(Optional<VerifiedRefreshTokenV3> metadata) {
 
     when(hasher.hash(TOKEN_VALUE)).thenReturn(TOKEN_HASH);
 
     when(repository.findActive(TOKEN_HASH, NOW)).thenReturn(metadata);
   }
 
-  private static VerifiedRefreshToken createMetadata(
+  private static VerifiedRefreshTokenV3 createMetadata(
       long userId, Instant issuedAt, Instant expiresAt) {
 
-    return new VerifiedRefreshToken(userId, FAMILY_ID, issuedAt, expiresAt);
+    return new VerifiedRefreshTokenV3(
+        userId, FAMILY_ID, issuedAt, expiresAt, TenantContext.account());
   }
 
   private static void assertFailure(ThrowingCallable action, AuthErrorCode expectedErrorCode) {
