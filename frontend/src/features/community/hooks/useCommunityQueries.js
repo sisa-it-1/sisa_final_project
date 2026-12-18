@@ -1,63 +1,81 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ApiError } from "@/api/errors"
 import { useAuth } from "@/features/auth/hooks/useAuth"
 import { useCommunityApi } from "../api/communityApi"
+import { communityContext, resultInContext } from "../lib/communityContext"
 
 export const POST_PAGE_SIZE = 10
 
-// 使う API と Query のキーの先頭。キーは利用者ごとに分ける
-// 画面で会社 ID が取れるようになったら、ここに会社 ID も入れる
+// 使う API と Query のキーの先頭。キーは利用者と会社ごとに分ける
+// 会社が決まる前（ready が false）は API を呼ばない
 function useCommunity() {
-  const { user } = useAuth()
+  const auth = useAuth()
   const { api, mode } = useCommunityApi()
-  return { api, base: ["community", user?.userId ?? null, mode] }
+  const { ready, base } = communityContext(auth, mode)
+  return { api, base, ready }
+}
+
+// 会社が決まっていないときに書き込みや翻訳を始めないための確認
+function requireReady(ready) {
+  if (!ready) throw new ApiError("busy")
 }
 
 export function useBoards() {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   return useQuery({
     queryKey: [...base, "boards"],
     queryFn: ({ signal }) => api.fetchBoards({ signal }),
+    enabled: ready,
   })
 }
 
 export function useBoard(boardId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   return useQuery({
     queryKey: [...base, "board", boardId],
     queryFn: ({ signal }) => api.fetchBoard(boardId, { signal }),
+    enabled: ready,
   })
 }
 
 export function usePosts(boardId, page) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   return useQuery({
     queryKey: [...base, "posts", boardId, page],
     queryFn: ({ signal }) => api.fetchPosts(boardId, page, POST_PAGE_SIZE, { signal }),
+    enabled: ready,
   })
 }
 
 export function useCreatePost(boardId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: values => api.createPost(boardId, values),
+    mutationFn: values => {
+      requireReady(ready)
+      return api.createPost(boardId, values)
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [...base, "posts", boardId] }),
   })
 }
 
 export function usePost(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   return useQuery({
     queryKey: [...base, "post", postId],
     queryFn: ({ signal }) => api.fetchPost(postId, { signal }),
+    enabled: ready,
   })
 }
 
 export function useUpdatePost(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: values => api.updatePost(postId, values),
+    mutationFn: values => {
+      requireReady(ready)
+      return api.updatePost(postId, values)
+    },
     onSuccess: post => {
       queryClient.setQueryData([...base, "post", postId], post)
       queryClient.invalidateQueries({ queryKey: [...base, "posts", post.boardId] })
@@ -66,28 +84,35 @@ export function useUpdatePost(postId) {
 }
 
 export function useDeletePost(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ version }) => api.deletePost(postId, version),
+    mutationFn: ({ version }) => {
+      requireReady(ready)
+      return api.deletePost(postId, version)
+    },
     onSuccess: (_, { boardId }) =>
       queryClient.invalidateQueries({ queryKey: [...base, "posts", boardId] }),
   })
 }
 
 export function useComments(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   return useQuery({
     queryKey: [...base, "comments", postId],
     queryFn: ({ signal }) => api.fetchComments(postId, { signal }),
+    enabled: ready,
   })
 }
 
 export function useCreateComment(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: content => api.createComment(postId, content),
+    mutationFn: content => {
+      requireReady(ready)
+      return api.createComment(postId, content)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] })
       queryClient.invalidateQueries({ queryKey: [...base, "posts"] })
@@ -96,19 +121,25 @@ export function useCreateComment(postId) {
 }
 
 export function useUpdateComment(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ commentId, content, version }) => api.updateComment(commentId, content, version),
+    mutationFn: ({ commentId, content, version }) => {
+      requireReady(ready)
+      return api.updateComment(commentId, content, version)
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] }),
   })
 }
 
 export function useDeleteComment(postId) {
-  const { api, base } = useCommunity()
+  const { api, base, ready } = useCommunity()
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ commentId, version }) => api.deleteComment(commentId, version),
+    mutationFn: ({ commentId, version }) => {
+      requireReady(ready)
+      return api.deleteComment(commentId, version)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [...base, "comments", postId] })
       queryClient.invalidateQueries({ queryKey: [...base, "posts"] })
@@ -116,16 +147,31 @@ export function useDeleteComment(postId) {
   })
 }
 
-export function useTranslatePost(postId) {
-  const { api } = useCommunity()
-  return useMutation({
-    mutationFn: targetLanguage => api.translatePost(postId, targetLanguage),
+// 翻訳は保存しないので Query ではなく Mutation で呼ぶ
+// 呼んだときの会社を覚えておき、会社が変わった後に届いた結果やエラーは表示しない
+function useTenantScopedTranslation(translate) {
+  const { api, base, ready } = useCommunity()
+  const mutation = useMutation({
+    mutationFn: ({ targetLanguage }) => {
+      requireReady(ready)
+      return translate(api, targetLanguage)
+    },
   })
+  return {
+    ...mutation,
+    ...resultInContext(mutation, base),
+    mutate: targetLanguage => mutation.mutate({ targetLanguage, context: base }),
+  }
+}
+
+export function useTranslatePost(postId) {
+  return useTenantScopedTranslation((api, targetLanguage) =>
+    api.translatePost(postId, targetLanguage),
+  )
 }
 
 export function useTranslateComment(commentId) {
-  const { api } = useCommunity()
-  return useMutation({
-    mutationFn: targetLanguage => api.translateComment(commentId, targetLanguage),
-  })
+  return useTenantScopedTranslation((api, targetLanguage) =>
+    api.translateComment(commentId, targetLanguage),
+  )
 }
