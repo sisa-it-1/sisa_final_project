@@ -1,5 +1,6 @@
 package com.sisa.domain.auth.controller;
 
+import static com.sisa.domain.auth.controller.TenantContextCookieAssertions.assertRefreshCookie;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -26,6 +27,7 @@ import com.sisa.global.security.TenantContext;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -78,9 +80,11 @@ class TenantContextControllerTest {
     request.addHeader("X-User-Id", "999");
     request.addHeader("X-Session-Id", UUID.randomUUID().toString());
     request.addParameter("tenantId", "999");
+    Instant requestStarted = Instant.now();
     assertResponse(
         controller.select(authentication(source), request, bytes("{\"tenantId\":\"101\"}")),
-        result);
+        result,
+        requestStarted);
     verify(service).changeTenantContext(OLD, session(source), TENANT);
     verifyNoMoreInteractions(service);
   }
@@ -91,12 +95,14 @@ class TenantContextControllerTest {
   void clears(long current) {
     TenantContext source = current == 0L ? ACCOUNT : TenantContext.tenant(current);
     RefreshResult result = stub(source, ACCOUNT);
+    Instant requestStarted = Instant.now();
     assertResponse(
         controller.clear(
             authentication(source),
             request(new Cookie("refresh_token", OLD)),
             current == 0L ? new byte[0] : null),
-        result);
+        result,
+        requestStarted);
     verify(service).changeTenantContext(OLD, session(source), ACCOUNT);
     verifyNoMoreInteractions(service);
   }
@@ -106,12 +112,14 @@ class TenantContextControllerTest {
   void acceptsMaximumTenantId() {
     TenantContext target = TenantContext.tenant(Long.MAX_VALUE);
     RefreshResult result = stub(ACCOUNT, target);
+    Instant requestStarted = Instant.now();
     assertResponse(
         controller.select(
             authentication(ACCOUNT),
             request(new Cookie("refresh_token", OLD)),
             bytes("{\"tenantId\":\"9223372036854775807\"}")),
-        result);
+        result,
+        requestStarted);
     verify(service).changeTenantContext(OLD, session(ACCOUNT), target);
     verifyNoMoreInteractions(service);
   }
@@ -273,11 +281,13 @@ class TenantContextControllerTest {
   }
 
   private static void assertResponse(
-      ResponseEntity<RefreshResponse> response, RefreshResult result) {
+      ResponseEntity<RefreshResponse> response, RefreshResult result, Instant requestStarted) {
+    Instant responseReceived = Instant.now();
     assertThat(response.getStatusCode().value()).isEqualTo(200);
     assertThat(response.getHeaders().getFirst(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
     assertThat(response.getHeaders().get(HttpHeaders.SET_COOKIE))
-        .containsExactly(COOKIE.toString());
+        .singleElement()
+        .satisfies(cookie -> assertRefreshCookie(cookie, NEXT, requestStarted, responseReceived));
     assertThat(response.getBody()).isSameAs(result.response());
   }
 
