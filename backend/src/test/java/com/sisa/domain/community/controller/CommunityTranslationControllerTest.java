@@ -1,7 +1,7 @@
 package com.sisa.domain.community.controller;
 
+import static com.sisa.domain.community.controller.CommunityCsrfTestSupport.csrfFromEndpoint;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -96,7 +96,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/posts/{postId}/translations", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"ko\"}"))
         .andExpect(status().isOk())
@@ -114,7 +114,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/comments/{commentId}/translations", commentId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"en\"}"))
         .andExpect(status().isOk())
@@ -128,7 +128,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/posts/{postId}/translations", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
         .andExpect(status().isBadRequest())
@@ -141,7 +141,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/posts/{postId}/translations", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"fr\"}"))
         .andExpect(jsonPath("$.code").value("TRN_LANGUAGE_UNSUPPORTED"));
