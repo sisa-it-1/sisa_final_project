@@ -209,7 +209,9 @@ class JwtConfigTest {
         .issuedAt(NOW)
         .expiresAt(NOW.plus(TTL))
         .id(UUID.randomUUID().toString())
-        .claim("token_use", "access");
+        .claim("token_use", "access")
+        .claim("scope", "ACCOUNT")
+        .claim("sid", "550e8400-e29b-41d4-a716-446655440000");
   }
 
   private static JwsHeader accessTokenHeader() {

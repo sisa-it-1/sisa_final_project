@@ -27,6 +27,7 @@ import com.sisa.domain.auth.service.AuthRateLimitService;
 import com.sisa.domain.auth.service.AuthService;
 import com.sisa.domain.auth.service.AuthenticatedUserService;
 import com.sisa.domain.auth.service.LoginService;
+import com.sisa.domain.auth.service.LogoutService;
 import com.sisa.domain.auth.service.RefreshResult;
 import com.sisa.domain.auth.service.RefreshService;
 import com.sisa.domain.auth.token.RefreshTokenCookieResolver;
@@ -34,6 +35,7 @@ import com.sisa.domain.user.entity.UserStatus;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.GlobalExceptionHandler;
 import com.sisa.global.security.*;
+import com.sisa.global.security.TenantContext;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
@@ -117,6 +119,8 @@ class RefreshControllerTest {
 
   @MockitoBean private RefreshService refreshService;
 
+  @MockitoBean private LogoutService logoutService;
+
   @MockitoBean private AuthenticatedUserService authenticatedUserService;
 
   @MockitoBean private JwtTokenProvider jwtTokenProvider;
@@ -129,7 +133,8 @@ class RefreshControllerTest {
 
     LoginUserResponse user = new LoginUserResponse(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
 
-    RefreshResponse response = new RefreshResponse(ACCESS_TOKEN, "Bearer", 900L, user);
+    RefreshResponse response =
+        new RefreshResponse(ACCESS_TOKEN, "Bearer", 900L, user, TenantContext.account());
 
     when(refreshService.refresh(OLD_REFRESH_TOKEN))
         .thenReturn(new RefreshResult(response, REFRESH_COOKIE));
@@ -151,6 +156,12 @@ class RefreshControllerTest {
             .andExpect(jsonPath("$.accessToken").value(ACCESS_TOKEN))
             .andExpect(jsonPath("$.tokenType").value("Bearer"))
             .andExpect(jsonPath("$.expiresIn").value(900))
+            .andExpect(jsonPath("$.scope").value("ACCOUNT"))
+            .andExpect(jsonPath("$.tenantId").hasJsonPath())
+            .andExpect(jsonPath("$.tenantId").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.tenantContext").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.sid").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.sessionId").doesNotHaveJsonPath())
             .andExpect(jsonPath("$.user.userId").value(USER_ID))
             .andExpect(jsonPath("$.user.email").value(EMAIL))
             .andExpect(jsonPath("$.user.displayName").value(DISPLAY_NAME))
@@ -356,7 +367,8 @@ class RefreshControllerTest {
 
     LoginUserResponse user = new LoginUserResponse(USER_ID, EMAIL, DISPLAY_NAME, UserStatus.ACTIVE);
 
-    RefreshResponse response = new RefreshResponse(ACCESS_TOKEN, "Bearer", 900L, user);
+    RefreshResponse response =
+        new RefreshResponse(ACCESS_TOKEN, "Bearer", 900L, user, TenantContext.account());
 
     when(refreshService.refresh(OLD_REFRESH_TOKEN))
         .thenReturn(new RefreshResult(response, REFRESH_COOKIE));
@@ -389,6 +401,12 @@ class RefreshControllerTest {
             .andExpect(jsonPath("$.accessToken").value(ACCESS_TOKEN))
             .andExpect(jsonPath("$.tokenType").value("Bearer"))
             .andExpect(jsonPath("$.expiresIn").value(900))
+            .andExpect(jsonPath("$.scope").value("ACCOUNT"))
+            .andExpect(jsonPath("$.tenantId").hasJsonPath())
+            .andExpect(jsonPath("$.tenantId").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.tenantContext").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.sid").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.sessionId").doesNotHaveJsonPath())
             .andExpect(jsonPath("$.user.userId").value(USER_ID))
             .andExpect(jsonPath("$.user.status").value("ACTIVE"))
             .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())

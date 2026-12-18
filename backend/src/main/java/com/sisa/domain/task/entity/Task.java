@@ -71,10 +71,10 @@ public class Task extends BaseTimeEntity {
     this.status = TaskStatus.DRAFT;
     this.dueAt = dueAt;
 
-    update(title, content);
+    update(title, content, dueAt);
   }
 
-  public void update(String title, String content) {
+  public void update(String title, String content, LocalDateTime dueAt) {
     if (title == null || title.isBlank()) {
       throw new IllegalArgumentException("Task title cannot be empty.");
     }
@@ -85,12 +85,17 @@ public class Task extends BaseTimeEntity {
       throw new IllegalArgumentException("Task title cannot exceed 200 characters.");
     }
 
+    if (dueAt == null || !dueAt.isAfter(LocalDateTime.now())) {
+      throw new IllegalArgumentException("Task due date must be in the future.");
+    }
+
     if (this.status != TaskStatus.DRAFT) {
       throw new IllegalStateException("Only draft tasks can be updated.");
     }
 
     this.title = normalizedTitle;
     this.content = content;
+    this.dueAt = dueAt;
   }
 
   public void publish(LocalDateTime publishedAt) {

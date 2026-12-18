@@ -40,6 +40,23 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
   private static final RequestMatcher REFRESH_MATCHER =
       PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh");
 
+  private static final RequestMatcher LOGOUT_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/logout");
+
+  private static final RequestMatcher GOOGLE_CHALLENGE_MATCHER =
+      PathPatternRequestMatcher.withDefaults()
+          .matcher(HttpMethod.POST, "/api/auth/google/challenge");
+
+  private static final RequestMatcher GOOGLE_LOGIN_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/google/login");
+
+  private static final RequestMatcher TENANT_CONTEXT_POST_MATCHER =
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/tenant-context");
+
+  private static final RequestMatcher TENANT_CONTEXT_DELETE_MATCHER =
+      PathPatternRequestMatcher.withDefaults()
+          .matcher(HttpMethod.DELETE, "/api/auth/tenant-context");
+
   private final AuthRateLimitService rateLimitService;
 
   private final ClientIpResolver clientIpResolver;
@@ -116,9 +133,29 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
       return AuthRateLimitEndpoint.LOGIN;
     }
 
+    if (GOOGLE_CHALLENGE_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.GOOGLE_CHALLENGE;
+    }
+
+    if (GOOGLE_LOGIN_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.GOOGLE_LOGIN;
+    }
+
     if (REFRESH_MATCHER.matches(request)) {
 
       return AuthRateLimitEndpoint.REFRESH;
+    }
+
+    if (LOGOUT_MATCHER.matches(request)) {
+
+      return AuthRateLimitEndpoint.LOGOUT;
+    }
+
+    if (TENANT_CONTEXT_POST_MATCHER.matches(request)
+        || TENANT_CONTEXT_DELETE_MATCHER.matches(request)) {
+      return AuthRateLimitEndpoint.TENANT_CONTEXT;
     }
 
     return null;

@@ -1,5 +1,33 @@
 # Refresh Token Rotation・Reuse Detection設計・実装ガイド
 
+> **現在のランタイムはIssue #116のv3である。** 以下の「現在のv3契約」が現行仕様であり、第1〜12章およびIssue #100の節はv2当時の実装・連携・計測履歴として保持する。旧メソッド・Key・Lua Scriptは現行ランタイムの契約ではない。
+
+## 現在のv3契約（Issue #116）
+
+`RefreshTokenService` は `RefreshTokenV3Repository` のみを利用する。v1/v2 Repositoryとテストは履歴として保持する。
+
+| Key | 正規Record（区切り文字 `\|`） |
+| --- | --- |
+| `auth:refresh-token:v3:{tokenHash}` | `familyId / state / issuedAt / expiresAt` |
+| `auth:refresh-family:v3:{familyId}` | `userId / familyId / status / currentTokenHash / createdAt / expiresAt / scope / tenantId` |
+
+TokenはSecureRandom 32 bytesのBase64 URL-safe・Paddingなし43文字。SHA-256 HashをKeyに利用し、原文はRedis・MySQLに保存しない。Token状態はACTIVE / USED、Family状態はACTIVE / REVOKED。時刻は正規epoch milliseconds。ACCOUNTのtenantIdは `-`、TENANTは正のLongの正規文字列である。
+
+主な型は `RefreshTokenV3Repository`、`RefreshTokenV3Codec`、`RefreshTokenV3FamilyMetadata`、`VerifiedRefreshTokenV3`、`RefreshTokenV3RotationResult`、`RotatedRefreshToken`。v3の検証・Rotation結果は認証コンテキストを保持する。公開JWTのsidはFamily IDと一致する。
+
+- Local・Googleログインごとに独立ACCOUNT Familyを発行する。Familyのデフォルト絶対TTLは7日。Rotation時に期限と認証コンテキストを維持する。
+- Luaで旧TokenをUSED、新TokenをACTIVEとし、currentTokenHashを更新する。KEEPTTL・PXAT、TTLおよびPEXPIRETIMEの検証を維持する。Luaの原子性は全障害時のRollbackを保証しない。
+- Strict Rotation、Grace Periodなし。USED TokenをRotationに再利用すると対象Familyを失効し、別Familyには影響しない。Redisデータ不整合・障害はFail Closed。通信障害や結果不明のRotationを無条件に再試行しない。
+- TENANT RefreshはRotation後に会員と会社所属を再検証する。無効な所属は401とし、新Tokenで対象Familyの失効を試みる。詳細は [Refresh API](refresh-api.md)。
+- LogoutはACCOUNT / TENANTのACTIVE / USED Tokenで対象Familyを失効できる。所属再検証は不要。Access Tokenの即時失効は行わない。詳細は [Logout API](logout-api.md)。
+- v1/v2セッションは継続利用できない。再ログインが必要。旧Keyは既存TTLで自然失効し、全Redis初期化・一括削除・新旧Backend混在運用は行わない。v2 Refreshは401、v2 Logoutはv3に存在しないTokenとして204とCookie削除を返し、v2 Keyを変更しない。
+
+会社選択・切替・解除に伴う認証コンテキストの原子的更新はIssue #134で実装済み。`change-tenant-context-v3.lua` は検証済みJWT sid・userIdとCookieを照合し、同一FamilyのUSED再利用検出をContext比較より先に行う。ACTIVE TokenのContext不一致は変更せず409。旧TokenをUSED、新TokenをACTIVE、Familyのscope・tenantId・currentTokenHashを原子的に更新し、絶対期限を維持する。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
+
+---
+
+**ここから下はv2の歴史的記録であり、現行v3契約ではない。**
+
 - プロジェクト: Tsunagu-Work
 - 関連Issue: [#67](https://github.com/sisa-it-1/sisa_final_project/issues/67)
 - 前提: #56、#60、#62、#64
@@ -11,7 +39,7 @@
 
 LocalログインのRefresh Token管理をv1からv2へ切り替え、Token Family単位の原子的Rotation、Reuse Detection、失効を提供する。Token原文はRedis・MySQLに保存しない。既存ログインAPIのレスポンス・Cookie属性・CSRF・Rate Limiting・JWT認証・MySQLスキーマを変更しない。
 
-Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPI、全端末失効、Access Token Blacklist、Google OAuth2 / OIDC、Redis Cluster対応、Frontend連携、AWSデプロイは引き続き対象外である。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
+Issue #67の対象外であった公開更新APIはIssue #85で実装済み。ログアウトAPIはIssue #92で実装済み。全端末失効、Access Token Blacklist、Redis Cluster対応、Frontend連携、AWSデプロイは本Issueの対象外である。Googleログインは#100で既存Rotation基盤と統合済み。会員状態はRefreshServiceが再確認し、業務認可は後続課題とする。
 
 ## 2. TokenとFamilyのポリシー
 
@@ -209,11 +237,11 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 
 ## 9. 制約事項・後続課題
 
-- 公開Refresh APIはIssue #85で実装済み。Logout APIは未実装。
+- 公開Refresh APIはIssue #85、Logout APIはIssue #92で実装済み。
 - Refresh Tokenの自動再送信・重複更新を避けるFrontend設計、公開APIの実環境検証が必要。
 - Strict Rotationでは正常な競合・応答消失でもFamilyが失効し得る。Grace Periodは導入しない。
 - Family期限まで履歴が残るため、更新頻度に応じたRedisメモリ容量、Eviction・永続化・障害復旧・本番運用を別途検討する。Redis Clusterは対象外。
-- Access Token即時失効、全端末失効、Google連携、テナント・店舗認可、安全な所有権回復は後続課題。
+- Access Token即時失効、全端末失効、Google手動連携、テナント・店舗認可、安全な所有権回復は後続課題。
 - 本番HTTPS、Cookie、Origin、ログおよび分散攻撃対策を別途確認する。
 
 ## 10. 関連資料
@@ -234,3 +262,26 @@ Testcontainers用Docker環境が必要。レポートは `build/test-results/tes
 `RotatedRefreshToken` は会員IDと新しい `IssuedRefreshToken` を保持する。`RefreshService` は原子的Rotation後に現在の会員状態を再確認し、Access Token発行とCookie更新を行う。失敗時のFamily失効補償・CSRF・IP制限・HTTP応答・最新計測は [Refresh Token更新API設計・実装ガイド](refresh-api.md) を参照する。第8章のIssue #67計測値は履歴として保持する。
 
 <!-- issue85-docs:v1 -->
+
+## 12. Issue #92との連携
+
+LogoutServiceは既存の `revokeRefreshToken` を再利用する。
+
+ACTIVE Tokenに加えてUSED Tokenからも対象Familyを失効する。
+Token Recordの即時削除やFamilyの絶対期限延長は行わない。
+別のFamilyは同一会員の場合でも維持する。
+
+新しいToken用Redis KeyやLua Scriptは追加しない。
+Strict Rotation、Reuse DetectionおよびFail Closedを維持する。
+
+詳細：[ログアウトAPI設計・実装ガイド](logout-api.md)。
+
+<!-- issue92-docs:v1 -->
+
+## Issue #100：GoogleセッションのRotation
+
+Googleログイン後のRefresh Tokenについて、同一Family・絶対有効期限の維持、旧TokenのUSED化、再利用によるFamily失効をGoogleLoginIntegrationTestで検証済み。Local・Googleの認証方式によりRotationポリシーを変えない。
+
+詳細：[Google認証設計・実装ガイド](google-authentication.md)。
+
+<!-- issue100-docs:v1 -->

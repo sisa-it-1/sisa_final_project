@@ -82,6 +82,8 @@ class CsrfControllerTest {
 
   @MockitoBean private RefreshService refreshService;
 
+  @MockitoBean private LogoutService logoutService;
+
   @MockitoBean private RefreshTokenCookieResolver refreshTokenCookieResolver;
 
   @Test

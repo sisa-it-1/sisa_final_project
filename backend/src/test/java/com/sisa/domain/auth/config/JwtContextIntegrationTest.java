@@ -2,12 +2,15 @@ package com.sisa.domain.auth.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sisa.domain.auth.jwt.AccessTokenContext;
 import com.sisa.domain.auth.jwt.IssuedAccessToken;
 import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.jwt.VerifiedAccessToken;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -94,7 +97,11 @@ class JwtContextIntegrationTest {
   @DisplayName("Spring Beanを使用してJWTを発行および検証する")
   void issuesAndVerifiesTokenUsingSpringBeans() {
 
-    IssuedAccessToken issued = provider.issueAccessToken(1L);
+    IssuedAccessToken issued =
+        provider.issueAccessToken(
+            1L,
+            new AccessTokenContext(
+                TenantContext.account(), UUID.fromString("550e8400-e29b-41d4-a716-446655440000")));
 
     VerifiedAccessToken verified = provider.verifyAccessToken(issued.tokenValue());
 
