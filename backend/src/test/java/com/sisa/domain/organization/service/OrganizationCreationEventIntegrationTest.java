@@ -73,6 +73,7 @@ class OrganizationCreationEventIntegrationTest {
     } finally {
       if (listener.tenantEvent != null) {
         Long tenantId = listener.tenantEvent.tenantId();
+        jdbc.update("DELETE FROM boards WHERE tenant_id = ?", tenantId);
         jdbc.update("DELETE FROM branches WHERE tenant_id = ?", tenantId);
         jdbc.update("DELETE FROM tenant_memberships WHERE tenant_id = ?", tenantId);
         jdbc.update("DELETE FROM tenants WHERE id = ?", tenantId);
