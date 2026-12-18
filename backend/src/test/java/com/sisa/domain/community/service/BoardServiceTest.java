@@ -14,11 +14,14 @@ import com.sisa.domain.organization.repository.TenantRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.support.container.TestcontainersConfiguration;
 import jakarta.transaction.Transactional;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 /** BoardService の初期化・取得を実際の MySQL で確認するテスト。 */
@@ -32,6 +35,7 @@ class BoardServiceTest {
   @Autowired private BoardRepository boardRepository;
   @Autowired private TenantRepository tenantRepository;
   @Autowired private BranchRepository branchRepository;
+  @Autowired private JdbcTemplate jdbcTemplate;
 
   private Long tenantAId;
   private Long tenantBId;
@@ -68,6 +72,21 @@ class BoardServiceTest {
   }
 
   @Test
+  void keepsExistingBoardWhenEnsuredAgain() throws InterruptedException {
+    boardService.ensureTenantBoard(tenantAId);
+    boardService.ensureBranchBoard(tenantAId, branchId);
+    List<Map<String, Object>> before = selectBoards(tenantAId);
+
+    // 時刻が変わってから同じ掲示板を再度用意しても、名前・作成日時・更新日時は変わらない
+    Thread.sleep(5);
+    boardService.ensureTenantBoard(tenantAId);
+    boardService.ensureBranchBoard(tenantAId, branchId);
+
+    assertThat(before).hasSize(2);
+    assertThat(selectBoards(tenantAId)).isEqualTo(before);
+  }
+
+  @Test
   void ensuresBranchBoardForLongestBranchName() {
     String longestName = "店".repeat(100);
     Long longBranchId =
@@ -98,5 +117,11 @@ class BoardServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(CommunityErrorCode.NOT_FOUND);
+  }
+
+  private List<Map<String, Object>> selectBoards(Long tenantId) {
+    return jdbcTemplate.queryForList(
+        "SELECT id, name, created_at, updated_at FROM boards WHERE tenant_id = ? ORDER BY id",
+        tenantId);
   }
 }
