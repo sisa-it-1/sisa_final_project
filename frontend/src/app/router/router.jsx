@@ -1,4 +1,11 @@
-import { UserRound } from "lucide-react"
+import {
+  Building2,
+  Mail,
+  Settings,
+  Store,
+  UserRound,
+  UsersRound,
+} from "lucide-react"
 import { createBrowserRouter } from "react-router"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
@@ -8,11 +15,61 @@ import LoginPage from "@/pages/LoginPage"
 import SignupPage from "@/pages/SignupPage"
 import VerifyEmailPage from "@/pages/VerifyEmailPage"
 import NotFoundPage from "@/pages/NotFoundPage"
+import TenantSelectPage from "@/features/organization/pages/TenantSelectPage"
+import BranchListPage from "@/features/organization/pages/BranchListPage"
+import BranchDetailPage from "@/features/organization/pages/BranchDetailPage"
+import BranchCreatePage from "@/features/organization/pages/BranchCreatePage"
+import BranchEditPage from "@/features/organization/pages/BranchEditPage"
+import MembershipListPage from "@/features/organization/pages/MembershipListPage"
+import MembershipEditPage from "@/features/organization/pages/MembershipEditPage"
+import InvitationManagePage from "@/features/organization/pages/InvitationManagePage"
 import { GuestRoute } from "./GuestRoute"
 import { ProtectedRoute } from "./ProtectedRoute"
+import TenantCreatePage from "@/features/organization/pages/TenantCreatePage"
+import TenantSettingsPage from "@/features/organization/pages/TenantSettingsPage"
+import InvitationAcceptPage from "@/features/organization/pages/InvitationAcceptPage"
 
 const navigation = [
-  { to: "/app", labelKey: "account.title", icon: UserRound, end: true },
+  {
+    to: "/app",
+    labelKey: "account.title",
+    icon: UserRound,
+    end: true,
+  },
+  ...(import.meta.env.DEV
+    ? [
+        {
+          to: "/tenants/select",
+          labelKey: "organization.tenants.title",
+          icon: Building2,
+          end: true,
+        },
+        {
+          to: "/organization/branches",
+          labelKey: "organization.branches.title",
+          icon: Store,
+          end: true,
+        },
+        {
+          to: "/organization/members",
+          labelKey: "organization.members.title",
+          icon: UsersRound,
+          end: true,
+        },
+        {
+          to: "/organization/invitations",
+          labelKey: "organization.invitations.title",
+          icon: Mail,
+          end: true,
+        },
+        {
+          to: "/organization/settings",
+          labelKey: "organization.tenants.settings.title",
+          icon: Settings,
+          end: true,
+        },
+      ]
+    : []),
 ]
 
 export const router = createBrowserRouter([
@@ -36,7 +93,57 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <AppLayout navigation={navigation} homeTo="/app" />,
-        children: [{ path: "app", Component: AccountPage }],
+        children: [
+          { path: "app", Component: AccountPage },
+          ...(import.meta.env.DEV
+            ? [
+                {
+                  path: "tenants/select",
+                  Component: TenantSelectPage,
+                },
+                {
+                  path: "organization/branches",
+                  Component: BranchListPage,
+                },
+                {
+                  path: "organization/branches/new",
+                  Component: BranchCreatePage,
+                },
+                {
+                  path: "organization/branches/:branchId",
+                  Component: BranchDetailPage,
+                },
+                {
+                  path: "organization/branches/:branchId/edit",
+                  Component: BranchEditPage,
+                },
+                {
+                  path: "organization/members",
+                  Component: MembershipListPage,
+                },
+                {
+                  path: "organization/members/:membershipId/edit",
+                  Component: MembershipEditPage,
+                },
+                {
+                  path: "organization/invitations",
+                  Component: InvitationManagePage,
+                },
+                {
+                  path: "tenants/new",
+                  Component: TenantCreatePage,
+                },
+                {
+                  path: "organization/settings",
+                  Component: TenantSettingsPage,
+                },
+                {
+                  path: "invite",
+                  Component: InvitationAcceptPage,
+                },
+              ]
+            : []),
+        ],
       },
     ],
   },
