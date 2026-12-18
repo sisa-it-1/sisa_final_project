@@ -23,7 +23,8 @@ public record AuthRateLimitProperties(
     @NotNull @Valid IpOnlyEndpointPolicy googleChallenge,
     @NotNull @Valid IpOnlyEndpointPolicy googleLogin,
     @NotNull @Valid IpOnlyEndpointPolicy refresh,
-    @NotNull @Valid IpOnlyEndpointPolicy logout) {
+    @NotNull @Valid IpOnlyEndpointPolicy logout,
+    @NotNull @Valid IpOnlyEndpointPolicy tenantContext) {
 
   private static final int MINIMUM_KEY_LENGTH = 32;
 
@@ -92,6 +93,8 @@ public record AuthRateLimitProperties(
         + refresh
         + ", logout="
         + logout
+        + ", tenantContext="
+        + tenantContext
         + "]";
   }
 }

@@ -1,0 +1,74 @@
+{
+  "community": {
+    "menu": "게시판",
+    "board": {
+      "tenant": "회사 전체",
+      "branch": "지점"
+    },
+    "boards": {
+      "title": "게시판",
+      "description": "소속된 회사와 지점의 게시판입니다.",
+      "back": "게시판 목록으로"
+    },
+    "posts": {
+      "title": "글 목록",
+      "write": "글쓰기",
+      "emptyTitle": "글이 없습니다",
+      "emptyDescription": "첫 글을 작성해 보세요.",
+      "pagination": "페이지 이동",
+      "previous": "이전 페이지",
+      "next": "다음 페이지",
+      "commentCount": "댓글 수"
+    },
+    "postForm": {
+      "createTitle": "글 작성",
+      "editTitle": "글 수정",
+      "title": "제목",
+      "content": "본문",
+      "save": "저장하기",
+      "saving": "저장 중…",
+      "cancel": "취소",
+      "leaveConfirm": "저장하지 않은 내용이 있습니다. 이 페이지를 나갈까요?"
+    },
+    "postDetail": {
+      "back": "글 목록으로",
+      "edit": "수정",
+      "delete": "삭제",
+      "deleting": "삭제 중…",
+      "deleteConfirm": "이 글을 삭제할까요? 삭제하면 되돌릴 수 없습니다."
+    },
+    "comments": {
+      "title": "댓글",
+      "empty": "아직 댓글이 없습니다.",
+      "label": "댓글",
+      "submit": "댓글 쓰기",
+      "submitting": "보내는 중…",
+      "edit": "수정",
+      "delete": "삭제",
+      "save": "저장",
+      "cancel": "취소",
+      "deleteConfirm": "이 댓글을 삭제할까요?"
+    },
+    "translation": {
+      "language": "번역할 언어",
+      "translate": "번역",
+      "translating": "번역 중…",
+      "machine": "기계 번역",
+      "showOriginal": "원문 보기",
+      "failed": "번역하지 못했습니다. 원문을 그대로 보여 줍니다.",
+      "languages": {
+        "ko": "한국어",
+        "ja": "일본어",
+        "en": "영어"
+      }
+    },
+    "errors": {
+      "notFound": "대상을 찾을 수 없습니다. 삭제되었을 수 있습니다.",
+      "forbidden": "접근 권한이 없습니다.",
+      "conflict": "다른 사람이 먼저 수정했습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요.",
+      "languageUnsupported": "이 언어로는 번역할 수 없습니다.",
+      "translationLimited": "번역 횟수가 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+      "translationUnavailable": "지금은 번역 서비스를 사용할 수 없습니다."
+    }
+  }
+}

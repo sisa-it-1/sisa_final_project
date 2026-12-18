@@ -21,10 +21,15 @@ import com.sisa.domain.auth.jwt.VerifiedAccessToken;
 import com.sisa.domain.auth.ratelimit.AuthRateLimitEndpoint;
 import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
+import com.sisa.domain.auth.repository.RefreshTokenInitialSaveStatus;
 import com.sisa.domain.auth.repository.RefreshTokenV3Repository;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
+import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
+import com.sisa.domain.auth.token.RefreshTokenRecord;
+import com.sisa.domain.auth.token.RefreshTokenState;
+import com.sisa.domain.auth.token.RefreshTokenV3FamilyMetadata;
 import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.security.TenantContext;
@@ -33,6 +38,7 @@ import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +54,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -120,6 +128,8 @@ class RefreshIntegrationTest {
 
   private final Set<String> fixtureEmails = new HashSet<>();
 
+  private final Set<Long> fixtureTenantIds = new HashSet<>();
+
   private Set<String> originalTokenKeys;
 
   private Set<String> originalFamilyKeys;
@@ -174,6 +184,16 @@ class RefreshIntegrationTest {
       deleteNewKeys(RATE_LIMIT_PREFIX, originalRateLimitKeys);
 
     } finally {
+
+      // 外部キー制約に従い会社所属を先に削除する。
+      for (Long tenantId : fixtureTenantIds) {
+
+        jdbcTemplate.update("DELETE FROM tenant_memberships WHERE tenant_id = ?", tenantId);
+
+        jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenantId);
+      }
+
+      fixtureTenantIds.clear();
 
       for (String email : fixtureEmails) {
 
@@ -617,6 +637,424 @@ class RefreshIntegrationTest {
     assertThat(newKeys(FAMILY_PREFIX, originalFamilyKeys)).hasSize(1);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"HQ_ADMIN", "MEMBER"})
+  @DisplayName("有効な会社所属のTENANT認証コンテキストを維持する")
+  void refreshesActiveTenantMembership(String role) throws Exception {
+
+    TestUser user = createActiveUser();
+
+    Long tenantId = createTenant();
+
+    createTenantMembership(user.id(), tenantId, role);
+
+    String initialToken = issueTenantRefreshToken(user, tenantId);
+
+    VerifiedRefreshTokenV3 original = refreshTokenService.verifyRefreshToken(initialToken);
+
+    SessionTokens first = refreshTenant(user, tenantId, initialToken, IP_A);
+
+    VerifiedRefreshTokenV3 firstMetadata =
+        refreshTokenService.verifyRefreshToken(first.refreshToken());
+
+    assertTenantRotation(initialToken, first, original, firstMetadata);
+
+    SessionTokens second = refreshTenant(user, tenantId, first.refreshToken(), IP_A);
+
+    VerifiedRefreshTokenV3 secondMetadata =
+        refreshTokenService.verifyRefreshToken(second.refreshToken());
+
+    assertTenantRotation(first.refreshToken(), second, firstMetadata, secondMetadata);
+
+    assertThat(secondMetadata.familyId()).isEqualTo(original.familyId());
+
+    assertThat(secondMetadata.expiresAt()).isEqualTo(original.expiresAt());
+
+    assertThat(jwtTokenProvider.verifyAccessToken(first.accessToken()).tokenId())
+        .isNotEqualTo(jwtTokenProvider.verifyAccessToken(second.accessToken()).tokenId());
+
+    assertThat(newKeys(TOKEN_PREFIX, originalTokenKeys)).hasSize(3);
+
+    assertThat(newKeys(FAMILY_PREFIX, originalFamilyKeys)).hasSize(1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"membership-ended", "tenant-inactive", "membership-deleted"})
+  @DisplayName("会社所属が無効になった場合は401を返しFamilyを失効する")
+  void rejectsInvalidatedTenantMembership(String scenario) throws Exception {
+
+    TestUser user = createActiveUser();
+
+    Long tenantId = createTenant();
+
+    createTenantMembership(user.id(), tenantId, "MEMBER");
+
+    String initialToken = issueTenantRefreshToken(user, tenantId);
+
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(initialToken);
+
+    // 一度正常なRefreshが可能であることを確認する。
+    SessionTokens active = refreshTenant(user, tenantId, initialToken, IP_A);
+
+    switch (scenario) {
+      case "membership-ended" -> endTenantMembership(user.id(), tenantId);
+
+      case "tenant-inactive" ->
+          assertThat(
+                  jdbcTemplate.update(
+                      """
+                  UPDATE tenants
+                  SET status = 'INACTIVE',
+                      updated_at = CURRENT_TIMESTAMP(6)
+                  WHERE id = ?
+                  """,
+                      tenantId))
+              .isEqualTo(1);
+
+      case "membership-deleted" ->
+          assertThat(
+                  jdbcTemplate.update(
+                      """
+                  DELETE FROM tenant_memberships
+                  WHERE tenant_id = ? AND user_id = ?
+                  """,
+                      tenantId,
+                      user.id()))
+              .isEqualTo(1);
+
+      default -> throw new IllegalArgumentException("Unknown test scenario.");
+    }
+
+    assertRejectedTenantRefresh(active.refreshToken(), metadata);
+  }
+
+  @Test
+  @DisplayName("他社所属を対象会社の有効な所属として扱わない")
+  void rejectsMembershipInDifferentTenant() throws Exception {
+
+    TestUser user = createActiveUser();
+
+    Long selectedTenantId = createTenant();
+
+    Long otherTenantId = createTenant();
+
+    createTenantMembership(user.id(), otherTenantId, "HQ_ADMIN");
+
+    String initialToken = issueTenantRefreshToken(user, selectedTenantId);
+
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(initialToken);
+
+    assertRejectedTenantRefresh(initialToken, metadata);
+  }
+
+  @Test
+  @DisplayName("TENANT Scopeでも旧Token再利用時にFamilyを失効する")
+  void revokesTenantFamilyOnTokenReuse() throws Exception {
+
+    TestUser user = createActiveUser();
+
+    Long tenantId = createTenant();
+
+    createTenantMembership(user.id(), tenantId, "MEMBER");
+
+    String initialToken = issueTenantRefreshToken(user, tenantId);
+
+    VerifiedRefreshTokenV3 metadata = refreshTokenService.verifyRefreshToken(initialToken);
+
+    SessionTokens rotated = refreshTenant(user, tenantId, initialToken, IP_A);
+
+    Set<String> tokenKeysBeforeReuse = keys(TOKEN_PREFIX);
+
+    assertInvalidRefresh(performRefresh(initialToken, IP_A));
+
+    assertFamilyRevoked(metadata.familyId());
+
+    assertInvalidStoredToken(rotated.refreshToken());
+
+    assertInvalidRefresh(performRefresh(rotated.refreshToken(), IP_A));
+
+    assertThat(keys(TOKEN_PREFIX)).isEqualTo(tokenKeysBeforeReuse);
+
+    assertAbsoluteExpiration(familyKey(metadata.familyId()), metadata.expiresAt());
+  }
+
+  @Test
+  @DisplayName("会社所属不正による失効は独立したACCOUNT Familyに影響しない")
+  void isolatesAccountFamilyFromTenantMembershipFailure() throws Exception {
+
+    TestUser user = createActiveUser();
+
+    Long tenantId = createTenant();
+
+    createTenantMembership(user.id(), tenantId, "MEMBER");
+
+    SessionTokens account = login(user, IP_B);
+
+    VerifiedRefreshTokenV3 accountMetadata =
+        refreshTokenService.verifyRefreshToken(account.refreshToken());
+
+    String tenantToken = issueTenantRefreshToken(user, tenantId);
+
+    VerifiedRefreshTokenV3 tenantMetadata = refreshTokenService.verifyRefreshToken(tenantToken);
+
+    assertThat(tenantMetadata.familyId()).isNotEqualTo(accountMetadata.familyId());
+
+    endTenantMembership(user.id(), tenantId);
+
+    assertRejectedTenantRefresh(tenantToken, tenantMetadata);
+
+    assertThat(refreshTokenService.verifyRefreshToken(account.refreshToken()))
+        .isEqualTo(accountMetadata);
+
+    SessionTokens nextAccount = refresh(user, account.refreshToken(), IP_B);
+
+    VerifiedRefreshTokenV3 nextMetadata =
+        refreshTokenService.verifyRefreshToken(nextAccount.refreshToken());
+
+    assertRotation(account, nextAccount, accountMetadata, nextMetadata);
+
+    assertMe(user, nextAccount.accessToken());
+  }
+
+  // ==========================================================
+  // TENANT Refresh integration fixtures.
+  // ==========================================================
+
+  private Long createTenant() {
+
+    String name = "refresh-tenant-" + UUID.randomUUID();
+
+    assertThat(
+            jdbcTemplate.update(
+                """
+            INSERT INTO tenants (
+                name, status, created_at, updated_at
+            )
+            VALUES (
+                ?, 'ACTIVE',
+                CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6)
+            )
+            """,
+                name))
+        .isEqualTo(1);
+
+    Long tenantId =
+        jdbcTemplate.queryForObject("SELECT id FROM tenants WHERE name = ?", Long.class, name);
+
+    assertThat(tenantId).isNotNull().isPositive();
+
+    fixtureTenantIds.add(tenantId);
+
+    return tenantId;
+  }
+
+  private void createTenantMembership(Long userId, Long tenantId, String role) {
+
+    assertThat(
+            jdbcTemplate.update(
+                """
+            INSERT INTO tenant_memberships (
+                tenant_id,
+                user_id,
+                role,
+                status,
+                joined_at,
+                ended_at,
+                created_at,
+                updated_at
+            )
+            VALUES (
+                ?, ?, ?, 'ACTIVE',
+                CURRENT_TIMESTAMP(6),
+                NULL,
+                CURRENT_TIMESTAMP(6),
+                CURRENT_TIMESTAMP(6)
+            )
+            """,
+                tenantId,
+                userId,
+                role))
+        .isEqualTo(1);
+  }
+
+  private void endTenantMembership(Long userId, Long tenantId) {
+
+    assertThat(
+            jdbcTemplate.update(
+                """
+            UPDATE tenant_memberships
+            SET status = 'INACTIVE',
+                ended_at = CURRENT_TIMESTAMP(6),
+                updated_at = CURRENT_TIMESTAMP(6)
+            WHERE tenant_id = ? AND user_id = ?
+            """,
+                tenantId,
+                userId))
+        .isEqualTo(1);
+  }
+
+  private String issueTenantRefreshToken(TestUser user, Long tenantId) {
+
+    // 会社選択API実装前のテスト専用Fixture。
+    // 実際のv3 Repositoryを利用する。
+    String rawToken = refreshTokenGenerator.generate();
+
+    String hash = refreshTokenHasher.hash(rawToken);
+
+    UUID familyId = UUID.randomUUID();
+
+    Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+    Instant expiresAt = issuedAt.plusSeconds(3600);
+
+    TenantContext tenantContext = TenantContext.tenant(tenantId);
+
+    RefreshTokenV3FamilyMetadata family =
+        new RefreshTokenV3FamilyMetadata(
+            user.id(),
+            familyId,
+            RefreshTokenFamilyStatus.ACTIVE,
+            hash,
+            issuedAt,
+            expiresAt,
+            tenantContext);
+
+    RefreshTokenRecord token =
+        new RefreshTokenRecord(familyId, RefreshTokenState.ACTIVE, issuedAt, expiresAt);
+
+    assertThat(refreshTokenRepository.saveInitial(family, token))
+        .isEqualTo(RefreshTokenInitialSaveStatus.SAVED);
+
+    VerifiedRefreshTokenV3 verified = refreshTokenService.verifyRefreshToken(rawToken);
+
+    assertThat(verified.userId()).isEqualTo(user.id());
+
+    assertThat(verified.familyId()).isEqualTo(familyId);
+
+    assertThat(verified.tenantContext()).isEqualTo(tenantContext);
+
+    assertThat(verified.expiresAt()).isEqualTo(expiresAt);
+
+    return rawToken;
+  }
+
+  private SessionTokens refreshTenant(TestUser user, Long tenantId, String tokenValue, String ip)
+      throws Exception {
+
+    MvcResult result =
+        performRefresh(tokenValue, ip)
+            .andExpect(status().isOk())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.tokenType").value("Bearer"))
+            .andExpect(jsonPath("$.scope").value("TENANT"))
+            .andExpect(jsonPath("$.tenantId").value(tenantId.toString()))
+            .andExpect(jsonPath("$.user.userId").value(user.id()))
+            .andExpect(jsonPath("$.user.email").value(user.email()))
+            .andExpect(jsonPath("$.user.status").value("ACTIVE"))
+            .andExpect(jsonPath("$.refreshToken").doesNotHaveJsonPath())
+            .andReturn();
+
+    SessionTokens tokens = extractTokens(result, TenantContext.tenant(tenantId));
+
+    assertThat(result.getResponse().getContentAsString())
+        .doesNotContain(tokenValue, tokens.refreshToken());
+
+    return tokens;
+  }
+
+  private void assertTenantRotation(
+      String previousToken,
+      SessionTokens current,
+      VerifiedRefreshTokenV3 original,
+      VerifiedRefreshTokenV3 updated) {
+
+    assertThat(previousToken.equals(current.refreshToken())).isFalse();
+
+    VerifiedAccessToken access = jwtTokenProvider.verifyAccessToken(current.accessToken());
+
+    assertThat(access.userId()).isEqualTo(original.userId());
+
+    assertThat(access.context().sessionId()).isEqualTo(original.familyId());
+
+    assertThat(access.context().tenantContext())
+        .isEqualTo(original.tenantContext())
+        .isEqualTo(updated.tenantContext());
+
+    assertThat(updated.userId()).isEqualTo(original.userId());
+
+    assertThat(updated.familyId()).isEqualTo(original.familyId());
+
+    assertThat(updated.expiresAt()).isEqualTo(original.expiresAt());
+
+    assertThat(updated.issuedAt()).isAfterOrEqualTo(original.issuedAt());
+
+    String oldKey = tokenKey(previousToken);
+
+    String newKey = tokenKey(current.refreshToken());
+
+    String familyKey = familyKey(original.familyId());
+
+    assertThat(redisTemplate.opsForValue().get(oldKey)).contains("|USED|");
+
+    assertThat(redisTemplate.opsForValue().get(newKey)).contains("|ACTIVE|");
+
+    assertThat(redisTemplate.opsForValue().get(familyKey))
+        .contains(
+            "|ACTIVE|",
+            "|" + refreshTokenHasher.hash(current.refreshToken()) + "|",
+            "|TENANT|" + original.tenantContext().tenantId());
+
+    assertAbsoluteExpiration(oldKey, original.expiresAt());
+
+    assertAbsoluteExpiration(newKey, original.expiresAt());
+
+    assertAbsoluteExpiration(familyKey, original.expiresAt());
+
+    assertInvalidStoredToken(previousToken);
+
+    assertNoRawTokenStored(current.refreshToken(), original.familyId());
+  }
+
+  private void assertRejectedTenantRefresh(String tokenValue, VerifiedRefreshTokenV3 metadata)
+      throws Exception {
+
+    assertInvalidRefresh(performRefresh(tokenValue, IP_A));
+
+    assertFamilyRevoked(metadata.familyId());
+
+    assertInvalidStoredToken(tokenValue);
+
+    String key = familyKey(metadata.familyId());
+
+    String family = redisTemplate.opsForValue().get(key);
+
+    assertThat(family).isNotNull();
+
+    String[] fields = family.split("\\|", -1);
+
+    assertThat(fields).hasSize(8);
+
+    assertThat(fields[2]).isEqualTo("REVOKED");
+
+    assertThat(fields[6]).isEqualTo("TENANT");
+
+    assertThat(fields[7]).isEqualTo(metadata.tenantContext().tenantId().toString());
+
+    String currentHash = fields[3];
+
+    // Rotation後に生成されたTokenも使用できないことを確認する。
+    assertThat(currentHash).isNotEqualTo(refreshTokenHasher.hash(tokenValue));
+
+    assertThat(refreshTokenRepository.findActive(currentHash, Instant.now())).isEmpty();
+
+    assertAbsoluteExpiration(TOKEN_PREFIX + currentHash, metadata.expiresAt());
+
+    assertAbsoluteExpiration(key, metadata.expiresAt());
+
+    assertInvalidRefresh(performRefresh(tokenValue, IP_A));
+  }
+
   private TestUser createActiveUser() {
 
     String email = "refresh-integration-" + UUID.randomUUID() + "@example.com";
@@ -762,11 +1200,17 @@ class RefreshIntegrationTest {
 
   private SessionTokens extractTokens(MvcResult result) throws Exception {
 
+    return extractTokens(result, TenantContext.account());
+  }
+
+  private SessionTokens extractTokens(MvcResult result, TenantContext expectedContext)
+      throws Exception {
+
     String body = result.getResponse().getContentAsString();
 
     String accessToken = JsonPath.read(body, "$.accessToken");
 
-    assertThat((String) JsonPath.read(body, "$.scope")).isEqualTo("ACCOUNT");
+    assertThat((String) JsonPath.read(body, "$.scope")).isEqualTo(expectedContext.scope().name());
 
     java.util.Map<String, Object> responseBody = JsonPath.read(body, "$");
 
@@ -774,7 +1218,10 @@ class RefreshIntegrationTest {
         .containsKey("tenantId")
         .doesNotContainKeys("tenantContext", "sid", "sessionId", "familyId");
 
-    assertThat(responseBody.get("tenantId")).isNull();
+    String expectedTenantId =
+        expectedContext.tenantId() == null ? null : expectedContext.tenantId().toString();
+
+    assertThat(responseBody.get("tenantId")).isEqualTo(expectedTenantId);
 
     Number expiresIn = JsonPath.read(body, "$.expiresIn");
 

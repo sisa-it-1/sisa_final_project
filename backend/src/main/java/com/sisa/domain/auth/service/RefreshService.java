@@ -9,8 +9,12 @@ import com.sisa.domain.auth.jwt.JwtTokenProvider;
 import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenCookieFactory;
 import com.sisa.domain.auth.token.RotatedRefreshToken;
+import com.sisa.domain.organization.access.MembershipAccess;
+import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.global.error.BusinessException;
+import com.sisa.global.security.AuthScope;
 import com.sisa.global.security.AuthenticatedUser;
+import com.sisa.global.security.TenantContext;
 import java.time.Clock;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +34,8 @@ public class RefreshService {
 
   private final AuthenticatedUserService authenticatedUserService;
 
+  private final MembershipAccess membershipAccess;
+
   private final JwtTokenProvider jwtTokenProvider;
 
   private final RefreshTokenCookieFactory refreshTokenCookieFactory;
@@ -39,12 +45,14 @@ public class RefreshService {
   public RefreshService(
       RefreshTokenService refreshTokenService,
       AuthenticatedUserService authenticatedUserService,
+      MembershipAccess membershipAccess,
       JwtTokenProvider jwtTokenProvider,
       RefreshTokenCookieFactory refreshTokenCookieFactory,
       @Qualifier("jwtClock") Clock clock) {
 
     this.refreshTokenService = refreshTokenService;
     this.authenticatedUserService = authenticatedUserService;
+    this.membershipAccess = membershipAccess;
     this.jwtTokenProvider = jwtTokenProvider;
     this.refreshTokenCookieFactory = refreshTokenCookieFactory;
     this.clock = clock;
@@ -62,6 +70,9 @@ public class RefreshService {
       refreshToken = rotated.refreshToken();
 
       AuthenticatedUser authenticated = loadAuthenticatedUser(rotated.userId());
+
+      // Redisに保存された会社コンテキストの所属状態を再検証する。
+      requireActiveTenantMembership(rotated.userId(), rotated.tenantContext());
 
       LoginUserResponse user =
           new LoginUserResponse(
@@ -102,6 +113,30 @@ public class RefreshService {
       revokeRefreshTokenOnFailure(refreshToken);
 
       throw operationFailed(exception);
+    }
+  }
+
+  private void requireActiveTenantMembership(Long userId, TenantContext tenantContext) {
+
+    if (tenantContext.scope() == AuthScope.ACCOUNT) {
+
+      return;
+    }
+
+    try {
+
+      membershipAccess.requireTenant(userId, tenantContext.tenantId());
+
+    } catch (BusinessException exception) {
+
+      if (exception.getErrorCode() == OrganizationErrorCode.MEMBERSHIP_REQUIRED
+          || exception.getErrorCode() == OrganizationErrorCode.NOT_FOUND) {
+
+        throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
+      }
+
+      // 所属不正と内部障害を区別する。
+      throw exception;
     }
   }
 
