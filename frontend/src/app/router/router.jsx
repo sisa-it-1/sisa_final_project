@@ -24,6 +24,7 @@ import SignupPage from "@/pages/SignupPage"
 import VerifyEmailPage from "@/pages/VerifyEmailPage"
 import NotFoundPage from "@/pages/NotFoundPage"
 import TenantSelectPage from "@/features/organization/pages/TenantSelectPage"
+import { TenantRequired } from "@/features/organization/components/OrganizationPageControls"
 import BranchListPage from "@/features/organization/pages/BranchListPage"
 import BranchDetailPage from "@/features/organization/pages/BranchDetailPage"
 import BranchCreatePage from "@/features/organization/pages/BranchCreatePage"
@@ -91,6 +92,7 @@ export const router = createBrowserRouter([
     Component: PublicLayout,
     children: [
       { index: true, Component: HomePage },
+      ...(import.meta.env.DEV ? [{ path: "invite", Component: InvitationAcceptPage }] : []),
       {
         Component: GuestRoute,
         children: [
@@ -122,44 +124,45 @@ export const router = createBrowserRouter([
                   Component: TenantSelectPage,
                 },
                 {
-                  path: "organization/branches",
-                  Component: BranchListPage,
-                },
-                {
-                  path: "organization/branches/new",
-                  Component: BranchCreatePage,
-                },
-                {
-                  path: "organization/branches/:branchId",
-                  Component: BranchDetailPage,
-                },
-                {
-                  path: "organization/branches/:branchId/edit",
-                  Component: BranchEditPage,
-                },
-                {
-                  path: "organization/members",
-                  Component: MembershipListPage,
-                },
-                {
-                  path: "organization/members/:membershipId/edit",
-                  Component: MembershipEditPage,
-                },
-                {
-                  path: "organization/invitations",
-                  Component: InvitationManagePage,
+                  Component: TenantRequired,
+                  children: [
+                    {
+                      path: "organization/branches",
+                      Component: BranchListPage,
+                    },
+                    {
+                      path: "organization/branches/new",
+                      Component: BranchCreatePage,
+                    },
+                    {
+                      path: "organization/branches/:branchId",
+                      Component: BranchDetailPage,
+                    },
+                    {
+                      path: "organization/branches/:branchId/edit",
+                      Component: BranchEditPage,
+                    },
+                    {
+                      path: "organization/members",
+                      Component: MembershipListPage,
+                    },
+                    {
+                      path: "organization/members/:membershipId/edit",
+                      Component: MembershipEditPage,
+                    },
+                    {
+                      path: "organization/invitations",
+                      Component: InvitationManagePage,
+                    },
+                    {
+                      path: "organization/settings",
+                      Component: TenantSettingsPage,
+                    },
+                  ],
                 },
                 {
                   path: "tenants/new",
                   Component: TenantCreatePage,
-                },
-                {
-                  path: "organization/settings",
-                  Component: TenantSettingsPage,
-                },
-                {
-                  path: "invite",
-                  Component: InvitationAcceptPage,
                 },
               ]
             : []),
