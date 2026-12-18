@@ -84,4 +84,43 @@ public interface TenantMembershipRepository extends JpaRepository<TenantMembersh
       @Param("status") MembershipStatus status,
       @Param("branchId") Long branchId,
       Pageable pageable);
+
+  /** 指定された有効な支店の有効な管理者を取得する。 */
+  @Query(
+      """
+      SELECT DISTINCT tm
+      FROM TenantMembership tm, BranchMembership bm, Branch b, Tenant t
+      WHERE tm.tenantId = :tenantId
+        AND tm.tenantId = t.id
+        AND tm.tenantId = bm.tenantId
+        AND tm.id = bm.tenantMembershipId
+        AND bm.tenantId = b.tenantId
+        AND bm.branchId = b.id
+        AND bm.branchId = :branchId
+        AND tm.status = com.sisa.domain.organization.entity.MembershipStatus.ACTIVE
+        AND bm.status = com.sisa.domain.organization.entity.MembershipStatus.ACTIVE
+        AND bm.role = com.sisa.domain.organization.entity.BranchRole.MANAGER
+        AND b.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
+        AND t.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
+      ORDER BY tm.userId ASC
+      """)
+  List<TenantMembership> findActiveBranchReviewers(
+      @Param("tenantId") Long tenantId, @Param("branchId") Long branchId);
+
+  /** 有効な会社の指定された状態及び役割のメンバーシップを取得する。 */
+  @Query(
+      """
+      SELECT tm
+      FROM TenantMembership tm, Tenant t
+      WHERE tm.tenantId = :tenantId
+        AND tm.tenantId = t.id
+        AND tm.status = :status
+        AND tm.role = :role
+        AND t.status = com.sisa.domain.organization.entity.OrganizationStatus.ACTIVE
+      ORDER BY tm.userId ASC
+      """)
+  List<TenantMembership> findByTenantIdAndStatusAndRole(
+      @Param("tenantId") Long tenantId,
+      @Param("status") MembershipStatus status,
+      @Param("role") TenantRole role);
 }
