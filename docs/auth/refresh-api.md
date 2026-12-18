@@ -13,7 +13,7 @@
 
 Local・Googleログインで発行されたOpaque Refresh Tokenを使用し、新しいJWT Access TokenとRefresh Cookieを発行する。Issue #116のv3 Family管理・Strict Rotation・Reuse Detectionを利用し、Scopeと会社コンテキストを維持する。新しいMySQLテーブル、Flyway Migration、ライブラリ、必須環境変数は追加しない。
 
-対象外: Logout API（#92で別途実装済み）、Access Token Blacklist、全端末失効、会社選択・切替・解除API、店舗・業務操作の認可、Frontend実装、Redis Cluster、本番デプロイ。
+対象外: Logout API（#92で別途実装済み）、Access Token Blacklist、全端末失効、会社選択・切替・解除API（#85の対象外、#134で実装済み）、店舗・業務操作の認可、Frontend実装、Redis Cluster、本番デプロイ。
 
 ## 2. API仕様
 
@@ -179,7 +179,7 @@ Dockerを起動してTestcontainersを利用する。JUnit XML: `backend/build/t
 
 ## 9. 制約事項・後続課題
 
-Frontendの実装・実ブラウザ検証状況は別途確認し、タブ間競合・通信応答消失・Logout連携およびIssue #116のscope・tenantId契約との整合性を検証する。Scope認可はIssue #116で実装済み。会社選択・切替・解除API、各業務Controllerの所属・役割・操作権限の個別検証、Google手動連携、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
+Frontendの実装・実ブラウザ検証状況は別途確認し、タブ間競合・通信応答消失・Logout連携およびIssue #116のscope・tenantId契約との整合性を検証する。Scope認可はIssue #116で実装済み。会社選択・切替・解除APIはIssue #134で実装済み。各業務Controllerの所属・役割・操作権限の個別検証、Google手動連携、本番HTTPS・Cookie・Origin・ログ管理、Redis容量・Eviction・永続化・障害復旧は後続課題。Strict Rotationでは正常な競合でもFamilyが失効し得る。
 
 ## 10. 関連資料
 
@@ -220,3 +220,7 @@ Google認証後も `POST /api/auth/refresh` を使用する。既存Refresh Cook
 詳細：[Google認証設計・実装ガイド](google-authentication.md)。
 
 <!-- issue100-docs:v1 -->
+
+## Issue #134：会社Context変更との連携
+
+通常Refreshは更新済みFamilyのContextを維持する。Context変更とRefreshは同じCookieを消費するためFrontendではLogoutも含め共通排他を行う。結果不明の再試行や汎用401リトライによるContext変更の自動再送は行わない。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。

@@ -1,8 +1,9 @@
 # 会員・認証API設計書
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56、#60、#62、#64、#67、#85、#92、#100、#116
+- 関連Issue: #34、#37、#39、#43、#48、#52、#54、#56、#60、#62、#64、#67、#85、#92、#100、#116、#134
 - 関連設計: [Tenant Context認証基盤・連携ガイド](tenant-context-authentication.md)
+- 関連設計: [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)
 - 関連設計: [ログアウトAPI設計・実装ガイド](logout-api.md)
 - 関連設計: [Refresh Token更新API設計・実装ガイド](refresh-api.md)
 - 関連設計: [会員・認証データベース設計書](database-design.md)
@@ -39,7 +40,7 @@ PENDINGからACTIVEへ変更し、
 Issue #52では認証コード再発行・再送信APIおよび間隔・回数制限を実装した。
 未認証アカウントの安全な所有権回復およびGoogleアカウント手動連携は後続Issueで扱う。Issue #100でGoogle ID Tokenによる登録・ログインを実装した。Issue #85でRefresh Token公開更新API、Issue #92でログアウトAPIを実装した。Issue #62でLocalログインおよびToken配送、Issue #64でJWT認証Filterおよび会員情報取得APIを実装した。
 Issue #56ではJWT Access Tokenの内部発行・検証基盤を実装した。公開APIの追加はない。
-Issue #60ではv1、Issue #67ではv2 Family管理・Rotation・Reuse Detection・Family単位の失効を実装した。Issue #116で現行のv3へ切り替え、Scope・Tenant Context・認証応答を拡張した。会社選択・切替・解除APIは未実装。
+Issue #60ではv1、Issue #67ではv2 Family管理・Rotation・Reuse Detection・Family単位の失効を実装した。Issue #116で現行のv3へ切り替え、Scope・Tenant Context・認証応答を拡張した。会社選択・切替・解除APIはIssue #134で実装済み。
 
 Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limitingを実装した。
 不正登録対策およびその他の必要なセキュリティ対策が完了するまでは、
@@ -51,7 +52,7 @@ Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limi
 | ----------------- | --------------------------------------------------------- |
 | 開発環境Base URL  | `http://localhost:28080`（Nginx経由、デフォルト設定）     |
 | APIプレフィックス | `/api/auth`                                               |
-| リクエスト        | JSON（Refresh・LogoutはBody不要）                                              |
+| リクエスト        | JSON（Refresh・Logout・会社解除DELETEはBody不要）                                              |
 | 正常レスポンス    | `application/json`（Logoutは204、Bodyなし）                                        |
 | エラーレスポンス  | `application/problem+json`（RFC 9457）                    |
 | 認証              | 公開APIは未認証アクセスを許可し、保護APIはBearer認証とScopeに基づく認可が必要                       |
@@ -72,8 +73,10 @@ Issue #54では対象の認証APIにIP・メールアドレス単位のRate Limi
 | POST | `/api/auth/google/login` | 不要（Challenge Cookie必須） | 必要 | 200 OK |
 | POST | `/api/auth/logout` | Access Token不要（Refresh Cookie任意） | 必要 | 204 No Content |
 | GET | `/api/auth/me` | 必要 | 不要 | 200 OK |
+| POST | `/api/auth/tenant-context` | Bearer + Refresh Cookie必須 | 必要 | 200 OK |
+| DELETE | `/api/auth/tenant-context` | Bearer + Refresh Cookie必須 | 必要 | 200 OK |
 
-保護対象APIは第24章のScope別アクセス制御に従う。会社選択・切替・解除APIはSecurityのパス定義のみであり、実装済みAPI一覧には含めない。
+保護対象APIは第24章のScope別アクセス制御に従う。会社選択・切替・解除APIは第25章と詳細設計書を参照する。
 
 GET `/actuator/health`
 （Nginx経由では `/api/health`）は
@@ -884,6 +887,7 @@ SENTはSMTP処理成功を示し、最終配送を保証しない。NOT_SENTは�
 | POST /api/auth/google/challenge | 30回 / 1分 | 対象外 |
 | POST /api/auth/google/login | 30回 / 1分 | 対象外 |
 | POST /api/auth/logout | 60回 / 1分 | 対象外 |
+| POST / DELETE /api/auth/tenant-context（共有） | 30回 / 1分 | 対象外 |
 
 ### 16.2 処理順序
 
@@ -1050,7 +1054,7 @@ Access TokenはDB/Redisに保存しない。Refresh Token原文はRedis/MySQLに
 
 IPは30回/1分、正規化メールは5回/5分。成功・失敗を問わず有効な試行を集計し、成功時に初期化しない。IP制限はCSRF・入力検証より先、メール制限は入力検証後。Redis Lua Script、HMAC-SHA256、Fixed Windowを再利用し、Redis障害時はFail Closedとする。永続的アカウントロックではない。
 
-Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Issue #116でScope認可を実装した。会社選択・切替・解除APIおよびGoogleアカウント手動連携は後続Issue。業務リソースの権限検証は各ドメインの責務。
+Issue #64でJWT認証Filter・SecurityContextへの登録および `GET /api/auth/me` を実装済み。Issue #67でRefresh Tokenのv2 Family管理・Rotation・Reuse Detection・Family単位の失効を内部実装した。Issue #85で公開更新API、Issue #92でログアウトAPIを実装済み。Issue #100でGoogle ID Tokenによる登録・ログインを実装済み。Issue #116でScope認可を実装した。会社選択・切替・解除APIはIssue #134で実装済み。Googleアカウント手動連携は後続Issue。業務リソースの権限検証は各ドメインの責務。
 
 Dummy Hashと統一401は列挙・時間差への対策の一部であり、完全な防止を保証しない。安全な所有権回復、分散攻撃への対策、メール単位の制限による一時的な利用妨害、本番HTTPS・Cookie・Origin管理、ログの追加検証等は後続課題。開発・テスト環境での利用を前提とする。
 
@@ -1127,7 +1131,7 @@ X-XSRF-TOKEN: <GET /api/auth/csrf のJSON token>
 }
 ```
 
-上記はTENANT Familyの更新応答例である。ACCOUNT FamilyではscopeはACCOUNT、tenantIdはnull（省略なし）。TENANTのtenantIdは正のLongの正規JSON文字列とし、内部型はLong。更新前のFamily ID（sid）と認証コンテキストを維持し、新しいjtiを発行する。会社選択APIは未実装であり、この例は現行Refresh契約を示す。
+上記はTENANT Familyの更新応答例である。ACCOUNT FamilyではscopeはACCOUNT、tenantIdはnull（省略なし）。TENANTのtenantIdは正のLongの正規JSON文字列とし、内部型はLong。更新前のFamily ID（sid）と認証コンテキストを維持し、新しいjtiを発行する。会社選択APIはIssue #134で実装済みであり、この例は現行Refresh契約を示す。
 
 `expiresIn` はAccess Tokenの残存整数秒（デフォルトTTL 900秒）。新しいRefresh TokenはJSONに含めず `Set-Cookie` で返す。CookieはHttpOnly、Secure（デフォルトtrue）、SameSite=Lax、Path=/api/auth、Domain未指定。Max-AgeはFamilyの絶対期限までの残存整数秒。
 
@@ -1261,7 +1265,7 @@ GoogleログインはLocalと同じv3 ACCOUNT Familyを先に発行し、そのF
 
 ### 23.4 後続API
 
-Googleログイン後は既存 `/api/auth/me`、`/api/auth/refresh`、`/api/auth/logout` をそのまま使用する。手動連携APIは未実装。
+Googleログイン後は既存 `/api/auth/me`、`/api/auth/refresh`、`/api/auth/logout` および `/api/auth/tenant-context` を利用する。手動連携APIは未実装。
 
 詳細：[Google認証設計・実装ガイド](google-authentication.md)。
 
@@ -1281,16 +1285,24 @@ Googleログイン後は既存 `/api/auth/me`、`/api/auth/refresh`、`/api/auth
 | PATCH /api/tenants/current | 拒否 | 許可 |
 | その他の保護対象 /api/** | 拒否 | 許可 |
 
-上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はSecurity上の許可パスのみ実装済みであり、Controllerは未実装。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
+上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はIssue #134で実装済み（Bearer、Refresh Cookie、CSRF必須）。GET `/api/tenants/me` とGET/PATCH `/api/tenants/current` はこの実装基準ではController未実装。実際のGET `/api/organizations/me/memberships` はACCOUNT例外に含まれずACCOUNTでは403となる。組織担当とのPath統一・連携確認が必要。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
 
 ### 24.1 認証と業務認可
 
 `AuthenticatedUser` のscopeは役割ではない。会社単位のControllerでは `principal.requireTenantId()` で検証済みの現在会社IDを取得し、`principal.userId()` とともにMembershipAccessおよびDomain Serviceに渡す。Request Header、Query、Bodyの会社IDで認証コンテキストを上書きしない。会社所属・店舗所属・役割・操作権限およびリソースの会社IDはDB上の現在状態で検証する。
 
-### 24.2 未実装の会社コンテキスト操作
+### 24.2 会社コンテキスト操作（Issue #134）
 
-POST / DELETE `/api/auth/tenant-context` のSecurityパスは準備済み。会社選択・切替・解除のController、Refresh Familyの原子的なContext変更、応答契約の確定は後続Issueで行う。現時点で公開APIから任意のTENANT JWTを発行できることを意味しない。
+POST / DELETE `/api/auth/tenant-context` は実装済み。任意の会社IDではなく、有効な所属とセッション整合性を検証してからTENANTを発行する。第25章および [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md) を参照。
 
 詳細：[Tenant Context認証基盤・連携ガイド](tenant-context-authentication.md)。
 
 <!-- issue116-docs:v1 -->
+
+## 25. 会社選択・切替・解除API（Issue #134）
+
+POST `/api/auth/tenant-context` はJSON Object `{"tenantId":"101"}` のみを受け付け、正のLongの正規文字列を要求する。DELETEはBodyなし。両MethodはACCOUNT / TENANTから利用でき、Bearer JWT・Refresh Cookie・CSRFを要求する。
+
+200はRefreshResponse（accessToken、tokenType、expiresIn、user、scope、tenantId）、Cache-Control: no-store、新Refresh Cookie。TENANTはtenantId文字列、ACCOUNTはnull。失敗時は新Tokenを配送しない。選択先所属なしは403、非ACTIVE会社は404（所属検証が先）、Context不一致は409、Reuseは401、Rate Limitは429、想定外失敗は500、Redis通信障害は503。POSTとDELETEはIP制限30回/1分を共有する。
+
+通常RefreshはContextを維持し、会社変更はContextとRotationを原子的に更新する。sidと絶対TTLを維持し、jtiを更新する。詳細なJSON例・全エラー契約・Frontendの排他制御・組織APIの既知の制約・検証記録は [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。

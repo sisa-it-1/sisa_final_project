@@ -386,7 +386,11 @@ class InvitationServiceIntegrationTest {
     assertThat(summaries.getContent())
         .containsExactly(
             new InvitationSummary(
-                response.id(), email, InvitationStatus.PENDING, false, response.expiresAt()));
+                response.id(),
+                email,
+                InvitationStatus.PENDING,
+                false,
+                saved.getExpiresAt().toInstant(ZoneOffset.UTC)));
 
     var expiredPage =
         invitationService.list(

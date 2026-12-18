@@ -1,9 +1,10 @@
 # Tenant Context認証基盤・連携ガイド
 
 - プロジェクト: Tsunagu-Work
-- 関連Issue: [#116](https://github.com/sisa-it-1/sisa_final_project/issues/116)
+- 関連Issue: [#116](https://github.com/sisa-it-1/sisa_final_project/issues/116)、[#134](https://github.com/sisa-it-1/sisa_final_project/issues/134)
 - 実装PR: [#124](https://github.com/sisa-it-1/sisa_final_project/pull/124)、[#126](https://github.com/sisa-it-1/sisa_final_project/pull/126)、[#129](https://github.com/sisa-it-1/sisa_final_project/pull/129)
-- 実装確認基準: `f0de2e9d8ff650dc381305ecd152559a98de1e4e`
+- #116実装確認基準（履歴）: `f0de2e9d8ff650dc381305ecd152559a98de1e4e`
+- #134実装確認基準: `c952550b3e0f2f930fb0980d78cd9dd97dbb535d`
 - 対象: Backendの認証Scope、JWT、Redis v3、Principal、Scope認可、Refresh / Logoutおよび業務連携
 
 ## 1. 目的と責務
@@ -76,9 +77,9 @@ userId|familyId|status|currentTokenHash|createdAt|expiresAt|scope|tenantId
 
 TokenはSecureRandom 32 bytes、Base64 URL-safe、Paddingなし43文字。KeyにはSHA-256 Hashを使用し、原文はRedis/MySQLに保存しない。Token状態はACTIVE / USED、Family状態はACTIVE / REVOKED。時刻は正規epoch milliseconds。ACCOUNTのtenantIdは `-`、TENANTでは正規の正のLong文字列。
 
-主要型はRefreshTokenV3Codec、RefreshTokenV3FamilyMetadata、VerifiedRefreshTokenV3、RefreshTokenV3RotationResult、RotatedRefreshToken、RefreshTokenLifetimeである。初回ログインごとに独立Familyを作成する。デフォルト絶対TTLは7日。Rotationは既存TokenをUSED、新TokenをACTIVEとしcurrentTokenHashを更新する。Familyの絶対期限と認証コンテキストを維持する。
+主要型はRefreshTokenV3Codec、RefreshTokenV3FamilyMetadata、VerifiedRefreshTokenV3、RefreshTokenV3RotationResult、RotatedRefreshToken、RefreshTokenLifetimeである。初回ログインごとに独立Familyを作成する。デフォルト絶対TTLは7日。Rotationは既存TokenをUSED、新TokenをACTIVEとしcurrentTokenHashを更新する。通常RefreshではFamilyの絶対期限と認証コンテキストを維持する。会社Context変更では絶対期限を維持しContextを更新する。
 
-`RefreshTokenV3Repository` は `issue-refresh-token-v3.lua`、`find-refresh-token-v3.lua`、`rotate-refresh-token-v3.lua`、`revoke-refresh-family-v3.lua` を利用する。Luaで原子的に更新し、KEEPTTL・PXATおよびTTL・PEXPIRETIMEを検証する。Strict Rotationを採用しGrace Periodはない。USED TokenをRotationに再利用した場合は対象Familyを失効し、独立Familyには影響しない。Redisの不整合や障害はFail Closed。通信障害・結果不明時の無条件な再試行は禁止する。Luaの原子性は全障害時のRollbackを保証しない。
+`RefreshTokenV3Repository` は `issue-refresh-token-v3.lua`、`find-refresh-token-v3.lua`、`rotate-refresh-token-v3.lua`、`revoke-refresh-family-v3.lua`、`change-tenant-context-v3.lua` を利用する。Luaで原子的に更新し、KEEPTTL・PXATおよびTTL・PEXPIRETIMEを検証する。Strict Rotationを採用しGrace Periodはない。USED TokenをRotationに再利用した場合は対象Familyを失効し、独立Familyには影響しない。Redisの不整合や障害はFail Closed。通信障害・結果不明時の無条件な再試行は禁止する。Luaの原子性は全障害時のRollbackを保証しない。
 
 ## 5. Local / Google共通ログイン
 
@@ -117,7 +118,7 @@ Local / GoogleログインはACCOUNTを発行する。LoginResponseとRefreshRes
 }
 ```
 
-TENANT Refreshのレスポンス例（会社選択APIの実装完了を意味しない）。
+TENANT Refreshのレスポンス例（会社選択APIはIssue #134で実装済み）。
 
 ```json
 {
@@ -179,7 +180,7 @@ JWT Filterは検証済みJWTの会員IDとTenantContextを取得し、DBでACTIV
 | PATCH /api/tenants/current | 拒否 | 許可 |
 | その他の保護対象 /api/** | 拒否 | 許可 |
 
-上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はSecurity上の許可パスのみ実装済みであり、Controllerは未実装。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
+上表はSecurityConfigのScope判定であり、業務権限やControllerの実装完了を意味しない。公開APIのpermitAll・JWT Filter除外は維持し、API以外は従来のauthenticated方針とする。POST / DELETE `/api/auth/tenant-context` はIssue #134で実装済み（Bearer、Refresh Cookie、CSRF必須）。GET `/api/tenants/me` とGET/PATCH `/api/tenants/current` はこの実装基準ではController未実装。実際のGET `/api/organizations/me/memberships` はACCOUNT例外に含まれずACCOUNTでは403となる。組織担当とのPath統一・連携確認が必要。招待受諾パスは組織担当者との最終確認が必要。POST `/api/tenants` の業務条件およびPATCH `/api/tenants/current` の役割確認は組織ドメインで検証する。未認証・不正JWTは401、Scope不足は403。ただしCSRFが先に失敗する場合は403となる。
 
 | HTTP | 主な分類 |
 | --- | --- |
@@ -227,15 +228,15 @@ PR #129ではテスト専用Controller、実際の署名済みJWT、MembershipAc
 
 ## 11. Frontend連携と同時実行
 
-- Access Tokenはメモリ、Refresh TokenはHttpOnly Cookieに委ねる。Login / Refreshのscope・tenantIdを認証状態として扱い、Me APIの4フィールドから会社コンテキストを推測しない。
+- Access Tokenはメモリ、Refresh TokenはHttpOnly Cookieに委ねる。Login / Refresh / 会社Context変更のscope・tenantIdを認証状態として扱い、Me APIの4フィールドから会社コンテキストを推測しない。
 - ACCOUNTでは会社単位の業務APIを呼ばない。TENANTであっても役割・操作権限を別途扱う。
-- 同一タブのSingle Flightに加えて共有Cookieを利用する複数タブの競合を調整する。厳格なRotationでは正常な競合でもFamilyが失効し得る。
+- 同一タブのSingle Flightに加えて共有Cookieを利用する複数タブの競合を調整し、Refresh / 会社Context変更 / Logoutを共通排他で管理する。厳格なRotationでは正常な競合でもFamilyが失効し得る。
 - Logout開始後は新規Refreshを停止し、古い認証応答によって認証状態を復元しない。HTTP応答順序やCookie更新はBackendだけでは制御できない。
 - Refresh結果不明時の無条件再送、401/403/429/503/500の無限再試行を行わない。Access Tokenの即時失効は未実装であり、業務APIではDB上の現在所属・権限を確認する。
 
 本章はBackend基準の契約・実装指針であり、Frontendの実装完了状況を示すものではない。
 
-## 12. 検証結果（Commit 6のローカル計測記録）
+## 12. 検証結果（Issue #116の履歴）
 
 PR #129の実装Commit `c78b1caa94894ff6feb346bedf31ade198c0d201` 時点の記録。GitHub Actions CIや本番検証とは区別する。
 
@@ -274,13 +275,16 @@ Commit 7の最終測定は同一HEADのPhase 4 Baselineと比較する。文書�
 
 実装済み: Scopeモデル、AccessTokenContext / JWT Claim、Redis v3、共通ACCOUNTログイン、TENANT Refresh所属再検証、Logout、Principal伝播、Scope認可、テスト専用Controllerによる会社間分離の統合検証。
 
-未実装: POST / DELETE `/api/auth/tenant-context` のController、会社選択・切替・解除に伴うContext更新、Googleアカウント手動連携、Access Token即時失効、全端末Logout。
+Issue #134で実装済み: POST / DELETE `/api/auth/tenant-context` のController、会社選択・切替・解除に伴う原子的Context更新とRotation、実Task / Assignment Controllerの連携検証。
 
-次の会社コンテキスト操作IssueではAccess TokenのuserId・sidとRefresh Cookie Familyの整合性、選択対象のMembershipAccess、LuaによるRotationとContext変更の原子的処理、絶対TTL・Strict Rotation・Reuse Detection維持、Refresh / Logoutとの競合、所属解除後のACCOUNT復帰、古い応答の制御を設計・検証する。現時点ではこれらの動作や公開APIレスポンスを実装済みとして扱わない。
+未実装・未確認: Googleアカウント手動連携、Access Token即時失効、全端末Logout、`/api/tenants/me`・`/api/tenants/current`の実Controller連携、Frontendおよび他の業務Controllerの個別連携。
+
+Issue #134のBackendではuserId・sid・Context整合性、所属検証、原子的Rotation、絶対TTL維持、同時実行・障害を検証済み。古い応答の制御と複数タブ同期はFrontendの実装責務。組織一覧Pathの不一致は未解消。詳細は [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
 
 ## 14. 関連資料
 
 - [会員・認証API設計書](api-design.md)
+- [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)
 - [JWT Access Token設計・実装ガイド](jwt-access-token.md)
 - [JWT認証設計・実装ガイド](jwt-authentication.md)
 - [Localログイン設計・実装ガイド](local-login.md)
@@ -294,3 +298,9 @@ Commit 7の最終測定は同一HEADのPhase 4 Baselineと比較する。文書�
 - [Security実装](../../backend/src/main/java/com/sisa/global/security/)
 - [Auth実装](../../backend/src/main/java/com/sisa/domain/auth/)
 - [README](../../README.md)
+
+## 15. Issue #134の更新と検証記録
+
+Commit 5で全3151件（3150成功、失敗・エラー0、既存Azure実接続Skip 1件）、新規43件を確認した。実行時HEAD `23b22d5` の未コミットテスト追加状態から最終検証後に `c952550` を作成。全体Line 97.22%、Branch 91.61%、Auth Line 99.24%、Branch 99.04%。既存Access Tokenの即時失効は行わない。A→B→AのContext再一致もあり得る。
+
+詳細なAPI契約、組織連携の制約、Frontend排他方針と計測記録は [会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
