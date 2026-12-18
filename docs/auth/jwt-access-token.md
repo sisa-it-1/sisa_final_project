@@ -17,7 +17,7 @@
 
 LocalログインおよびGoogle OAuth2 / OIDC認証から共通利用するAccess Tokenの発行・検証基盤を提供する。Spring Bootの依存関係管理を使用し、`spring-security-oauth2-jose` のバージョンは個別指定しない。
 
-Issue #56は内部コンポーネントの実装を対象とした。Issue #116でACCOUNT / TENANT ScopeとTenant Contextを追加した。会社選択・切替・解除APIおよびAccess Tokenの即時失効は未実装である。会社所属・店舗権限は業務側で検証する。既存CSRF設定は維持する。
+Issue #56は内部コンポーネントの実装を対象とした。Issue #116でACCOUNT / TENANT ScopeとTenant Contextを追加した。会社選択・切替・解除APIはIssue #134で実装済み。Access Tokenの即時失効は未実装である。会社所属・店舗権限は業務側で検証する。既存CSRF設定は維持する。
 
 ## 3. JWTポリシー
 
@@ -291,3 +291,7 @@ Google ID TokenはGoogle専用RS256 Decoderで検証する。アプリケーシ�
 詳細：[Google認証設計・実装ガイド](google-authentication.md)。
 
 <!-- issue100-docs:v1 -->
+
+## Issue #134：会社Context更新時のJWT
+
+Context更新後もsid（Family ID）を維持し、新jti・新ContextのJWTを発行する。旧JWTは期限まで利用可能な場合があり、A→B→Aで旧Contextが再一致し得る。現行の所属・業務権限は各Domainで検証する。詳細：[会社コンテキストAPI設計・Frontend連携ガイド](tenant-context-api.md)。
