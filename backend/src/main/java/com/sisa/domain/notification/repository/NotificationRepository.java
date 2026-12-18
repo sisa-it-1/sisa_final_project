@@ -1,10 +1,12 @@
 package com.sisa.domain.notification.repository;
 
 import com.sisa.domain.notification.entity.Notification;
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -86,4 +88,9 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
       @Param("eventType") String eventType,
       @Param("eventKey") String eventKey,
       @Param("message") String message);
+
+  /** 読み取り状態の更新時に対象通知を排他ロックする。 呼び出し元のトランザクション内で使用する。 */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  Optional<Notification> findForUpdateByTenantIdAndRecipientUserIdAndId(
+      Long tenantId, Long recipientUserId, Long id);
 }
