@@ -24,55 +24,71 @@ class ReportAssignmentAuthorizationTest {
   private final ReportAssignmentAuthorization authorization =
       new ReportAssignmentAuthorization(assignmentAccess, membershipAccess);
 
-  private final AssignmentActor actor =
+  private final AssignmentActor staff =
       new AssignmentActor(1L, 10L, 100L, TaskRole.STAFF, Set.of(), Set.of(20L), Set.of(20L));
+
+  private final AssignmentActor reviewer =
+      new AssignmentActor(2L, 10L, 200L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
 
   /** 정상적인 업무 배정 접근을 허용한다. */
   @Test
   void allowsAccessibleAssignment() {
 
-    AssignmentView view = createView(true, false);
+    AssignmentView view = createView(100L, true, false);
 
-    when(assignmentAccess.requireAccessible(actor, 30L)).thenReturn(view);
+    when(assignmentAccess.requireAccessible(staff, 30L)).thenReturn(view);
 
-    assertSame(view, authorization.requireAccessible(actor, 30L));
+    assertSame(view, authorization.requireAccessible(staff, 30L));
   }
 
-  /** 제출 권한이 있는 사용자를 허용한다. */
+  /** 제출 권한이 있는 직원을 허용한다. */
   @Test
   void allowsSubmission() {
 
-    AssignmentView view = createView(true, false);
+    AssignmentView view = createView(100L, true, false);
 
-    when(assignmentAccess.requireAccessible(actor, 30L)).thenReturn(view);
+    when(assignmentAccess.requireAccessible(staff, 30L)).thenReturn(view);
 
-    assertSame(view, authorization.requireSubmitAllowed(actor, 30L));
+    assertSame(view, authorization.requireSubmitAllowed(staff, 30L));
 
     verify(membershipAccess).requireBranch(1L, 10L, 20L, BranchAction.EXECUTE_TASK);
   }
 
-  /** 제출 권한이 없으면 접근을 거부한다. */
+  /** 다른 직원에게 배정된 업무는 제출할 수 없다. */
   @Test
   void rejectsForbiddenSubmission() {
 
-    when(assignmentAccess.requireAccessible(actor, 30L)).thenReturn(createView(false, false));
+    AssignmentView view = createView(999L, false, false);
 
     BusinessException exception =
-        assertThrows(BusinessException.class, () -> authorization.requireSubmitAllowed(actor, 30L));
+        assertThrows(
+            BusinessException.class, () -> authorization.requireSubmitAllowed(staff, view));
 
     assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
 
     verifyNoInteractions(membershipAccess);
   }
 
-  /** 검토 권한이 있는 사용자를 허용한다. */
+  /** 제출 권한이 있지만 상태가 적절하지 않으면 409를 반환한다. */
+  @Test
+  void rejectsSubmissionStateConflict() {
+
+    AssignmentView view = createView(100L, false, false);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class, () -> authorization.requireSubmitAllowed(staff, view));
+
+    assertEquals(ReportErrorCode.STATE_CONFLICT, exception.getErrorCode());
+
+    verify(membershipAccess).requireBranch(1L, 10L, 20L, BranchAction.EXECUTE_TASK);
+  }
+
+  /** 관리자에게 검토를 허용한다. */
   @Test
   void allowsReview() {
 
-    AssignmentActor reviewer =
-        new AssignmentActor(2L, 10L, 200L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
-
-    AssignmentView view = createView(false, true);
+    AssignmentView view = createView(100L, false, true);
 
     when(assignmentAccess.requireAccessible(reviewer, 30L)).thenReturn(view);
 
@@ -81,24 +97,47 @@ class ReportAssignmentAuthorizationTest {
     verify(membershipAccess).requireBranch(2L, 10L, 20L, BranchAction.REVIEW_TASK);
   }
 
-  /** 검토 권한이 없으면 접근을 거부한다. */
+  /** 일반 직원의 검토 요청을 거부한다. */
   @Test
   void rejectsForbiddenReview() {
 
-    when(assignmentAccess.requireAccessible(actor, 30L)).thenReturn(createView(false, false));
+    AssignmentView view = createView(100L, false, false);
 
     BusinessException exception =
-        assertThrows(BusinessException.class, () -> authorization.requireReviewAllowed(actor, 30L));
+        assertThrows(
+            BusinessException.class, () -> authorization.requireReviewAllowed(staff, view));
 
     assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
 
     verifyNoInteractions(membershipAccess);
   }
 
+  /** 검토 권한은 있지만 상태가 적절하지 않으면 409를 반환한다. */
+  @Test
+  void rejectsReviewStateConflict() {
+
+    AssignmentView view = createView(100L, false, false);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class, () -> authorization.requireReviewAllowed(reviewer, view));
+
+    assertEquals(ReportErrorCode.STATE_CONFLICT, exception.getErrorCode());
+
+    verify(membershipAccess).requireBranch(2L, 10L, 20L, BranchAction.REVIEW_TASK);
+  }
+
   /** 테스트용 업무 배정 정보를 생성한다. */
-  private AssignmentView createView(boolean canSubmit, boolean canReview) {
+  private AssignmentView createView(Long assigneeId, boolean canSubmit, boolean canReview) {
 
     return new AssignmentView(
-        30L, 10L, 20L, 100L, TaskAssignmentStatus.ASSIGNED, 0L, canSubmit, canReview);
+        30L,
+        10L,
+        20L,
+        assigneeId,
+        canReview ? TaskAssignmentStatus.IN_REVIEW : TaskAssignmentStatus.ASSIGNED,
+        0L,
+        canSubmit,
+        canReview);
   }
 }
