@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,10 +30,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 class AssignmentTransitionServiceTest {
@@ -59,6 +62,12 @@ class AssignmentTransitionServiceTest {
     assignment = TaskAssignment.create(1L, 10L, 101L, 2L, 1L, now);
 
     ReflectionTestUtils.setField(assignment, "version", 3L);
+
+    lenient()
+        .when(assignmentRepository.findTaskIdByTenantIdAndAssignmentId(1L, 100L))
+        .thenReturn(Optional.of(10L));
+
+    lenient().when(taskRepository.findForUpdate(1L, 10L)).thenReturn(Optional.of(task));
 
     lenient()
         .when(assignmentRepository.findForUpdate(1L, 100L))
@@ -338,7 +347,8 @@ class AssignmentTransitionServiceTest {
     AssignmentActor foreignActor =
         new AssignmentActor(1L, 2L, 1L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
 
-    when(assignmentRepository.findForUpdate(2L, 100L)).thenReturn(Optional.empty());
+    when(assignmentRepository.findTaskIdByTenantIdAndAssignmentId(2L, 100L))
+        .thenReturn(Optional.empty());
 
     assertThatThrownBy(
             () ->
@@ -380,5 +390,198 @@ class AssignmentTransitionServiceTest {
     assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.IN_REVIEW);
 
     verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void transitionLocksTaskBeforeAssignment() {
+    service.transition(
+        assignedStaff(), 100L, TaskAssignmentStatus.ASSIGNED, TaskAssignmentStatus.IN_REVIEW, 3L);
+
+    InOrder order = inOrder(assignmentRepository, taskRepository, membershipAccess);
+
+    order.verify(assignmentRepository).findTaskIdByTenantIdAndAssignmentId(1L, 100L);
+
+    order.verify(taskRepository).findForUpdate(1L, 10L);
+
+    order.verify(assignmentRepository).findForUpdate(1L, 100L);
+
+    order.verify(membershipAccess).requireBranch(2L, 1L, 101L, BranchAction.EXECUTE_TASK);
+
+    order.verify(assignmentRepository).saveAndFlush(assignment);
+
+    verify(taskRepository, never()).findByTenantIdAndId(1L, 10L);
+  }
+
+  @Test
+  void missingParentTaskStopsBeforeAssignmentLock() {
+    when(taskRepository.findForUpdate(1L, 10L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    assignedStaff(),
+                    100L,
+                    TaskAssignmentStatus.ASSIGNED,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+    verify(assignmentRepository, never()).findForUpdate(1L, 100L);
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void missingAssignmentAfterParentLockIsNotFound() {
+    when(assignmentRepository.findForUpdate(1L, 100L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    assignedStaff(),
+                    100L,
+                    TaskAssignmentStatus.ASSIGNED,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+    verify(taskRepository).findForUpdate(1L, 10L);
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void changedParentRelationshipIsRejected() {
+    ReflectionTestUtils.setField(assignment, "taskId", 999L);
+
+    assertThatThrownBy(
+            () ->
+                service.transition(
+                    assignedStaff(),
+                    100L,
+                    TaskAssignmentStatus.ASSIGNED,
+                    TaskAssignmentStatus.IN_REVIEW,
+                    3L))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+    assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+
+    verify(assignmentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void readOnlyAccessDoesNotAcquireWriteLocks() {
+    mockAccessibleAssignment();
+
+    service.requireAccessible(assignedStaff(), 100L);
+
+    verify(taskRepository, never()).findForUpdate(1L, 10L);
+    verify(assignmentRepository, never()).findForUpdate(1L, 100L);
+    verify(assignmentRepository, never()).findTaskIdByTenantIdAndAssignmentId(1L, 100L);
+  }
+
+  @Test
+  void mutationAccessRequiresActiveTransaction() {
+    assertThatThrownBy(() -> service.requireForMutation(assignedStaff(), 100L))
+        .isInstanceOf(IllegalStateException.class);
+
+    verify(taskRepository, never()).findForUpdate(1L, 10L);
+    verify(assignmentRepository, never()).findForUpdate(1L, 100L);
+  }
+
+  @Test
+  void mutationAccessRejectsReadOnlyTransaction() {
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    TransactionSynchronizationManager.setCurrentTransactionReadOnly(true);
+
+    try {
+      assertThatThrownBy(() -> service.requireForMutation(assignedStaff(), 100L))
+          .isInstanceOf(IllegalStateException.class);
+
+      verify(taskRepository, never()).findForUpdate(1L, 10L);
+      verify(assignmentRepository, never()).findForUpdate(1L, 100L);
+    } finally {
+      TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+  }
+
+  @Test
+  void mutationAccessLocksTaskBeforeAssignmentWithoutChangingState() {
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+
+    try {
+      var view = service.requireForMutation(assignedStaff(), 100L);
+
+      assertThat(view.status()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+      assertThat(view.version()).isEqualTo(3L);
+      assertThat(view.canSubmit()).isTrue();
+      assertThat(view.canReview()).isFalse();
+
+      InOrder order = inOrder(assignmentRepository, taskRepository, membershipAccess);
+
+      order.verify(assignmentRepository).findTaskIdByTenantIdAndAssignmentId(1L, 100L);
+
+      order.verify(taskRepository).findForUpdate(1L, 10L);
+
+      order.verify(assignmentRepository).findForUpdate(1L, 100L);
+
+      order.verify(membershipAccess).requireBranch(2L, 1L, 101L, BranchAction.VIEW_TASK);
+
+      verify(assignmentRepository, never()).saveAndFlush(any());
+
+      assertThat(assignment.getStatus()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+  }
+
+  @Test
+  void mutationAccessRejectsUnauthorizedStaff() {
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+
+    try {
+      assertThatThrownBy(() -> service.requireForMutation(otherStaff(), 100L))
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              exception ->
+                  assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+      verify(assignmentRepository, never()).saveAndFlush(any());
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+  }
+
+  @Test
+  void mutationAccessPreservesTenantIsolation() {
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+
+    try {
+      var foreignActor =
+          new AssignmentActor(1L, 2L, 1L, TaskRole.HQ_ADMIN, Set.of(), Set.of(), Set.of());
+
+      when(assignmentRepository.findTaskIdByTenantIdAndAssignmentId(2L, 100L))
+          .thenReturn(Optional.empty());
+
+      assertThatThrownBy(() -> service.requireForMutation(foreignActor, 100L))
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              exception ->
+                  assertThat(exception.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+      verify(taskRepository, never()).findForUpdate(any(), any());
+      verify(assignmentRepository, never()).findForUpdate(any(), any());
+      verify(assignmentRepository, never()).saveAndFlush(any());
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
   }
 }

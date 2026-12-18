@@ -3,6 +3,7 @@ package com.sisa.domain.task.service;
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.task.api.AssignmentAccess;
+import com.sisa.domain.task.api.AssignmentMutationAccess;
 import com.sisa.domain.task.api.AssignmentTransitions;
 import com.sisa.domain.task.api.AssignmentView;
 import com.sisa.domain.task.entity.Task;
@@ -16,12 +17,15 @@ import com.sisa.global.error.BusinessException;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
 @Transactional
-public class AssignmentTransitionService implements AssignmentTransitions, AssignmentAccess {
+public class AssignmentTransitionService
+    implements AssignmentTransitions, AssignmentAccess, AssignmentMutationAccess {
 
   private final TaskAssignmentRepository taskAssignmentRepository;
   private final TaskRepository taskRepository;
@@ -50,18 +54,7 @@ public class AssignmentTransitionService implements AssignmentTransitions, Assig
             .findByTenantIdAndId(actor.tenantId(), assignment.getTaskId())
             .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
 
-    boolean canSubmit = canSubmit(actor, assignment, task);
-    boolean canReview = canReview(actor, assignment, task);
-
-    return new AssignmentView(
-        assignment.getId(),
-        assignment.getTenantId(),
-        assignment.getBranchId(),
-        assignment.getTenantMembershipId(),
-        assignment.getStatus(),
-        assignment.getVersion(),
-        canSubmit,
-        canReview);
+    return toView(actor, assignment, task);
   }
 
   @Override
@@ -81,10 +74,9 @@ public class AssignmentTransitionService implements AssignmentTransitions, Assig
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
 
-    TaskAssignment assignment =
-        taskAssignmentRepository
-            .findForUpdate(actor.tenantId(), assignmentId)
-            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+    LockedAssignment locked = lockAssignment(actor, assignmentId);
+    Task task = locked.task();
+    TaskAssignment assignment = locked.assignment();
 
     validateViewAccess(actor, assignment);
 
@@ -110,11 +102,6 @@ public class AssignmentTransitionService implements AssignmentTransitions, Assig
       throw new BusinessException(TaskErrorCode.TASK_INVALID_STATUS);
     }
 
-    Task task =
-        taskRepository
-            .findByTenantIdAndId(actor.tenantId(), assignment.getTaskId())
-            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
-
     if (task.getStatus() != TaskStatus.PUBLISHED) {
       throw new BusinessException(TaskErrorCode.TASK_INVALID_STATUS);
     }
@@ -122,6 +109,77 @@ public class AssignmentTransitionService implements AssignmentTransitions, Assig
     assignment.changeStatus(next);
     taskAssignmentRepository.saveAndFlush(assignment);
   }
+
+  /**
+   * Joins the caller's transaction and acquires Task then Assignment locks. The caller must acquire
+   * Report and Attachment locks only after this call.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public AssignmentView requireForMutation(AssignmentActor actor, Long assignmentId) {
+
+    if (actor == null || assignmentId == null || assignmentId <= 0) {
+      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
+    }
+
+    if (!TransactionSynchronizationManager.isActualTransactionActive()
+        || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+      throw new IllegalStateException(
+          "Assignment mutation requires an active read-write transaction.");
+    }
+
+    LockedAssignment locked = lockAssignment(actor, assignmentId);
+    TaskAssignment assignment = locked.assignment();
+
+    validateViewAccess(actor, assignment);
+
+    membershipAccess.requireBranch(
+        actor.userId(), actor.tenantId(), assignment.getBranchId(), BranchAction.VIEW_TASK);
+
+    return toView(actor, assignment, locked.task());
+  }
+
+  private LockedAssignment lockAssignment(AssignmentActor actor, Long assignmentId) {
+
+    Long taskId =
+        taskAssignmentRepository
+            .findTaskIdByTenantIdAndAssignmentId(actor.tenantId(), assignmentId)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
+    Task task =
+        taskRepository
+            .findForUpdate(actor.tenantId(), taskId)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
+    TaskAssignment assignment =
+        taskAssignmentRepository
+            .findForUpdate(actor.tenantId(), assignmentId)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
+    if (!Objects.equals(assignment.getTaskId(), taskId)) {
+      throw new BusinessException(TaskErrorCode.TASK_NOT_FOUND);
+    }
+
+    return new LockedAssignment(task, assignment);
+  }
+
+  private AssignmentView toView(AssignmentActor actor, TaskAssignment assignment, Task task) {
+
+    boolean canSubmit = canSubmit(actor, assignment, task);
+    boolean canReview = canReview(actor, assignment, task);
+
+    return new AssignmentView(
+        assignment.getId(),
+        assignment.getTenantId(),
+        assignment.getBranchId(),
+        assignment.getTenantMembershipId(),
+        assignment.getStatus(),
+        assignment.getVersion(),
+        canSubmit,
+        canReview);
+  }
+
+  private record LockedAssignment(Task task, TaskAssignment assignment) {}
 
   private void validateViewAccess(AssignmentActor actor, TaskAssignment assignment) {
 
