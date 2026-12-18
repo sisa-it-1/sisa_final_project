@@ -3,6 +3,7 @@ package com.sisa.domain.task.service;
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.task.api.AssignmentAccess;
+import com.sisa.domain.task.api.AssignmentAttachmentCleanupAccess;
 import com.sisa.domain.task.api.AssignmentMutationAccess;
 import com.sisa.domain.task.api.AssignmentTransitions;
 import com.sisa.domain.task.api.AssignmentView;
@@ -25,7 +26,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @RequiredArgsConstructor
 @Transactional
 public class AssignmentTransitionService
-    implements AssignmentTransitions, AssignmentAccess, AssignmentMutationAccess {
+    implements AssignmentTransitions,
+        AssignmentAccess,
+        AssignmentMutationAccess,
+        AssignmentAttachmentCleanupAccess {
 
   private final TaskAssignmentRepository taskAssignmentRepository;
   private final TaskRepository taskRepository;
@@ -139,21 +143,57 @@ public class AssignmentTransitionService
     return toView(actor, assignment, locked.task());
   }
 
+  /**
+   * Acquires the existing Task and Assignment locks for internal attachment cleanup. Does not
+   * resolve a user, change assignment state, or return assignment data.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockForAttachmentCleanup(Long tenantId, Long assignmentId) {
+
+    if (tenantId == null || tenantId <= 0 || assignmentId == null || assignmentId <= 0) {
+
+      throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
+    }
+
+    if (!TransactionSynchronizationManager.isActualTransactionActive()
+        || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+
+      throw new IllegalStateException(
+          "Attachment cleanup requires an active read-write transaction.");
+    }
+
+    LockedAssignment locked = lockAssignment(tenantId, assignmentId);
+
+    if (!Objects.equals(locked.task().getTenantId(), tenantId)
+        || !Objects.equals(locked.assignment().getTenantId(), tenantId)
+        || !Objects.equals(locked.assignment().getId(), assignmentId)
+        || !Objects.equals(locked.assignment().getTaskId(), locked.task().getId())) {
+
+      throw new BusinessException(TaskErrorCode.TASK_NOT_FOUND);
+    }
+  }
+
   private LockedAssignment lockAssignment(AssignmentActor actor, Long assignmentId) {
+
+    return lockAssignment(actor.tenantId(), assignmentId);
+  }
+
+  private LockedAssignment lockAssignment(Long tenantId, Long assignmentId) {
 
     Long taskId =
         taskAssignmentRepository
-            .findTaskIdByTenantIdAndAssignmentId(actor.tenantId(), assignmentId)
+            .findTaskIdByTenantIdAndAssignmentId(tenantId, assignmentId)
             .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
 
     Task task =
         taskRepository
-            .findForUpdate(actor.tenantId(), taskId)
+            .findForUpdate(tenantId, taskId)
             .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
 
     TaskAssignment assignment =
         taskAssignmentRepository
-            .findForUpdate(actor.tenantId(), assignmentId)
+            .findForUpdate(tenantId, assignmentId)
             .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
 
     if (!Objects.equals(assignment.getTaskId(), taskId)) {

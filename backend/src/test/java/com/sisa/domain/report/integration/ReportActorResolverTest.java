@@ -99,4 +99,21 @@ class ReportActorResolverTest {
         .setAuthentication(
             UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
   }
+
+  @Test
+  void rejectsUnauthenticatedTypedPrincipal() {
+
+    AuthenticatedUser principal =
+        new AuthenticatedUser(
+            1L, "test@example.com", "Test", UserStatus.ACTIVE, TenantContext.tenant(10L));
+
+    SecurityContextHolder.getContext()
+        .setAuthentication(UsernamePasswordAuthenticationToken.unauthenticated(principal, null));
+
+    BusinessException exception = assertThrows(BusinessException.class, resolver::requireActor);
+
+    assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
+
+    verifyNoInteractions(assignmentActorResolver);
+  }
 }

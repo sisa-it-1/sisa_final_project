@@ -1,9 +1,12 @@
 package com.sisa.domain.report.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -269,6 +272,193 @@ class ReportServiceTest {
     order.verify(submissionAccess).markInReview(context);
 
     order.verify(reportRepository).flush();
+  }
+
+  @Test
+  void nullSubmissionContextIsRejected() {
+    assertInvalidContext(null, ReportErrorCode.FORBIDDEN);
+  }
+
+  @Test
+  void invalidContextTenantIsRejected() {
+    assertInvalidContext(
+        new SubmissionContext(0L, USER_ID, ASSIGNMENT_ID, 1L, SubmissionState.ASSIGNED),
+        ReportErrorCode.FORBIDDEN);
+  }
+
+  @Test
+  void invalidContextUserIsRejected() {
+    assertInvalidContext(
+        new SubmissionContext(TENANT_ID, null, ASSIGNMENT_ID, 1L, SubmissionState.ASSIGNED),
+        ReportErrorCode.FORBIDDEN);
+  }
+
+  @Test
+  void mismatchedContextAssignmentIsRejected() {
+    assertInvalidContext(
+        new SubmissionContext(TENANT_ID, USER_ID, 999L, 1L, SubmissionState.ASSIGNED),
+        ReportErrorCode.NOT_FOUND);
+  }
+
+  @Test
+  void nullContextStateIsRejected() {
+    assertInvalidContext(
+        new SubmissionContext(TENANT_ID, USER_ID, ASSIGNMENT_ID, 1L, null),
+        ReportErrorCode.FORBIDDEN);
+  }
+
+  @Test
+  void negativeContextVersionIsRejected() {
+    assertInvalidContext(
+        new SubmissionContext(TENANT_ID, USER_ID, ASSIGNMENT_ID, -1L, SubmissionState.ASSIGNED),
+        ReportErrorCode.FORBIDDEN);
+  }
+
+  @Test
+  void crossTenantAttachmentIsRejected() {
+    ReportAttachment attachment = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    ReflectionTestUtils.setField(attachment, "tenantId", 999L);
+    assertInvalidAttachment(attachment, ReportErrorCode.NOT_FOUND);
+  }
+
+  @Test
+  void differentAssignmentAttachmentIsRejected() {
+    ReportAttachment attachment = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    ReflectionTestUtils.setField(attachment, "assignmentId", 999L);
+    assertInvalidAttachment(attachment, ReportErrorCode.ATTACHMENT_CONFLICT);
+  }
+
+  @Test
+  void stagedFileWithReportIdIsRejected() {
+    ReportAttachment attachment = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    ReflectionTestUtils.setField(attachment, "reportId", 700L);
+    assertInvalidAttachment(attachment, ReportErrorCode.ATTACHMENT_CONFLICT);
+  }
+
+  @Test
+  void stagedFileWithoutExpiryIsRejected() {
+    ReportAttachment attachment = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    ReflectionTestUtils.setField(attachment, "expiresAt", null);
+    assertInvalidAttachment(attachment, ReportErrorCode.ATTACHMENT_CONFLICT);
+  }
+
+  @Test
+  void attachedFileCannotBeReused() {
+    ReportAttachment attachment = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    Report previous = Report.create(TENANT_ID, ASSIGNMENT_ID, 1, USER_ID, "previous", NOW_UTC);
+    ReflectionTestUtils.setField(previous, "id", 700L);
+    attachment.attachTo(previous, NOW_UTC);
+
+    assertInvalidAttachment(attachment, ReportErrorCode.ATTACHMENT_CONFLICT);
+
+    assertEquals(700L, attachment.getReportId());
+    assertTrue(attachment.isAttached());
+  }
+
+  @Test
+  void invalidLaterAttachmentPreventsAllWrites() {
+    mockAssignment(createContext(SubmissionState.ASSIGNED));
+    mockLatestReport(Optional.empty());
+
+    ReportAttachment first = createAttachment(USER_ID, NOW_UTC.plusHours(1));
+    mockAttachment(801L, first);
+    mockAttachment(802L, createAttachment(99L, NOW_UTC.plusHours(1)));
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () -> reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801", "802"), 1L)));
+
+    assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
+    assertTrue(first.isStaged());
+    assertNull(first.getReportId());
+    verify(reportRepository, never()).saveAndFlush(any(Report.class));
+    verify(reportRepository, never()).flush();
+    verify(submissionAccess, never()).markInReview(any());
+  }
+
+  @Test
+  void largeAssignmentVersionIsAccepted() {
+    SubmissionContext context =
+        new SubmissionContext(TENANT_ID, USER_ID, ASSIGNMENT_ID, 1000L, SubmissionState.ASSIGNED);
+
+    mockAssignment(context);
+    mockLatestReport(Optional.empty());
+    mockAttachment(801L, createAttachment(USER_ID, NOW_UTC.plusHours(1)));
+    mockReportSave();
+
+    ReportSubmitResponse response =
+        reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801"), 1000L));
+
+    assertEquals("IN_REVIEW", response.assignmentStatus());
+    verify(submissionAccess).markInReview(context);
+    verify(reportRepository).flush();
+  }
+
+  @Test
+  void transitionFailureIsPropagated() {
+    SubmissionContext context = createContext(SubmissionState.ASSIGNED);
+    mockAssignment(context);
+    mockLatestReport(Optional.empty());
+    mockAttachment(801L, createAttachment(USER_ID, NOW_UTC.plusHours(1)));
+    mockReportSave();
+
+    BusinessException failure = new BusinessException(ReportErrorCode.STATE_CONFLICT);
+    doThrow(failure).when(submissionAccess).markInReview(context);
+
+    assertSame(
+        failure,
+        assertThrows(
+            BusinessException.class,
+            () -> reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801"), 1L))));
+
+    verify(reportRepository).saveAndFlush(any(Report.class));
+    verify(submissionAccess).markInReview(context);
+    verify(reportRepository, never()).flush();
+  }
+
+  @Test
+  void submissionAuthorizationFailurePrecedesRepositoryAccess() {
+    BusinessException failure = new BusinessException(ReportErrorCode.FORBIDDEN);
+    when(submissionAccess.lockForSubmission(ASSIGNMENT_ID)).thenThrow(failure);
+
+    assertSame(
+        failure,
+        assertThrows(
+            BusinessException.class,
+            () -> reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801"), 1L))));
+
+    verifyNoInteractions(reportRepository, attachmentRepository);
+    verify(submissionAccess, never()).markInReview(any());
+  }
+
+  private void assertInvalidContext(SubmissionContext context, ReportErrorCode expected) {
+    mockAssignment(context);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () -> reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801"), 1L)));
+
+    assertEquals(expected, exception.getErrorCode());
+    verifyNoInteractions(reportRepository, attachmentRepository);
+    verify(submissionAccess, never()).markInReview(any());
+  }
+
+  private void assertInvalidAttachment(ReportAttachment attachment, ReportErrorCode expected) {
+    mockAssignment(createContext(SubmissionState.ASSIGNED));
+    mockLatestReport(Optional.empty());
+    mockAttachment(801L, attachment);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () -> reportService.submit(ASSIGNMENT_ID, createRequest(List.of("801"), 1L)));
+
+    assertEquals(expected, exception.getErrorCode());
+    verify(reportRepository, never()).saveAndFlush(any(Report.class));
+    verify(reportRepository, never()).flush();
+    verify(submissionAccess, never()).markInReview(any());
   }
 
   // 아래는 여러 테스트에서 공통으로 사용하는 보조 메서드다.
