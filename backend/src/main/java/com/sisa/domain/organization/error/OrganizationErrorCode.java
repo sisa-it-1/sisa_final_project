@@ -15,7 +15,10 @@ public enum OrganizationErrorCode implements ErrorCode {
       HttpStatus.FORBIDDEN, "ORG_MEMBERSHIP_REQUIRED", "An active membership is required."),
 
   FORBIDDEN(
-      HttpStatus.FORBIDDEN, "ORG_FORBIDDEN", "You do not have permission to perform this action.");
+      HttpStatus.FORBIDDEN, "ORG_FORBIDDEN", "You do not have permission to perform this action."),
+
+  BRANCH_CONFLICT(
+      HttpStatus.CONFLICT, "ORG_BRANCH_CONFLICT", "A branch with the same name already exists.");
 
   private final HttpStatus status;
   private final String code;
