@@ -1,5 +1,6 @@
 import {
   Building2,
+  ClipboardList,
   Mail,
   MessagesSquare,
   Settings,
@@ -11,6 +12,7 @@ import { createBrowserRouter } from "react-router"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
 import AccountPage from "@/pages/AccountPage"
+import ReportPage from "@/pages/ReportPage"
 import BoardListPage from "@/pages/community/BoardListPage"
 import PostCreatePage from "@/pages/community/PostCreatePage"
 import PostDetailPage from "@/pages/community/PostDetailPage"
@@ -43,6 +45,7 @@ const navigation = [
     icon: UserRound,
     end: true,
   },
+  { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
   ...(import.meta.env.DEV
     ? [
         {
@@ -108,6 +111,7 @@ export const router = createBrowserRouter([
         element: <AppLayout navigation={navigation} homeTo="/app" />,
         children: [
           { path: "app", Component: AccountPage },
+          { path: "app/reports", Component: ReportPage },
           ...(import.meta.env.DEV
             ? [
                 { path: "community", Component: BoardListPage },

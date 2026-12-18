@@ -134,189 +134,212 @@
     "continue": "이메일 인증으로 이동"
   },
   "organization": {
-  "mutationUnconfirmed": "처리 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 확인해 주세요.",
-  "pagination": {"previous": "이전", "next": "다음", "position": "{{page}} / {{total}} 페이지"},
-  "branches": {
-  "conflict": "같은 회사에 이름이 같은 매장이 있습니다.",
-    "title": "매장 목록",
-    "description": "소속된 매장을 확인할 수 있습니다.",
-    "mockNotice": "개발용 가상 데이터",
-    "addressNotSet": "주소 미등록",
-    "status": {
-      "ACTIVE": "활성",
-      "INACTIVE": "비활성"
+    "mutationUnconfirmed": "처리 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 확인해 주세요.",
+    "pagination": {
+      "previous": "이전",
+      "next": "다음",
+      "position": "{{page}} / {{total}} 페이지"
     },
-    "form": {
-      "name": "매장명",
-      "namePlaceholder": "예: 신주쿠점",
-      "address": "주소",
-      "addressPlaceholder": "예: 도쿄도 신주쿠구",
-      "cancel": "취소",
-      "create": "등록하기",
-      "update": "저장하기",
-      "submitting": "저장 중…"
+    "branches": {
+      "conflict": "같은 회사에 이름이 같은 매장이 있습니다.",
+      "title": "매장 목록",
+      "description": "소속된 매장을 확인할 수 있습니다.",
+      "mockNotice": "개발용 가상 데이터",
+      "addressNotSet": "주소 미등록",
+      "status": {
+        "ACTIVE": "활성",
+        "INACTIVE": "비활성"
+      },
+      "form": {
+        "name": "매장명",
+        "namePlaceholder": "예: 신주쿠점",
+        "address": "주소",
+        "addressPlaceholder": "예: 도쿄도 신주쿠구",
+        "cancel": "취소",
+        "create": "등록하기",
+        "update": "저장하기",
+        "submitting": "저장 중…"
+      },
+      "create": {
+        "title": "매장 등록"
+      },
+      "edit": {
+        "title": "매장 수정"
+      }
     },
-    "create": {
-      "title": "매장 등록"
+    "members": {
+      "title": "직원 목록",
+      "description": "직원의 소속과 권한을 확인할 수 있습니다.",
+      "mockNotice": "개발용 가상 데이터",
+      "affiliatedBranches": "소속 매장",
+      "noBranches": "개별 매장 소속 없음",
+      "unknownBranch": "매장 정보 없음",
+      "tenantRole": {
+        "HQ_ADMIN": "본사 관리자",
+        "MEMBER": "일반 직원"
+      },
+      "branchRole": {
+        "MANAGER": "점장",
+        "STAFF": "직원"
+      },
+      "status": {
+        "ACTIVE": "활성",
+        "INACTIVE": "비활성"
+      },
+      "filter": {
+        "branch": "매장",
+        "allBranches": "전체 매장"
+      },
+      "edit": {
+        "title": "소속 및 권한 수정",
+        "tenantTitle": "회사 소속",
+        "branchTitle": "매장 소속",
+        "role": "권한",
+        "status": "소속 상태",
+        "save": "저장하기",
+        "saving": "저장 중…",
+        "errors": {
+          "conflict": "현재 소속 상태에서는 이 변경을 저장할 수 없습니다.",
+          "lastActiveHqAdmin": "마지막 활성 본사 관리자의 권한이나 소속 상태는 변경할 수 없습니다.",
+          "membershipInactive": "회사 소속이 비활성 상태이므로 매장 소속을 변경할 수 없습니다.",
+          "branchNotFound": "활성 매장을 찾을 수 없습니다."
+        },
+        "saved": "소속 및 권한을 저장했습니다.",
+        "selectBranch": "매장을 선택해 주세요",
+        "newAssignment": "저장하면 해당 매장 소속이 추가됩니다."
+      }
     },
-    "edit": {
-      "title": "매장 수정"
+    "invitations": {
+      "issuedLink": "초대 링크 (이 화면에서 복사해 주세요)",
+      "title": "초대 관리",
+      "description": "직원의 초대 현황을 확인할 수 있습니다.",
+      "mockNotice": "개발용 가상 데이터",
+      "expiresAt": "유효기간(UTC)",
+      "noBranch": "매장 지정 없음",
+      "status": {
+        "PENDING": "초대 중",
+        "ACCEPTED": "수락 완료",
+        "REVOKED": "취소 완료",
+        "EXPIRED": "기간 만료"
+      },
+      "filter": {
+        "status": "초대 상태",
+        "allStatuses": "전체 상태",
+        "branch": "매장",
+        "allBranches": "전체 매장"
+      },
+      "form": {
+        "title": "직원 초대",
+        "email": "이메일",
+        "emailPlaceholder": "staff@example.com",
+        "tenantRole": "회사 권한",
+        "branch": "매장",
+        "branchPlaceholder": "매장을 선택해 주세요",
+        "branchRole": "매장 권한",
+        "branchRolePlaceholder": "권한을 선택해 주세요",
+        "submit": "초대 발급",
+        "submitting": "발급 중...",
+        "cancel": "취소",
+        "ttlNotice": "초대 링크의 유효기간은 24시간입니다.",
+        "failed": "초대 발급에 실패했습니다.",
+        "errors": {
+          "duplicate": "해당 이메일에 이미 유효한 초대가 존재합니다.",
+          "branchNotFound": "선택한 매장을 이용할 수 없습니다."
+        }
+      },
+      "revoke": {
+        "button": "초대 취소",
+        "title": "초대를 취소하시겠습니까?",
+        "description": "초대를 취소하면 기존 초대 링크를 사용할 수 없습니다.",
+        "confirm": "초대 취소",
+        "cancel": "돌아가기",
+        "success": "초대가 취소되었습니다.",
+        "failed": "초대 취소에 실패했습니다."
+      },
+      "accept": {
+        "signIn": "초대를 수락하려면 초대받은 이메일로 로그인해 주세요.",
+        "title": "초대 수락",
+        "description": "회사에서 보낸 초대를 수락합니다.",
+        "notice": "초대를 수락하면 회사 소속이 추가됩니다.",
+        "button": "초대 수락하기",
+        "accepting": "수락 중...",
+        "successTitle": "초대를 수락했습니다",
+        "successDescription": "회사 선택 화면에서 소속된 회사를 확인할 수 있습니다.",
+        "selectTenant": "회사 선택으로 이동",
+        "tokenMissing": "초대 링크를 찾을 수 없습니다. 초대 링크를 다시 열어 주세요.",
+        "errors": {
+          "invalid": "유효하지 않거나 만료되었거나 이미 사용된 초대입니다.",
+          "forbidden": "해당 초대를 수락할 수 없습니다.",
+          "conflict": "현재 소속 정보와 초대 내용이 충돌합니다.",
+          "unconfirmed": "초대 수락 결과를 확인할 수 없습니다. 다시 수락하기 전에 회사 목록을 확인해 주세요."
+        }
+      }
+    },
+    "tenants": {
+      "title": "회사 선택",
+      "description": "이용할 회사를 선택해 주세요.",
+      "membershipsDescription": "소속된 회사와 역할을 확인할 수 있습니다.",
+      "mockNotice": "개발용 가상 데이터",
+      "select": "이 회사 선택",
+      "selectCompany": "{{name}} 회사 선택",
+      "selectionBusy": "인증 처리가 끝난 뒤 다시 선택해 주세요.",
+      "selectionMembershipRequired": "이 회사를 선택하려면 유효한 소속이 필요합니다.",
+      "selected": "선택 완료",
+      "selectedMessage": "{{name}} 회사를 선택했습니다.",
+      "emptyTitle": "소속된 회사가 없습니다",
+      "emptyDescription": "회사 초대를 수락하거나 새로운 회사를 등록해 주세요.",
+      "form": {
+        "name": "회사명",
+        "namePlaceholder": "주식회사 ○○",
+        "nameHelp": "100자 이내로 입력해 주세요.",
+        "createSubmit": "회사 등록",
+        "editSubmit": "변경 저장",
+        "submitting": "처리 중...",
+        "cancel": "돌아가기",
+        "failed": "처리에 실패했습니다.",
+        "errors": {
+          "forbidden": "해당 작업을 수행할 권한이 없습니다.",
+          "notFound": "회사를 찾을 수 없습니다."
+        }
+      },
+      "create": {
+        "title": "회사 등록",
+        "description": "회사를 등록하면 본사 관리자 권한으로 소속됩니다.",
+        "button": "새로운 회사 등록",
+        "forbidden": "이미 소속된 회사가 있어 새로운 회사를 등록할 수 없습니다.",
+        "unconfirmed": "회사 등록 결과를 확인할 수 없습니다. 다시 등록하기 전에 회사 목록을 확인해 주세요.",
+        "backToList": "회사 선택으로 돌아가기"
+      },
+      "settings": {
+        "title": "회사 정보",
+        "description": "현재 선택한 회사 정보를 확인하고 수정할 수 있습니다.",
+        "status": "상태",
+        "active": "활성",
+        "role": "회사 권한",
+        "readOnly": "회사 정보를 변경할 권한이 없습니다.",
+        "success": "회사 정보가 수정되었습니다.",
+        "noTenant": "선택된 회사가 없습니다.",
+        "selectTenant": "회사 선택하기"
+      }
     }
   },
-  "members": {
-  "title": "직원 목록",
-  "description": "직원의 소속과 권한을 확인할 수 있습니다.",
-  "mockNotice": "개발용 가상 데이터",
-  "affiliatedBranches": "소속 매장",
-  "noBranches": "개별 매장 소속 없음",
-  "unknownBranch": "매장 정보 없음",
-  "tenantRole": {
-    "HQ_ADMIN": "본사 관리자",
-    "MEMBER": "일반 직원"
-  },
-  "branchRole": {
-    "MANAGER": "점장",
-    "STAFF": "직원"
-  },
-  "status": {
-    "ACTIVE": "활성",
-    "INACTIVE": "비활성"
-  },
-  "filter": {
-  "branch": "매장",
-  "allBranches": "전체 매장"
-},
-"edit": {
-  "title": "소속 및 권한 수정",
-  "tenantTitle": "회사 소속",
-  "branchTitle": "매장 소속",
-  "role": "권한",
-  "status": "소속 상태",
-  "save": "저장하기",
-  "saving": "저장 중…",
-  "errors": {
-    "conflict": "현재 소속 상태에서는 이 변경을 저장할 수 없습니다.",
-      "lastActiveHqAdmin": "마지막 활성 본사 관리자의 권한이나 소속 상태는 변경할 수 없습니다.",
-    "membershipInactive": "회사 소속이 비활성 상태이므로 매장 소속을 변경할 수 없습니다.",
-    "branchNotFound": "활성 매장을 찾을 수 없습니다."
-  },
-  "saved": "소속 및 권한을 저장했습니다.",
-"selectBranch": "매장을 선택해 주세요",
-"newAssignment": "저장하면 해당 매장 소속이 추가됩니다."
-}
-},
-"invitations": {
-  "issuedLink": "초대 링크 (이 화면에서 복사해 주세요)",
-  "title": "초대 관리",
-  "description": "직원의 초대 현황을 확인할 수 있습니다.",
-  "mockNotice": "개발용 가상 데이터",
-  "expiresAt": "유효기간(UTC)",
-  "noBranch": "매장 지정 없음",
-  "status": {
-    "PENDING": "초대 중",
-    "ACCEPTED": "수락 완료",
-    "REVOKED": "취소 완료",
-    "EXPIRED": "기간 만료"
-  },
-  "filter": {
-    "status": "초대 상태",
-    "allStatuses": "전체 상태",
-    "branch": "매장",
-    "allBranches": "전체 매장"
-  },
-  "form": {
-  "title": "직원 초대",
-  "email": "이메일",
-  "emailPlaceholder": "staff@example.com",
-  "tenantRole": "회사 권한",
-  "branch": "매장",
-  "branchPlaceholder": "매장을 선택해 주세요",
-  "branchRole": "매장 권한",
-  "branchRolePlaceholder": "권한을 선택해 주세요",
-  "submit": "초대 발급",
-  "submitting": "발급 중...",
-  "cancel": "취소",
-  "ttlNotice": "초대 링크의 유효기간은 24시간입니다.",
-  "failed": "초대 발급에 실패했습니다.",
-  "errors": {
-  "duplicate": "해당 이메일에 이미 유효한 초대가 존재합니다.",
-  "branchNotFound": "선택한 매장을 이용할 수 없습니다."
-}
-},
-"revoke": {
-  "button": "초대 취소",
-  "title": "초대를 취소하시겠습니까?",
-  "description": "초대를 취소하면 기존 초대 링크를 사용할 수 없습니다.",
-  "confirm": "초대 취소",
-  "cancel": "돌아가기",
-  "success": "초대가 취소되었습니다.",
-  "failed": "초대 취소에 실패했습니다."
-},
-"accept": {
-  "signIn": "초대를 수락하려면 초대받은 이메일로 로그인해 주세요.",
-  "title": "초대 수락",
-  "description": "회사에서 보낸 초대를 수락합니다.",
-  "notice": "초대를 수락하면 회사 소속이 추가됩니다.",
-  "button": "초대 수락하기",
-  "accepting": "수락 중...",
-  "successTitle": "초대를 수락했습니다",
-  "successDescription": "회사 선택 화면에서 소속된 회사를 확인할 수 있습니다.",
-  "selectTenant": "회사 선택으로 이동",
-  "tokenMissing": "초대 링크를 찾을 수 없습니다. 초대 링크를 다시 열어 주세요.",
-  "errors": {
-    "invalid": "유효하지 않거나 만료되었거나 이미 사용된 초대입니다.",
-    "forbidden": "해당 초대를 수락할 수 없습니다.",
-    "conflict": "현재 소속 정보와 초대 내용이 충돌합니다.",
-    "unconfirmed": "초대 수락 결과를 확인할 수 없습니다. 다시 수락하기 전에 회사 목록을 확인해 주세요."
+  "reports": {
+    "title": "업무 보고",
+    "assignmentId": "업무 배정 ID",
+    "version": "업무 배정 버전",
+    "memo": "업무 수행 내용",
+    "photos": "첨부 사진",
+    "delete": "삭제",
+    "submit": "보고서 제출",
+    "success": "보고서가 제출되었습니다.",
+    "invalidPhoto": "5MB 이하의 JPG 또는 PNG 사진을 최대 3장까지 첨부할 수 있습니다.",
+    "unknown": "요청 결과를 확인할 수 없습니다. 다시 요청하기 전에 처리 상태를 확인해 주세요.",
+    "reviewQueue": "승인 대기 목록",
+    "branchId": "지점 ID (선택)",
+    "approve": "승인",
+    "reject": "반려",
+    "approveConfirm": "이 보고서를 승인하시겠습니까?",
+    "rejectConfirm": "이 보고서를 반려하시겠습니까?",
+    "reviewSuccess": "보고서 검토가 완료되었습니다."
   }
-}
-},
-"tenants": {
-  "title": "회사 선택",
-  "description": "이용할 회사를 선택해 주세요.",
-  "membershipsDescription": "소속된 회사와 역할을 확인할 수 있습니다.",
-  "mockNotice": "개발용 가상 데이터",
-  "select": "이 회사 선택",
-  "selectCompany": "{{name}} 회사 선택",
-  "selectionBusy": "인증 처리가 끝난 뒤 다시 선택해 주세요.",
-  "selectionMembershipRequired": "이 회사를 선택하려면 유효한 소속이 필요합니다.",
-  "selected": "선택 완료",
-  "selectedMessage": "{{name}} 회사를 선택했습니다.",
-  "emptyTitle": "소속된 회사가 없습니다",
-  "emptyDescription": "회사 초대를 수락하거나 새로운 회사를 등록해 주세요.",
-  "form": {
-    "name": "회사명",
-    "namePlaceholder": "주식회사 ○○",
-    "nameHelp": "100자 이내로 입력해 주세요.",
-    "createSubmit": "회사 등록",
-    "editSubmit": "변경 저장",
-    "submitting": "처리 중...",
-    "cancel": "돌아가기",
-    "failed": "처리에 실패했습니다.",
-    "errors": {
-      "forbidden": "해당 작업을 수행할 권한이 없습니다.",
-      "notFound": "회사를 찾을 수 없습니다."
-    }
-  },
-  "create": {
-    "title": "회사 등록",
-    "description": "회사를 등록하면 본사 관리자 권한으로 소속됩니다.",
-    "button": "새로운 회사 등록",
-    "forbidden": "이미 소속된 회사가 있어 새로운 회사를 등록할 수 없습니다.",
-    "unconfirmed": "회사 등록 결과를 확인할 수 없습니다. 다시 등록하기 전에 회사 목록을 확인해 주세요.",
-    "backToList": "회사 선택으로 돌아가기"
-  },
-  "settings": {
-    "title": "회사 정보",
-    "description": "현재 선택한 회사 정보를 확인하고 수정할 수 있습니다.",
-    "status": "상태",
-    "active": "활성",
-    "role": "회사 권한",
-    "readOnly": "회사 정보를 변경할 권한이 없습니다.",
-    "success": "회사 정보가 수정되었습니다.",
-    "noTenant": "선택된 회사가 없습니다.",
-    "selectTenant": "회사 선택하기"
-  }
-}
-}
 }
