@@ -134,7 +134,10 @@
     "continue": "メールアドレス認証へ進む"
   },
   "organization": {
+  "mutationUnconfirmed": "処理結果を確認できませんでした。再操作する前に一覧を確認してください。",
+  "pagination": {"previous": "前へ", "next": "次へ", "position": "{{page}} / {{total}} ページ"},
   "branches": {
+  "conflict": "同じ会社に同名の店舗があります。",
     "title": "店舗一覧",
     "description": "所属する店舗を確認できます。",
     "mockNotice": "開発用サンプルデータ",
@@ -192,7 +195,8 @@
   "save": "保存する",
   "saving": "保存中…",
   "errors": {
-    "lastActiveHqAdmin": "最後の有効な本部管理者の権限や所属状態は変更できません。",
+    "conflict": "現在の所属状況ではこの変更を保存できません。",
+      "lastActiveHqAdmin": "最後の有効な本部管理者の権限や所属状態は変更できません。",
     "membershipInactive": "会社所属が無効のため、店舗所属を変更できません。",
     "branchNotFound": "有効な店舗が見つかりません。"
   },
@@ -202,6 +206,7 @@
 }
 },
 "invitations": {
+  "issuedLink": "招待リンク（この画面でコピーしてください）",
   "title": "招待管理",
   "description": "スタッフへの招待状況を確認できます。",
   "mockNotice": "開発用サンプルデータ",
@@ -248,6 +253,7 @@
   "failed": "招待の取り消しに失敗しました。"
 },
 "accept": {
+  "signIn": "招待を承諾するには、招待されたメールアドレスでログインしてください。",
   "title": "招待を受ける",
   "description": "会社への招待を承諾します。",
   "notice": "招待を承諾すると、会社への所属が追加されます。",
@@ -271,6 +277,9 @@
   "membershipsDescription": "所属する会社と役割を確認できます。",
   "mockNotice": "開発用サンプルデータ",
   "select": "この会社を選択",
+  "selectCompany": "「{{name}}」を選択",
+  "selectionBusy": "認証処理の完了後に、もう一度選択してください。",
+  "selectionMembershipRequired": "この会社を選択するには有効な所属が必要です。",
   "selected": "選択済み",
   "selectedMessage": "「{{name}}」を選択しました。",
   "emptyTitle": "所属する会社がありません",

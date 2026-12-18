@@ -134,7 +134,10 @@
     "continue": "이메일 인증으로 이동"
   },
   "organization": {
+  "mutationUnconfirmed": "처리 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 확인해 주세요.",
+  "pagination": {"previous": "이전", "next": "다음", "position": "{{page}} / {{total}} 페이지"},
   "branches": {
+  "conflict": "같은 회사에 이름이 같은 매장이 있습니다.",
     "title": "매장 목록",
     "description": "소속된 매장을 확인할 수 있습니다.",
     "mockNotice": "개발용 가상 데이터",
@@ -192,7 +195,8 @@
   "save": "저장하기",
   "saving": "저장 중…",
   "errors": {
-    "lastActiveHqAdmin": "마지막 활성 본사 관리자의 권한이나 소속 상태는 변경할 수 없습니다.",
+    "conflict": "현재 소속 상태에서는 이 변경을 저장할 수 없습니다.",
+      "lastActiveHqAdmin": "마지막 활성 본사 관리자의 권한이나 소속 상태는 변경할 수 없습니다.",
     "membershipInactive": "회사 소속이 비활성 상태이므로 매장 소속을 변경할 수 없습니다.",
     "branchNotFound": "활성 매장을 찾을 수 없습니다."
   },
@@ -202,6 +206,7 @@
 }
 },
 "invitations": {
+  "issuedLink": "초대 링크 (이 화면에서 복사해 주세요)",
   "title": "초대 관리",
   "description": "직원의 초대 현황을 확인할 수 있습니다.",
   "mockNotice": "개발용 가상 데이터",
@@ -248,6 +253,7 @@
   "failed": "초대 취소에 실패했습니다."
 },
 "accept": {
+  "signIn": "초대를 수락하려면 초대받은 이메일로 로그인해 주세요.",
   "title": "초대 수락",
   "description": "회사에서 보낸 초대를 수락합니다.",
   "notice": "초대를 수락하면 회사 소속이 추가됩니다.",
@@ -271,6 +277,9 @@
   "membershipsDescription": "소속된 회사와 역할을 확인할 수 있습니다.",
   "mockNotice": "개발용 가상 데이터",
   "select": "이 회사 선택",
+  "selectCompany": "{{name}} 회사 선택",
+  "selectionBusy": "인증 처리가 끝난 뒤 다시 선택해 주세요.",
+  "selectionMembershipRequired": "이 회사를 선택하려면 유효한 소속이 필요합니다.",
   "selected": "선택 완료",
   "selectedMessage": "{{name}} 회사를 선택했습니다.",
   "emptyTitle": "소속된 회사가 없습니다",
