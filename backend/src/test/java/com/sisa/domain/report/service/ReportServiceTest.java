@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportSubmitRequest;
 import com.sisa.domain.report.dto.response.ReportSubmitResponse;
 import com.sisa.domain.report.entity.Report;
@@ -24,6 +25,8 @@ import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionContext;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionState;
+import com.sisa.domain.task.entity.TaskAssignment;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.Clock;
@@ -45,6 +48,7 @@ class ReportServiceTest {
   private static final Long TENANT_ID = 1L;
   private static final Long USER_ID = 10L;
   private static final Long ASSIGNMENT_ID = 301L;
+  private static final Long BRANCH_ID = 501L;
 
   // 테스트 실행 시간에 영향을 받지 않도록 시각을 고정한다.
   private static final Instant NOW = Instant.parse("2026-12-14T01:00:00Z");
@@ -55,6 +59,8 @@ class ReportServiceTest {
   private ReportAttachmentRepository attachmentRepository;
   private ReportSubmissionAccess submissionAccess;
   private ReportService reportService;
+  private TaskAssignmentRepository taskAssignmentRepository;
+  private NotificationCreationService notificationCreationService;
 
   /** 각 테스트 실행 전에 독립적인 테스트 객체를 생성한다. */
   @BeforeEach
@@ -63,13 +69,22 @@ class ReportServiceTest {
     reportRepository = mock(ReportRepository.class);
     attachmentRepository = mock(ReportAttachmentRepository.class);
     submissionAccess = mock(ReportSubmissionAccess.class);
+    taskAssignmentRepository = mock(TaskAssignmentRepository.class);
+    notificationCreationService = mock(NotificationCreationService.class);
+
+    TaskAssignment assignment = mock(TaskAssignment.class);
+    when(assignment.getBranchId()).thenReturn(BRANCH_ID);
+    when(taskAssignmentRepository.findByTenantIdAndId(TENANT_ID, ASSIGNMENT_ID))
+        .thenReturn(Optional.of(assignment));
 
     reportService =
         new ReportService(
             reportRepository,
             attachmentRepository,
             submissionAccess,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            taskAssignmentRepository,
+            notificationCreationService);
   }
 
   @Test
@@ -104,6 +119,8 @@ class ReportServiceTest {
     // 업무 배정 상태 변경이 호출되었는지 확인한다.
     verify(submissionAccess).markInReview(context);
     verify(reportRepository).flush();
+    verify(notificationCreationService)
+        .notifyReportSubmitted(TENANT_ID, BRANCH_ID, ASSIGNMENT_ID, 701L, USER_ID);
   }
 
   @Test
@@ -134,6 +151,8 @@ class ReportServiceTest {
     assertEquals(ReportStatus.REJECTED, previousReport.getStatus());
 
     verify(submissionAccess).markInReview(context);
+    verify(notificationCreationService)
+        .notifyReportSubmitted(TENANT_ID, BRANCH_ID, ASSIGNMENT_ID, 701L, USER_ID);
   }
 
   @Test
@@ -152,6 +171,7 @@ class ReportServiceTest {
     verifyNoInteractions(reportRepository, attachmentRepository);
 
     verify(submissionAccess, never()).markInReview(any());
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   @Test
@@ -167,6 +187,7 @@ class ReportServiceTest {
 
     // 입력값이 잘못되었으므로 DB 및 연동 기능을 호출하지 않는다.
     verifyNoInteractions(reportRepository, attachmentRepository, submissionAccess);
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   @Test
@@ -255,7 +276,13 @@ class ReportServiceTest {
     reportService.submit(ASSIGNMENT_ID, createRequest(List.of("802", "801"), 1L));
 
     // Mockito를 이용해 메서드 호출 순서를 검증한다.
-    InOrder order = inOrder(submissionAccess, reportRepository, attachmentRepository);
+    InOrder order =
+        inOrder(
+            submissionAccess,
+            reportRepository,
+            attachmentRepository,
+            taskAssignmentRepository,
+            notificationCreationService);
 
     order.verify(submissionAccess).lockForSubmission(ASSIGNMENT_ID);
 
@@ -272,6 +299,10 @@ class ReportServiceTest {
     order.verify(submissionAccess).markInReview(context);
 
     order.verify(reportRepository).flush();
+    order.verify(taskAssignmentRepository).findByTenantIdAndId(TENANT_ID, ASSIGNMENT_ID);
+    order
+        .verify(notificationCreationService)
+        .notifyReportSubmitted(TENANT_ID, BRANCH_ID, ASSIGNMENT_ID, 701L, USER_ID);
   }
 
   @Test
@@ -375,6 +406,7 @@ class ReportServiceTest {
     verify(reportRepository, never()).saveAndFlush(any(Report.class));
     verify(reportRepository, never()).flush();
     verify(submissionAccess, never()).markInReview(any());
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   @Test
@@ -415,6 +447,7 @@ class ReportServiceTest {
     verify(reportRepository).saveAndFlush(any(Report.class));
     verify(submissionAccess).markInReview(context);
     verify(reportRepository, never()).flush();
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   @Test
@@ -430,6 +463,7 @@ class ReportServiceTest {
 
     verifyNoInteractions(reportRepository, attachmentRepository);
     verify(submissionAccess, never()).markInReview(any());
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   private void assertInvalidContext(SubmissionContext context, ReportErrorCode expected) {
@@ -443,6 +477,7 @@ class ReportServiceTest {
     assertEquals(expected, exception.getErrorCode());
     verifyNoInteractions(reportRepository, attachmentRepository);
     verify(submissionAccess, never()).markInReview(any());
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   private void assertInvalidAttachment(ReportAttachment attachment, ReportErrorCode expected) {
@@ -459,6 +494,7 @@ class ReportServiceTest {
     verify(reportRepository, never()).saveAndFlush(any(Report.class));
     verify(reportRepository, never()).flush();
     verify(submissionAccess, never()).markInReview(any());
+    verifyNoInteractions(taskAssignmentRepository, notificationCreationService);
   }
 
   // 아래는 여러 테스트에서 공통으로 사용하는 보조 메서드다.
