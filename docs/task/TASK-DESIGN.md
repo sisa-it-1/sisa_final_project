@@ -144,6 +144,12 @@ public interface AssignmentMutationAccess {
         Long assignmentId);
 }
 
+public interface AssignmentAttachmentCleanupAccess {
+    void lockForAttachmentCleanup(
+        Long tenantId,
+        Long assignmentId);
+}
+
 public interface AssignmentTransitions {
     void transition(
         AssignmentActor actor,
@@ -178,6 +184,7 @@ public record AssignmentView(
 | AssignmentAccess | 割当の参照・閲覧権限確認 | REQUIRED / readOnly |
 | AssignmentMutationAccess | Task・Assignmentの書込みロック取得と閲覧権限確認 | MANDATORY |
 | AssignmentTransitions | 操作別権限・version・状態の最終検証と状態遷移 | REQUIRED |
+| AssignmentAttachmentCleanupAccess | 内部添付ファイル整理処理用のロック取得 | MANDATORY |
 
 - `requireAccessible`は書込みロックを取得しない。
 - `requireForMutation`は既存の書込み可能なトランザクションを必須とする。
@@ -381,6 +388,42 @@ Commit 3の全Backend回帰検証結果：
 同時実行テストは検証した競合パターンにおける
 整合性を確認するものであり、すべての実行順序に対する
 デッドロック不在やDB内部の正確な待機位置を証明するものではない。
+
+### 8.7 報告ドメインとの統合検証および添付ファイル整理
+
+PR #148マージ後の統合作業で、
+AssignmentAttachmentCleanupAccessを追加した。
+
+このインターフェースは信頼された内部処理専用である。
+一般利用者の認可を代替せず、公開HTTP APIは提供しない。
+
+- tenantIdとassignmentIdは正の値とする。
+- 既存の書込み可能なSpringトランザクションを必須とする。
+- テナント条件付き検索により親Task IDを取得する。
+- Task、TaskAssignmentの順に書込みロックを取得する。
+- ロック取得後に対象テナントおよび親子関係を再確認する。
+- Assignmentの状態とversionを変更しない。
+- ロックは呼出元トランザクションの終了まで保持する。
+
+ReportAttachmentCleanupAccessAdapterから利用する。
+添付メタデータの削除、期限の再確認、物理ファイルの削除は
+Reportドメインの責務である。
+
+ReportのDBコミットが確認された後に物理ファイルを削除する。
+自動整理はデフォルトの設定およびDocker Composeでは無効とする。
+
+Task 157件、Report 344件の合計501件が成功した。
+AssignmentTransitionServiceIntegrationTestは35件、
+ReportWorkflowApiIntegrationTestは17件が成功した。
+
+報告提出・承認・差戻しの原子性および検証した並行処理の
+整合性を確認した。ただし、すべての実行順序に対する
+デッドロック不在を保証するものではない。
+
+物理ファイル削除の永続的な再試行、孤立ファイルの照合、
+複数インスタンス運用および通知連携は残課題とする。
+
+詳細は[報告API設計](../report/api-design.md)を参照する。
 
 ## 9. 今後の協議事項
 
