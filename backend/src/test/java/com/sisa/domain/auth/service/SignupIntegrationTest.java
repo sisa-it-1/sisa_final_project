@@ -19,7 +19,7 @@ import com.sisa.domain.auth.ratelimit.RateLimitIdentifierHasher;
 import com.sisa.domain.auth.ratelimit.RateLimitScope;
 import com.sisa.domain.auth.repository.LocalCredentialRepository;
 import com.sisa.domain.auth.token.RefreshTokenHasher;
-import com.sisa.domain.auth.token.VerifiedRefreshToken;
+import com.sisa.domain.auth.token.VerifiedRefreshTokenV3;
 import com.sisa.domain.auth.verification.VerificationCodeHasher;
 import com.sisa.domain.user.entity.User;
 import com.sisa.domain.user.entity.UserStatus;
@@ -115,9 +115,9 @@ class SignupIntegrationTest {
 
   private static final String RATE_LIMIT_KEY_PREFIX = "auth:rate-limit:";
 
-  private static final String REFRESH_TOKEN_KEY_PREFIX = "auth:refresh-token:v2:";
+  private static final String REFRESH_TOKEN_KEY_PREFIX = "auth:refresh-token:v3:";
 
-  private static final String REFRESH_FAMILY_KEY_PREFIX = "auth:refresh-family:v2:";
+  private static final String REFRESH_FAMILY_KEY_PREFIX = "auth:refresh-family:v3:";
 
   private final String email = "signup-integration-" + UUID.randomUUID() + "@example.com";
 
@@ -662,7 +662,7 @@ class SignupIntegrationTest {
 
     VerifiedAccessToken verifiedAccessToken = jwtTokenProvider.verifyAccessToken(accessToken);
 
-    VerifiedRefreshToken verifiedRefreshToken =
+    VerifiedRefreshTokenV3 verifiedRefreshToken =
         refreshTokenService.verifyRefreshToken(issuedRefreshToken);
 
     issuedRefreshFamilyId = verifiedRefreshToken.familyId();

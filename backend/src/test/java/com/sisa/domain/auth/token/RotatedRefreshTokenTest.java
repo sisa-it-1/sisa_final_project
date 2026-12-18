@@ -3,6 +3,7 @@ package com.sisa.domain.auth.token;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sisa.global.security.TenantContext;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -29,11 +30,13 @@ class RotatedRefreshTokenTest {
   @DisplayName("有効な会員IDと新しいRefresh Tokenを保持する")
   void retainsRotationInformation(long userId) {
 
-    RotatedRefreshToken rotated = new RotatedRefreshToken(userId, issued);
+    RotatedRefreshToken rotated = new RotatedRefreshToken(userId, issued, TenantContext.account());
 
     assertThat(rotated.userId()).isEqualTo(userId);
 
     assertThat(rotated.refreshToken()).isSameAs(issued);
+
+    assertThat(rotated.tenantContext()).isEqualTo(TenantContext.account());
 
     assertThat(rotated.refreshToken().tokenValue()).isEqualTo(TOKEN_VALUE);
 
@@ -51,7 +54,7 @@ class RotatedRefreshTokenTest {
   @DisplayName("正の整数ではない会員IDを拒否する")
   void rejectsInvalidUserId(long userId) {
 
-    assertThatThrownBy(() -> new RotatedRefreshToken(userId, issued))
+    assertThatThrownBy(() -> new RotatedRefreshToken(userId, issued, TenantContext.account()))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("User ID must be a positive integer.");
   }
@@ -60,7 +63,7 @@ class RotatedRefreshTokenTest {
   @DisplayName("nullのRefresh Token情報を拒否する")
   void rejectsNullRefreshToken() {
 
-    assertThatThrownBy(() -> new RotatedRefreshToken(1L, null))
+    assertThatThrownBy(() -> new RotatedRefreshToken(1L, null, TenantContext.account()))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("Refresh token must not be null.");
   }
@@ -71,7 +74,7 @@ class RotatedRefreshTokenTest {
 
     long userId = 123456789L;
 
-    RotatedRefreshToken rotated = new RotatedRefreshToken(userId, issued);
+    RotatedRefreshToken rotated = new RotatedRefreshToken(userId, issued, TenantContext.account());
 
     assertThat(rotated.toString())
         .isEqualTo("RotatedRefreshToken[REDACTED]")
@@ -81,5 +84,14 @@ class RotatedRefreshTokenTest {
             FAMILY_ID.toString(),
             ISSUED_AT.toString(),
             EXPIRES_AT.toString());
+  }
+
+  @Test
+  @DisplayName("認証コンテキストがnullの場合は拒否する")
+  void rejectsNullTenantContext() {
+
+    assertThatThrownBy(() -> new RotatedRefreshToken(1L, issued, null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("Tenant context must not be null.");
   }
 }

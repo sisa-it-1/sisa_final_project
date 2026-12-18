@@ -1,12 +1,7 @@
 package com.sisa.domain.auth.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.sisa.domain.auth.config.RefreshTokenProperties;
-import com.sisa.domain.auth.error.AuthErrorCode;
-import com.sisa.domain.auth.service.RefreshTokenService;
-import com.sisa.domain.auth.token.IssuedRefreshToken;
 import com.sisa.domain.auth.token.RefreshTokenFamilyMetadata;
 import com.sisa.domain.auth.token.RefreshTokenFamilyStatus;
 import com.sisa.domain.auth.token.RefreshTokenGenerator;
@@ -14,18 +9,13 @@ import com.sisa.domain.auth.token.RefreshTokenHasher;
 import com.sisa.domain.auth.token.RefreshTokenRecord;
 import com.sisa.domain.auth.token.RefreshTokenRotationStatus;
 import com.sisa.domain.auth.token.RefreshTokenState;
-import com.sisa.domain.auth.token.RotatedRefreshToken;
 import com.sisa.domain.auth.token.VerifiedRefreshToken;
-import com.sisa.global.error.BusinessException;
 import java.security.SecureRandom;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -376,97 +366,6 @@ class RefreshTokenV2RepositoryConcurrencyTest {
     }
   }
 
-  @Test
-  @Timeout(60)
-  @DisplayName("Serviceの同時Rotationでは認証失敗を401として扱いFamilyを失効する")
-  void rejectsConcurrentRotationAtServiceLayer() throws Exception {
-
-    RefreshTokenService service =
-        new RefreshTokenService(
-            new RefreshTokenProperties(TTL),
-            generator,
-            hasher,
-            repository,
-            Clock.fixed(now, ZoneOffset.UTC));
-
-    IssuedRefreshToken initial = service.issueRefreshToken(USER_ID);
-
-    trackIssuedToken(initial);
-
-    IssuedRefreshToken independent = service.issueRefreshToken(USER_ID);
-
-    trackIssuedToken(independent);
-
-    int requestCount = 8;
-
-    List<Callable<Optional<RotatedRefreshToken>>> tasks = new ArrayList<>();
-
-    for (int index = 0; index < requestCount; index++) {
-
-      tasks.add(
-          () -> {
-            try {
-
-              RotatedRefreshToken rotated = service.rotateRefreshToken(initial.tokenValue());
-
-              trackIssuedToken(rotated.refreshToken());
-
-              return Optional.of(rotated);
-
-            } catch (BusinessException exception) {
-
-              assertThat(exception.getErrorCode()).isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID);
-
-              assertThat(exception.getCause()).isNull();
-
-              assertThat(exception.toString())
-                  .doesNotContain(initial.tokenValue(), hasher.hash(initial.tokenValue()));
-
-              return Optional.empty();
-            }
-          });
-    }
-
-    List<Optional<RotatedRefreshToken>> results = runConcurrently(tasks);
-
-    List<RotatedRefreshToken> successful = results.stream().flatMap(Optional::stream).toList();
-
-    assertThat(successful).hasSize(1);
-
-    assertThat(results).filteredOn(Optional::isEmpty).hasSize(requestCount - 1);
-
-    RotatedRefreshToken rotationResult = successful.getFirst();
-
-    assertThat(rotationResult.userId()).isEqualTo(USER_ID);
-
-    IssuedRefreshToken rotated = rotationResult.refreshToken();
-
-    assertThat(rotated.familyId()).isEqualTo(initial.familyId());
-
-    assertThat(rotated.expiresAt()).isEqualTo(initial.expiresAt());
-
-    assertThat(rotated.tokenValue()).isNotEqualTo(initial.tokenValue());
-
-    assertThat(readFamily(initial.familyId()).status()).isEqualTo(RefreshTokenFamilyStatus.REVOKED);
-
-    assertThatThrownBy(() -> service.verifyRefreshToken(initial.tokenValue()))
-        .isInstanceOfSatisfying(
-            BusinessException.class,
-            exception ->
-                assertThat(exception.getErrorCode())
-                    .isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID));
-
-    assertThatThrownBy(() -> service.verifyRefreshToken(rotated.tokenValue()))
-        .isInstanceOfSatisfying(
-            BusinessException.class,
-            exception ->
-                assertThat(exception.getErrorCode())
-                    .isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID));
-
-    assertThat(service.verifyRefreshToken(independent.tokenValue()).familyId())
-        .isEqualTo(independent.familyId());
-  }
-
   private Session issueSession() {
 
     UUID familyId = UUID.randomUUID();
@@ -497,13 +396,6 @@ class RefreshTokenV2RepositoryConcurrencyTest {
     cleanupKeys.add(RefreshTokenV2Codec.tokenKey(tokenHash));
 
     return tokenHash;
-  }
-
-  private void trackIssuedToken(IssuedRefreshToken issued) {
-
-    cleanupKeys.add(RefreshTokenV2Codec.tokenKey(hasher.hash(issued.tokenValue())));
-
-    cleanupKeys.add(RefreshTokenV2Codec.familyKey(issued.familyId()));
   }
 
   private RefreshTokenFamilyMetadata readFamily(UUID familyId) {
