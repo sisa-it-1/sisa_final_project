@@ -140,6 +140,7 @@ class BranchServiceConcurrencyIntegrationTest {
   private void deleteFixture(Fixture fixture) {
     transactionTemplate.executeWithoutResult(
         status -> {
+          jdbcTemplate.update("DELETE FROM boards WHERE tenant_id = ?", fixture.tenantId());
           jdbcTemplate.update("DELETE FROM branches WHERE tenant_id = ?", fixture.tenantId());
 
           jdbcTemplate.update(
