@@ -15,6 +15,7 @@ const failure = (status = 401, code = invalid) => Response.json({ code, status }
 const ok = () => Response.json({ value: 1 })
 const rotated = (accessToken = "new.access.value", identity = user) => Response.json({
   accessToken, tokenType: "Bearer", expiresIn: 120, user: identity,
+  scope: "ACCOUNT", tenantId: null,
 })
 const bearer = request => request.headers.get("Authorization")
 
