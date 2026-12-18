@@ -1,5 +1,6 @@
 package com.sisa.domain.report.service;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportSubmitRequest;
 import com.sisa.domain.report.dto.response.ReportSubmitResponse;
 import com.sisa.domain.report.entity.Report;
@@ -9,6 +10,8 @@ import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionContext;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionState;
+import com.sisa.domain.task.entity.TaskAssignment;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.Clock;
@@ -30,6 +33,8 @@ public class ReportService {
   private final ReportAttachmentRepository reportAttachmentRepository;
   private final ReportSubmissionAccess submissionAccess;
   private final Clock clock;
+  private final TaskAssignmentRepository taskAssignmentRepository;
+  private final NotificationCreationService notificationCreationService;
 
   /** 업무 보고서를 제출하거나 재제출한다. */
   @Transactional
@@ -104,6 +109,15 @@ public class ReportService {
 
     // 변경사항을 DB에 반영하고 제약조건 오류를 확인한다.
     reportRepository.flush();
+
+    // 잠금이 유지된 업무 배정에서 대상 지점을 조회하고 제출 알림을 저장한다.
+    TaskAssignment assignment =
+        taskAssignmentRepository
+            .findByTenantIdAndId(tenantId, assignmentId)
+            .orElseThrow(() -> new BusinessException(ReportErrorCode.NOT_FOUND));
+
+    notificationCreationService.notifyReportSubmitted(
+        tenantId, assignment.getBranchId(), assignmentId, savedReport.getId(), userId);
 
     // 보고서 제출 결과를 반환한다.
     return ReportSubmitResponse.from(savedReport, "IN_REVIEW");
