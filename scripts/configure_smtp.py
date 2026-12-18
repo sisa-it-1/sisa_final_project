@@ -133,8 +133,11 @@ def read_settings(content):
     return settings
 
 
-def gmail_settings():
-    email = input("Gmail address: ").strip()
+def gmail_settings(email=None):
+    if email is None:
+        email = input("Gmail address: ")
+
+    email = email.strip()
 
     if not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9._+%-]*@gmail\.com",
@@ -142,6 +145,13 @@ def gmail_settings():
         re.IGNORECASE,
     ):
         raise ValueError("A valid Gmail address is required.")
+
+    answer = input(
+        "Apply gmail configuration? [y/N]: "
+    ).strip().lower()
+
+    if answer not in ("y", "yes"):
+        return None
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
@@ -270,7 +280,17 @@ def main():
         choices=("gmail", "mailpit", "status"),
     )
 
+    parser.add_argument(
+        "--email",
+        help="Gmail address (gmail mode only).",
+    )
+
     args = parser.parse_args()
+
+    if args.email is not None and args.mode != "gmail":
+        parser.error("--email requires gmail mode")
+
+    stage = "environment validation"
 
     try:
         original = read_env()
@@ -279,11 +299,19 @@ def main():
             show_status(original)
             return 0
 
+        stage = "SMTP input and credential validation"
+
         settings = (
-            gmail_settings()
+            gmail_settings(args.email)
             if args.mode == "gmail"
             else mailpit_settings()
         )
+
+        if settings is None:
+            print("Cancelled. No changes made.")
+            return 0
+
+        stage = "configuration preparation"
 
         updated = update_content(original, settings)
 
@@ -291,18 +319,26 @@ def main():
             print("SMTP configuration is already up to date.")
             return 0
 
-        answer = input(
-            f"Apply {args.mode} configuration? [y/N]: "
-        ).strip().lower()
+        if args.mode == "mailpit":
+            stage = "configuration confirmation"
 
-        if answer != "y":
-            print("Cancelled. No changes made.")
-            return 0
+            answer = input(
+                "Apply mailpit configuration? [y/N]: "
+            ).strip().lower()
+
+            if answer not in ("y", "yes"):
+                print("Cancelled. No changes made.")
+                return 0
+
+        stage = "environment revalidation"
 
         if read_env() != original:
             raise ValueError(".env changed during configuration.")
 
+        stage = "secure backup"
         backup = secure_backup(original)
+
+        stage = "atomic environment update"
         atomic_write(updated)
 
         print(f"BACKUP: {backup.name}")
@@ -321,7 +357,7 @@ def main():
         EOFError,
         getpass.GetPassWarning,
     ):
-        print("ERROR: SMTP configuration could not be completed.")
+        print(f"ERROR: SMTP configuration failed during {stage}.")
         return 1
 
     except KeyboardInterrupt:

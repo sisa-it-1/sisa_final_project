@@ -54,20 +54,34 @@ def git(root, *args):
     )
 
 
-def run_cli(mode, answers=(), password=FAKE_PASSWORD):
+def run_cli(
+    mode,
+    answers=(),
+    password=FAKE_PASSWORD,
+    extra_args=(),
+    expected_password_calls=None,
+):
     output = io.StringIO()
 
     with (
         patch.object(
-            sys, "argv", ["configure_smtp.py", mode]
+            sys, "argv",
+            ["configure_smtp.py", mode, *extra_args]
         ),
         patch("builtins.input", side_effect=list(answers)),
         patch.object(
             module.getpass, "getpass", return_value=password
-        ),
+        ) as password_prompt,
         contextlib.redirect_stdout(output),
     ):
         result = module.main()
+
+        if expected_password_calls is not None:
+            check(
+                "PASSWORD PROMPT CALL COUNT",
+                password_prompt.call_count
+                == expected_password_calls,
+            )
 
     return result, output.getvalue()
 
@@ -206,7 +220,7 @@ with tempfile.TemporaryDirectory(
     check("CANCEL PRESERVES ENV", env.read_bytes() == before)
 
     result, output = run_cli(
-        "gmail", [FAKE_EMAIL], password="invalid"
+        "gmail", [FAKE_EMAIL, "y"], password="invalid"
     )
 
     check("INVALID PASSWORD REJECTED", result != 0)
@@ -218,6 +232,93 @@ with tempfile.TemporaryDirectory(
 
     check("INVALID EMAIL REJECTED", result != 0)
     check("INVALID EMAIL PRESERVES ENV", env.read_bytes() == before)
+
+
+    print("\n===== CLI INPUT HARDENING =====")
+
+    before = env.read_bytes()
+    backup_count = len(list(root.glob(".env.smtp-backup.*")))
+
+    result, output = run_cli(
+        "gmail",
+        ["n"],
+        extra_args=["--email", FAKE_EMAIL],
+        expected_password_calls=0,
+    )
+
+    check("GMAIL CANCEL COMMAND", result == 0)
+    check("GMAIL CANCEL PRESERVES ENV", env.read_bytes() == before)
+    check(
+        "GMAIL CANCEL CREATES NO BACKUP",
+        len(list(root.glob(".env.smtp-backup.*"))) == backup_count,
+    )
+
+    result, output = run_cli(
+        "gmail",
+        extra_args=["--email", "invalid-email"],
+        expected_password_calls=0,
+    )
+
+    check("INVALID CLI EMAIL REJECTED", result != 0)
+    check("INVALID CLI EMAIL PRESERVES ENV", env.read_bytes() == before)
+    check(
+        "SAFE ERROR STAGE DISPLAYED",
+        "SMTP input and credential validation" in output,
+    )
+
+    invalid_password = "invalid-secret"
+
+    result, output = run_cli(
+        "gmail",
+        ["yes"],
+        password=invalid_password,
+        extra_args=["--email", FAKE_EMAIL],
+        expected_password_calls=1,
+    )
+
+    check("INVALID CLI PASSWORD REJECTED", result != 0)
+    check("INVALID CLI PASSWORD HIDDEN", invalid_password not in output)
+    check("INVALID CLI PASSWORD PRESERVES ENV", env.read_bytes() == before)
+    check(
+        "FAILED INPUT CREATES NO BACKUP",
+        len(list(root.glob(".env.smtp-backup.*"))) == backup_count,
+    )
+
+    alternate_email = "smtp-alternate@gmail.com"
+
+    result, output = run_cli(
+        "gmail",
+        ["yes"],
+        extra_args=["--email", alternate_email],
+        expected_password_calls=1,
+    )
+
+    check("CLI EMAIL COMMAND", result == 0)
+
+    cli_settings = module.read_settings(
+        env.read_bytes().decode("utf-8")
+    )
+
+    check("CLI EMAIL APPLIED", cli_settings["SMTP_USERNAME"] == alternate_email)
+    check("CLI MAIL FROM APPLIED", cli_settings["MAIL_FROM"] == alternate_email)
+    check("YES CONFIRMATION ACCEPTED", cli_settings["SMTP_SSL"] == "true")
+    check("CLI PASSWORD HIDDEN", FAKE_PASSWORD not in output)
+
+    before = env.read_bytes()
+
+    for mode in ("mailpit", "status"):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                run_cli(
+                    mode,
+                    extra_args=["--email", FAKE_EMAIL],
+                )
+            except SystemExit as exc:
+                check(f"EMAIL OPTION REJECTED FOR {mode}", exc.code == 2)
+            else:
+                raise AssertionError("Invalid CLI option accepted")
+
+    check("INVALID CLI OPTIONS PRESERVE ENV", env.read_bytes() == before)
 
     print("\n===== MAILPIT RESTORE =====")
 
