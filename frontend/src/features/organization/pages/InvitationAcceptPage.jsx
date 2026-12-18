@@ -6,7 +6,9 @@ import { useTranslation } from "react-i18next"
 import { protectedApi } from "@/api/protectedApi"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { FieldError } from "@/components/common/FieldError"
+import { LoadingState } from "@/components/common/LoadingState"
 import { Button } from "@/components/ui/button"
+import { LoginForm } from "@/features/auth/components/LoginForm"
 import { useAuth } from "@/features/auth/hooks/useAuth"
 import { acceptInvitation, invitationAcceptanceErrorKey } from "../api/acceptInvitation"
 import { extractInvitationToken } from "../lib/invitationToken"
@@ -52,7 +54,8 @@ export default function InvitationAcceptPage() {
 
 function InvitationAcceptanceContent({ token }) {
   const { t } = useTranslation()
-  const { user } = useAuth()
+  const auth = useAuth()
+  const { user } = auth
   const queryClient = useQueryClient()
 
   const inFlight = useRef(null)
@@ -137,7 +140,20 @@ function InvitationAcceptanceContent({ token }) {
               </p>
             )}
 
-            {(status === "idle" || status === "submitting") && (
+            {token && !user && ["initializing", "refreshing", "loggingOut"].includes(auth.status) &&
+              <LoadingState />}
+
+            {token && !user && auth.status === "unavailable" &&
+              <FieldError message={t(auth.notice ?? "auth.unavailable")} />}
+
+            {token && !user && ["anonymous", "authenticating"].includes(auth.status) && (
+              <>
+                <p className="font-medium">{t("organization.invitations.accept.signIn")}</p>
+                <LoginForm />
+              </>
+            )}
+
+            {user && (status === "idle" || status === "submitting") && (
               <Button
                 type="button"
                 className="w-full"
@@ -152,11 +168,11 @@ function InvitationAcceptanceContent({ token }) {
               </Button>
             )}
 
-            <Button asChild variant="outline" className="w-full">
+            {user && <Button asChild variant="outline" className="w-full">
               <Link to="/tenants/select">
                 {t("organization.invitations.accept.selectTenant")}
               </Link>
-            </Button>
+            </Button>}
           </>
         )}
       </section>
