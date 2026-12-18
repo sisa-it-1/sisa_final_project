@@ -125,24 +125,137 @@ TASK-API-01〜09 は認証済みの `TENANT` スコープを要求する。処�
 
 ### 担当4（ムン・ジェヒョク）との連携
 
-以下のインターフェースを連携候補とする。
+以下はT07（PR #137）で実装・検証済みの公開連携契約である。
+報告ドメインはTaskドメインのRepositoryやEntityを直接変更せず、
+公開インターフェースを経由して連携する。
+
+### 公開インターフェース
 
 ```java
 public interface AssignmentAccess {
-    AssignmentView requireAccessible(Actor actor, Long assignmentId);
+    AssignmentView requireAccessible(
+        AssignmentActor actor,
+        Long assignmentId);
+}
+
+public interface AssignmentMutationAccess {
+    AssignmentView requireForMutation(
+        AssignmentActor actor,
+        Long assignmentId);
 }
 
 public interface AssignmentTransitions {
     void transition(
-        Actor actor,
+        AssignmentActor actor,
         Long assignmentId,
-        AssignmentStatus expected,
-        AssignmentStatus next
-    );
+        TaskAssignmentStatus expected,
+        TaskAssignmentStatus next,
+        Long expectedVersion);
 }
 ```
 
-上記のメソッド名・引数・戻り値は提案であり、担当4との協議後に確定する。
+```java
+public record AssignmentView(
+    Long assignmentId,
+    Long tenantId,
+    Long branchId,
+    Long assigneeMembershipId,
+    TaskAssignmentStatus status,
+    Long version,
+    boolean canSubmit,
+    boolean canReview) {}
+```
+
+公開インターフェースおよびAssignmentViewは
+`com.sisa.domain.task.api`に配置する。
+`AssignmentActor`は`com.sisa.domain.task.service`、
+`TaskAssignmentStatus`は`com.sisa.domain.task.entity`を使用する。
+
+### インターフェースの責務
+
+| インターフェース | 責務 | トランザクション |
+|---|---|---|
+| AssignmentAccess | 割当の参照・閲覧権限確認 | REQUIRED / readOnly |
+| AssignmentMutationAccess | Task・Assignmentの書込みロック取得と閲覧権限確認 | MANDATORY |
+| AssignmentTransitions | 操作別権限・version・状態の最終検証と状態遷移 | REQUIRED |
+
+- `requireAccessible`は書込みロックを取得しない。
+- `requireForMutation`は既存の書込み可能なトランザクションを必須とする。
+- トランザクションが存在しない場合はMANDATORYにより拒否する。
+- readOnlyトランザクションからの変更用アクセスも拒否する。
+- `requireForMutation`は閲覧権限を確認するが、操作別の最終認可を代替しない。
+- `transition`は同一トランザクションに参加し、状態変更後に`saveAndFlush`を実行する。
+- `saveAndFlush`はコミットではない。外側のトランザクションが失敗した場合は状態とversionもロールバックされる。
+
+### 認証・認可
+
+- 認証済みTENANTスコープの情報からAssignmentActorを解決する。
+- tenantId、userId、所属情報をリクエスト本文から信頼して取得しない。
+- すべての割当・親Task検索にtenantIdを使用する。
+- 閲覧は本社管理者、対象支店の管理者、または本人指定・支店共通割当の対象スタッフに限定する。
+- 提出は対象支店のスタッフで、本人指定または支店共通割当の場合に許可する。
+- 提出時はMembershipAccessのEXECUTE_TASKを確認する。
+- 承認・差戻しは本社管理者または対象支店の管理者に限定し、REVIEW_TASKを確認する。
+- 操作別認可はversion・状態競合の判定より先に実施する。
+
+### 状態遷移
+
+| 現在状態 | 次状態 | 操作 |
+|---|---|---|
+| ASSIGNED | IN_REVIEW | 初回提出 |
+| REJECTED | IN_REVIEW | 再提出 |
+| IN_REVIEW | APPROVED | 承認 |
+| IN_REVIEW | REJECTED | 差戻し |
+
+すべての状態遷移において親TaskはPUBLISHEDでなければならない。
+上記以外の状態遷移は許可しない。
+
+### AssignmentViewの判定フラグ
+
+`canSubmit`は以下の条件を満たす場合にtrueとなる。
+
+- 親TaskがPUBLISHED。
+- 割当状態がASSIGNEDまたはREJECTED。
+- 対象支店のスタッフである。
+- 本人指定または支店共通割当である。
+
+`canReview`は以下の条件を満たす場合にtrueとなる。
+
+- 親TaskがPUBLISHED。
+- 割当状態がIN_REVIEW。
+- 本社管理者または対象支店の管理者である。
+- MembershipAccessによるREVIEW_TASKの確認に成功する。
+
+これらは画面表示および事前判定用の情報であり、
+最終的な操作認可を保証するものではない。
+特にcanSubmitはEXECUTE_TASKの最終確認を代替しない。
+実際の変更時にはtransitionで再検証する。
+
+### エラー契約
+
+| エラーコード | HTTP | 条件 |
+|---|---:|---|
+| TASK_NOT_FOUND | 404 | 対象テナント内に割当または親Taskが存在しない |
+| TASK_ACCESS_DENIED | 403 | 不正な引数、閲覧・操作権限不足 |
+| TASK_VERSION_CONFLICT | 409 | expectedVersionと現在のversionが不一致 |
+| TASK_INVALID_STATUS | 409 | 不正な状態遷移、現在状態不一致、親Taskが非PUBLISHED |
+
+MembershipAccessから発生する組織ドメインのBusinessExceptionは、
+既存の共通エラー処理に従う。
+すべての認可エラーをTASK_ACCESS_DENIEDへ変換するわけではない。
+
+有効な状態遷移要求に対する検証順序は以下のとおりとする。
+
+1. 引数検証。
+2. テナント単位の対象検索およびロック取得。
+3. 閲覧権限・操作別権限確認。
+4. expectedVersion確認。
+5. 現在の割当状態確認。
+6. 親TaskのPUBLISHED確認。
+7. 状態変更およびflush。
+
+許可されていない状態遷移の組合せは、
+閲覧権限確認後にTASK_INVALID_STATUSとして拒否する。
 
 ## 7. 権限ルール案
 
@@ -155,19 +268,127 @@ public interface AssignmentTransitions {
 
 ## 8. 同時実行・キャンセル処理
 
-- versionによる楽観的ロックを基本案とする。
-- 配布・キャンセル時は状態を再確認する。
-- 配布対象の支店確認と割当生成は同一トランザクションで処理する。
-- 報告履歴が存在する業務のキャンセル条件は担当4と協議する。
-- 状態競合時は409エラーを返す方式を検討する。
+### 8.1 ロック取得順序
+
+複数ドメインにまたがる変更処理では以下の順序を使用する。
+
+```text
+Task
+  -> TaskAssignment
+    -> Report
+      -> ReportAttachment (ID昇順)
+```
+
+Task側ではテナント条件付きのスカラー検索で親Task IDを取得し、
+Task、TaskAssignmentの順にPESSIMISTIC_WRITEロックを取得する。
+ロック取得後に親子関係を再確認する。
+
+AssignmentTransitionsと担当者変更処理は同じTask優先の
+ロック取得順序を使用する。
+
+複数のAssignmentまたはAttachmentをロックする場合は、
+同一種類の対象をID昇順で取得する。
+Report側のロック順序は連携契約であり、
+Report実装側での遵守および統合検証が必要である。
+
+### 8.2 トランザクション境界
+
+報告の提出・再提出・承認・差戻しは、
+外側の書込み可能なREQUIREDトランザクション内で処理する。
+
+1. 認証済みActorを解決する。
+2. AssignmentMutationAccess.requireForMutationを呼び出す。
+3. Task・Assignmentのロック取得後にReport・Attachmentをロックする。
+4. 操作別権限、対象の関連、状態、必要なversionを検証する。
+5. Report・AttachmentのDB変更を行う。
+6. AssignmentTransitions.transitionで最終検証と状態遷移を行う。
+7. すべて成功した場合に外側のトランザクションをコミットする。
+
+ReportおよびAssignmentのDB変更を別々のREQUIRES_NEW
+トランザクションに分離してはならない。
+
+途中で失敗した場合はDB変更全体をロールバックする。
+例外を握りつぶして部分的にコミットしてはならない。
+
+外部ファイルストレージおよび通知送信は、
+DBトランザクションと同一のACID境界には含まれない。
+補償処理およびコミット後処理はReport側で設計する。
+
+### 8.3 versionによる競合制御
+
+悲観的ロックとversionによる楽観的競合検証を併用する。
+
+- 提出・再提出時はクライアントのassignmentVersionを検証する。
+- 古いクライアントversionを最新のDB versionに置き換えてはならない。
+- 承認・差戻し時はReport自身のversionも独立して検証する。
+- AssignmentTransitionsには検証済みのAssignment versionを渡す。
+- Report versionをAssignment versionとして使用してはならない。
+- レビューAPIがassignmentVersionを受け取らない設計の場合は、
+  Reportのversion、最新回次、関連するAssignmentの状態をロック下で
+  検証した上で取得したAssignment versionを使用する。
+- version競合時に自動で最新versionへ差し替えて再実行しない。
+
+担当者変更処理は権限、状態、versionの順で確認する。
+状態遷移処理は権限、version、状態の順で確認する。
+
+### 8.4 永続化コンテキストの注意事項
+
+変更対象のTask・Assignment・Report・Attachment Entityを
+ロック取得前に同一永続化コンテキストへ先行ロードしない。
+
+既に管理状態となっているEntityについて、
+悲観的ロックの取得だけで全属性の最新性が保証されるとは限らない。
+
+現在の公開APIは任意の先行ロードや同時所属変更に対する
+完全な最新性を保証するものではない。
+このような利用方法が必要な場合は別途設計・検証する。
+
+### 8.5 配布・キャンセル
+
+- 配布・キャンセル時はロック下で状態を再確認する。
+- 配布対象支店の確認と割当生成は同一トランザクションで処理する。
+- 現行のTaskキャンセル処理はDRAFTを対象とする。
+- 報告履歴を持つ配布済みTaskのキャンセル拡張は本PRの対象外とする。
+
+### 8.6 検証結果と残課題
+
+PR #137ではMySQL 8.4 / Testcontainersを用いた
+AssignmentTransitionServiceIntegrationTestを29件追加した。
+
+| 検証分類 | テスト数 |
+|---|---:|
+| 状態遷移・認可・version・テナント分離 | 12 |
+| 同時状態遷移・ロック競合 | 5 |
+| 担当者変更と提出の競合 | 4 |
+| 外側のトランザクション・ロールバック | 8 |
+| 合計 | 29 |
+
+Commit 3の全Backend回帰検証結果：
+
+- 全3355件、3354件成功、失敗0件、エラー0件、既存Skip 1件。
+- Taskドメイン151件成功。
+- 既存テストの削除・結果変更なし。
+- Auth、Organization、Global Securityの回帰なし。
+- SpotlessおよびGit diff check成功。
+
+残課題：
+
+- 実際のReport・Attachmentを含むドメイン間の原子性検証。
+- Report側のロック取得順序および認可契約の統合検証。
+- 外部ストレージの補償処理と通知のコミット後処理。
+- 先行ロード済みEntityや同時所属変更に関する最新性の追加検証。
+
+同時実行テストは検証した競合パターンにおける
+整合性を確認するものであり、すべての実行順序に対する
+デッドロック不在やDB内部の正確な待機位置を証明するものではない。
 
 ## 9. 今後の協議事項
 
 1. 担当2と外部キー・所属・権限の連携を確認する。
 2. 担当4と業務状態遷移・キャンセル・報告履歴の連携を確認する。
-3. AssignmentAccessおよびAssignmentTransitionsの契約を確定する。
+3. AssignmentAccess、AssignmentMutationAccessおよびAssignmentTransitionsの公開契約はT07で実装済み。Report側の統合検証を実施する。
 4. V2組織DBの反映状況を確認する。
-5. チーム合意後にDB MigrationとAPI実装を進める。
+5. 既存DB MigrationおよびAPI実装を基準に、未実装機能の追加は別途チームで合意する。
 
 ## 10. 作業方針
 
