@@ -40,3 +40,69 @@ E2E-04: 두 지점 배포 → 사진 제출 → 반려 → 재제출 → 승인.
 `src/features/report/` 아래 pages: ReportFormPage, ReportHistoryPage, ReviewQueuePage, ReportDetailPage. components: AttachmentPicker, AttachmentPreview, ReportStatusLabel, ReportMemoForm, ReviewActions, RejectDialog, ReportHistoryList. `api/reportApi.js`에 RPT API 9개 래퍼, `mocks/report.js`에 301/701/702/801/802 예시.
 
 공통 Axios + Authorization/CSRF/refresh 계약을 이용하고 사진은 `responseType: 'blob'`, `URL.createObjectURL`로 표시 후 변경/종료 시 `URL.revokeObjectURL`. multipart boundary는 브라우저에 맡긴다. 409 시 재조회 및 메모 입력 보존, 필요한 사진 재업로드. 회사 전환 시 업로드·미리보기·이전 회사 캐시 정리. 사진 실패 시 본문은 유지. 실제 API 완성 전 mock UI 개발 가능. NTF 화면은 공동 소유자 확정 후 진행.
+
+## T07 연동 확정 사항: 화면 권한 및 충돌 처리
+
+이 절은 Task 공개 계약에 따른 화면 표시 및 오류 처리 규칙이다.
+기존 화면 설계의 권한·version 관련 후보 설명과 충돌하는 경우
+이 절 및 [API 설계](api-design.md)를 우선 적용한다.
+
+### 제출 및 검토 버튼
+
+| 화면 동작 | 표시 및 활성화 조건 |
+|---|---|
+| 최초 제출 | canSubmit 및 ASSIGNED, Report 자체 조건 충족 |
+| 재제출 | canSubmit 및 REJECTED, Report 자체 조건 충족 |
+| 승인 | canReview 및 IN_REVIEW, 최신 SUBMITTED Report |
+| 반려 | canReview 및 IN_REVIEW, 최신 SUBMITTED Report |
+
+canSubmit 및 canReview는 Task 측 사전 판단 정보이다.
+Report 자체 권한, 최신 회차, 첨부 조건도 함께 확인한다.
+
+프론트엔드에서 버튼을 숨기는 것만으로 인가를 구현하지 않는다.
+서버에서 모든 실제 변경 요청을 다시 검증한다.
+
+권한 플래그가 아직 조회되지 않았거나 조회에 실패한 경우
+변경 버튼을 활성화하지 않는다.
+
+### Version 전달
+
+- 제출·재제출에는 배정 상세에서 조회한 assignmentVersion을 사용한다.
+- 승인·반려에는 Report 상세에서 조회한 Report version을 사용한다.
+- 두 version을 서로 혼용하지 않는다.
+- 사용자가 편집을 시작한 시점의 version을 유지한다.
+- 충돌 발생 후 최신 version으로 자동 교체하여 재전송하지 않는다.
+- 요청 진행 중에는 중복 제출·승인·반려 버튼을 비활성화한다.
+
+### 오류 처리
+
+| HTTP | 화면 처리 |
+|---|---|
+| 403 | 권한 부족 안내, 관련 변경 버튼 비활성화 |
+| 404 | 대상이 존재하지 않거나 접근할 수 없음을 안내 |
+| 409 | 상태·version·첨부 충돌 안내 및 최신 정보 재조회 |
+
+TASK_VERSION_CONFLICT 및 TASK_INVALID_STATUS를 포함한
+Task 오류와 Report 자체 오류를 공통 오류 처리 계약에 따라 처리한다.
+
+조직 권한 오류가 반환될 수 있으므로 모든 403을
+특정 Report 오류 코드 하나로 가정하지 않는다.
+
+다른 회사 데이터의 존재 여부를 노출하지 않는다.
+
+409 발생 시 입력 중인 메모를 가능한 범위에서 유지하되,
+최신 배정 및 Report 정보를 다시 조회하여 사용자에게 확인시킨다.
+첨부의 유효성 및 현재 상태도 다시 확인한다.
+
+재조회 후에도 제출 또는 검토 조건이 충족되지 않으면
+해당 버튼을 비활성화한다.
+
+### 다국어 및 검증 범위
+
+화면 안내는 기존 i18n 정책을 따른다.
+서버 오류 코드와 사용자 표시 문구를 분리한다.
+
+실제 화면 동작, API 오류 매핑, 중복 클릭 방지,
+충돌 후 재조회는 Report 프론트엔드 통합 테스트에서 검증한다.
+
+T07의 Backend 테스트 통과는 화면 구현 완료를 의미하지 않는다.

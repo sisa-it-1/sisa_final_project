@@ -444,4 +444,74 @@ class MembershipAccessServiceTest {
                 assertThat(exception.getErrorCode())
                     .isEqualTo(OrganizationErrorCode.valueOf(expected)));
   }
+
+  @Test
+  void permissionQueryAllowsHqAdminReview() {
+    mockBranchAccess(TenantRole.HQ_ADMIN);
+
+    assertThat(
+            membershipAccessService.canAccessBranch(
+                USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isTrue();
+  }
+
+  @Test
+  void permissionQueryAllowsManagerReview() {
+    mockBranchAccess(TenantRole.MEMBER);
+    mockActiveBranchMembership(BranchRole.MANAGER);
+
+    assertThat(
+            membershipAccessService.canAccessBranch(
+                USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isTrue();
+  }
+
+  @Test
+  void permissionQueryDeniesStaffReview() {
+    mockBranchAccess(TenantRole.MEMBER);
+    mockActiveBranchMembership(BranchRole.STAFF);
+
+    assertThat(
+            membershipAccessService.canAccessBranch(
+                USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isFalse();
+  }
+
+  @Test
+  void permissionQueryDeniesInactiveBranchMembership() {
+    mockBranchAccess(TenantRole.MEMBER);
+    mockInactiveBranchMembership();
+
+    assertThat(
+            membershipAccessService.canAccessBranch(
+                USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isFalse();
+  }
+
+  @Test
+  void permissionQueryDeniesMissingBranch() {
+    mockActiveUser();
+    mockActiveTenant();
+    mockActiveTenantMembership(TenantRole.HQ_ADMIN);
+
+    when(branchRepository.findByTenantIdAndId(TENANT_ID, BRANCH_ID)).thenReturn(Optional.empty());
+
+    assertThat(
+            membershipAccessService.canAccessBranch(
+                USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isFalse();
+  }
+
+  @Test
+  void permissionQueryPropagatesUnexpectedInfrastructureFailure() {
+    IllegalStateException failure = new IllegalStateException("Repository unavailable");
+
+    when(userRepository.findById(USER_ID)).thenThrow(failure);
+
+    assertThatThrownBy(
+            () ->
+                membershipAccessService.canAccessBranch(
+                    USER_ID, TENANT_ID, BRANCH_ID, BranchAction.REVIEW_TASK))
+        .isSameAs(failure);
+  }
 }

@@ -82,7 +82,7 @@ export default function PostDetailPage() {
           {content}
         </CardContent>
       </Card>
-      <PostTranslation postId={postId} />
+      <PostTranslation key={post.data.version} postId={postId} sourceVersion={post.data.version} />
       <CommentSection postId={postId} />
     </div>
   )

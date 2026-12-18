@@ -18,6 +18,16 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
 
   Optional<TaskAssignment> findByTenantIdAndId(Long tenantId, Long id);
 
+  @Query(
+      """
+      SELECT a.taskId
+      FROM TaskAssignment a
+      WHERE a.tenantId = :tenantId
+        AND a.id = :assignmentId
+      """)
+  Optional<Long> findTaskIdByTenantIdAndAssignmentId(
+      @Param("tenantId") Long tenantId, @Param("assignmentId") Long assignmentId);
+
   List<TaskAssignment> findAllByTenantIdAndTaskIdOrderByIdAsc(Long tenantId, Long taskId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
