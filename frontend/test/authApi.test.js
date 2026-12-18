@@ -22,7 +22,8 @@ const { queryClient } = await import("../src/app/providers/queryClient.js")
 
 const csrf = { headerName: "X-XSRF-TOKEN", parameterName: "_csrf", token: "test_csrf-1==" }
 const user = { userId: 1, email: "test@example.test", displayName: "Test User", status: "ACTIVE" }
-const result = { accessToken: "test.payload.signature", tokenType: "Bearer", expiresIn: 37, user }
+const context = { scope: "ACCOUNT", tenantId: null }
+const result = { accessToken: "test.payload.signature", tokenType: "Bearer", expiresIn: 37, user, ...context }
 const credentials = { email: user.email, password: "test-only" }
 const pending = { ...user, status: "PENDING", verificationDeliveryStatus: "SENT" }
 const now = 1800000000000
@@ -71,13 +72,13 @@ test("refresh returns only a candidate and user, preserving the existing session
   store.setAccessToken(store.createAccessToken({ ...result, accessToken: "old.test.value" }, now))
   t.after(store.clearAccessToken)
   const previous = store.getAccessToken()
-  const { user: profile, ...token } = result
+  const { accessToken, tokenType, expiresIn } = result
   refreshExchange(t, () => {
     t.mock.timers.tick(1200)
-    return Response.json({ ...result, extra: true, user: { ...profile, extra: true } })
+    return Response.json({ ...result, extra: true, user: { ...user, extra: true } })
   })
   const value = await auth.refresh(new AbortController().signal)
-  assert.deepEqual(value, { candidate: { ...token, expiresAt: now + 37000 }, user })
+  assert.deepEqual(value, { candidate: { accessToken, tokenType, expiresIn, expiresAt: now + 37000 }, user, context })
   assert.ok(store.getAccessToken() === previous)
   assert.equal(queryClient.getQueryCache().getAll().length, 0)
   assert.equal(queryClient.getMutationCache().getAll().length, 0)
@@ -90,6 +91,11 @@ for (const [name, changes] of [
   ["oversized token", { accessToken: "a.b." + "c".repeat(4093) }],
   ["wrong token type", { tokenType: "bearer" }],
   ["missing user", { user: undefined }],
+  ["missing scope", { scope: undefined }],
+  ["missing account tenantId", { tenantId: undefined }],
+  ["account with tenantId", { tenantId: "101" }],
+  ["tenant with numeric tenantId", { scope: "TENANT", tenantId: 101 }],
+  ["tenant with out-of-range tenantId", { scope: "TENANT", tenantId: "9223372036854775808" }],
   ...[undefined, 0, -1, 1.5, "37", 2 ** 53, Number.MAX_SAFE_INTEGER,
     Math.floor(Number.MAX_SAFE_INTEGER / 1000)].map(expiresIn => [
     `expiresIn ${expiresIn} (${typeof expiresIn})`, { expiresIn },

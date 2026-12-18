@@ -8,8 +8,9 @@ const schema = z.strictObject({
   epoch: z.uuidv4(),
   revision: z.number().int().positive(),
   operation: z.uuidv4(),
-  kind: z.enum(["login", "refresh", "logout"]),
+  kind: z.enum(["login", "refresh", "logout", "tenant-context"]),
   state: z.enum(["pending", "ready", "blocked", "uncertain"]),
+  contextChange: z.uuidv4().optional(),
 }).refine(record => record.operation !== record.epoch &&
   (record.kind !== "logout" || record.state !== "ready"))
 
@@ -25,7 +26,11 @@ function follows(previous, next) {
       (previous.state === "pending" || (previous.state === "ready" && next.state === "blocked"))
   }
   // Intermediate rotations can be missed, but a logout epoch cannot rotate.
-  return previous.kind !== "logout" && next.kind === "refresh"
+  return previous.kind !== "logout" && retainsEpoch(next.kind)
+}
+
+function retainsEpoch(kind) {
+  return kind === "refresh" || kind === "tenant-context"
 }
 
 function matchesLogoutTarget(expected, current) {
@@ -34,7 +39,7 @@ function matchesLogoutTarget(expected, current) {
   if (expected.kind === "login" && expected.state === "pending") {
     return expected.operation === current.operation
   }
-  return expected.operation === current.operation || current.kind === "refresh"
+  return expected.operation === current.operation || retainsEpoch(current.kind)
 }
 
 function denied() {
@@ -46,8 +51,19 @@ function denied() {
 function knownRejection({ status, code }, kind) {
   return (status === 401 && kind === "login" && code === "AUTH_LOGIN_FAILED") ||
     (status === 401 && kind === "refresh" && code === "AUTH_REFRESH_TOKEN_INVALID") ||
+    (kind === "tenant-context" && (
+      (status === 401 && ["AUTH_REFRESH_TOKEN_INVALID", "AUTH_ACCESS_TOKEN_INVALID", "SECURITY_UNAUTHORIZED"].includes(code)) ||
+      (status === 409 && code === "AUTH_TENANT_CONTEXT_CONFLICT")
+    )) ||
     (status === 400 && kind === "login" && code === "COMMON_VALIDATION_FAILED") ||
     (status === 403 && code === "SECURITY_ACCESS_DENIED") ||
+    (status === 429 && code === "AUTH_RATE_LIMIT_EXCEEDED") ||
+    (status === 503 && code === "AUTH_RATE_LIMIT_UNAVAILABLE")
+}
+
+function selectionRejected({ status, code }) {
+  return (status === 403 && ["ORG_MEMBERSHIP_REQUIRED", "SECURITY_ACCESS_DENIED"].includes(code)) ||
+    (status === 404 && code === "ORG_NOT_FOUND") ||
     (status === 429 && code === "AUTH_RATE_LIMIT_EXCEEDED") ||
     (status === 503 && code === "AUTH_RATE_LIMIT_UNAVAILABLE")
 }
@@ -89,7 +105,8 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
     if (next?.revision !== seen?.revision) {
       const previous = seen
       seen = next
-      if (next.epoch !== previous?.epoch || next.state === "blocked" || next.state === "uncertain") {
+      if (next.epoch !== previous?.epoch || next.contextChange !== previous?.contextChange ||
+        next.state === "blocked" || next.state === "uncertain") {
         invalidate()
       }
     }
@@ -228,7 +245,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
         (kind !== "logout" && expected?.state === "pending" && expected.kind === "login")) {
         throw new ApiError("cancelled")
       }
-      if (current?.state === "uncertain" || (kind === "refresh" && current?.state !== "ready")) {
+      if (current?.state === "uncertain" || (retainsEpoch(kind) && current?.state !== "ready")) {
         throw denied()
       }
 
@@ -248,29 +265,39 @@ export function createAuthSessionControl({ browser, origin }, invalidate) {
       // Only rotation retains an epoch. A cancelled rotation may already be blocked.
       pending = {
         version: 1,
-        epoch: kind === "refresh" ? current.epoch : browser.crypto.randomUUID(),
+        epoch: retainsEpoch(kind) ? current.epoch : browser.crypto.randomUUID(),
         revision: (current?.revision ?? 0) + 1,
         operation: browser.crypto.randomUUID(),
         kind, state: "pending",
       }
+      if (retainsEpoch(kind) && current.contextChange) pending.contextChange = current.contextChange
       write(pending)
       const commit = await work({ beforePost, received() { received = true } })
       check()
       if (!received || !dispatched || seen !== pending) throw denied()
-      write({ ...pending, state: kind === "logout" ? "blocked" : "ready", revision: pending.revision + 1 })
+      const complete = {
+        ...pending, state: kind === "logout" ? "blocked" : "ready", revision: pending.revision + 1,
+      }
+      if (kind === "tenant-context") complete.contextChange = pending.operation
+      write(complete)
       check()
       if (kind !== "logout") return commit()
     } catch (error) {
       const failure = normalizeApiError(error)
+      let preserved = false
       if (pending && !broken && seen?.operation === pending.operation) {
-        const unknown = dispatched && !received && !knownRejection(failure, kind)
+        const recoverable = kind === "tenant-context" &&
+          (!dispatched || (!received && selectionRejected(failure)))
+        const unknown = dispatched && !received && !recoverable && !knownRejection(failure, kind)
         try {
-          write({ ...pending, state: unknown ? "uncertain" : "blocked", revision: seen.revision + 1 })
+          const state = recoverable ? "ready" : unknown ? "uncertain" : "blocked"
+          write({ ...pending, state, revision: seen.revision + 1 })
+          preserved = recoverable
         } catch {
           // Keep the original error. Never retry a failed persistence operation.
         }
       }
-      if (kind !== "csrf" || broken || seen?.state === "uncertain") fail()
+      if (!preserved && (kind !== "csrf" || broken || seen?.state === "uncertain")) fail()
       throw failure
     }
   }

@@ -50,10 +50,24 @@ public class AssignmentService {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
     }
 
+    Long taskId =
+        taskAssignmentRepository
+            .findTaskIdByTenantIdAndAssignmentId(actor.tenantId(), assignmentId)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
+    Task task =
+        taskRepository
+            .findForUpdate(actor.tenantId(), taskId)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
     TaskAssignment assignment =
         taskAssignmentRepository
             .findForUpdate(actor.tenantId(), assignmentId)
             .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
+
+    if (!Objects.equals(assignment.getTaskId(), taskId)) {
+      throw new BusinessException(TaskErrorCode.TASK_NOT_FOUND);
+    }
 
     if (!actor.managesBranch(assignment.getBranchId())) {
       throw new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED);
@@ -62,10 +76,6 @@ public class AssignmentService {
     membershipAccess.requireBranch(
         actor.userId(), actor.tenantId(), assignment.getBranchId(), BranchAction.ASSIGN_TASK);
 
-    Task task =
-        taskRepository
-            .findByTenantIdAndId(actor.tenantId(), assignment.getTaskId())
-            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_NOT_FOUND));
     if (task.getStatus() != TaskStatus.PUBLISHED
         || assignment.getStatus() != TaskAssignmentStatus.ASSIGNED) {
       throw new BusinessException(TaskErrorCode.TASK_INVALID_STATUS);

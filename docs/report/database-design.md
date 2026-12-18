@@ -2,7 +2,7 @@
 
 > Issue #28 (R01) · [담당 04 상세 개발지시서](https://drive.google.com/file/d/1zpPsSOVu6IjudV8Y2DF2wfij4gA3REpE/view) 반영 · 팀 검토 초안 (구현/테스트 및 합의 완료 아님)
 
-12_09 Database Design v0.1, PART 10–11, 17 기반 검토 초안. V4__create_report_tables.sql은 팀장 배정 및 V2/V3 선행 스키마 확인 후 구현한다. 적용된 SQL은 수정하지 않는다.
+12_09 Database Design v0.1, PART 10–11, 17 기반 검토 초안. V4__create_report_tables.sql은 PR #148에서 main에 반영되었다. V2/V3 선행 스키마와 연계하며 적용된 SQL은 수정하지 않는다.
 
 ## reports
 
@@ -52,7 +52,7 @@
 - FK (tenant_id, uploaded_by) → tenant_memberships(tenant_id,user_id)
 - UQ(storage_key), IDX(tenant_id,assignment_id,report_id), IDX(status,expires_at)
 - CHECK size_bytes > 0. STAGED: report_id NULL, expires_at NOT NULL. ATTACHED: report_id NOT NULL, expires_at NULL.
-- 임시 보존 24시간 제안. 연결된 파일과 과거 보고는 삭제하지 않음. 만료 청소/삭제와 제출 간 경합 방지.
+- 임시 보존 기본 24시간. 연결된 파일과 과거 보고는 삭제하지 않음. 만료 청소/삭제와 제출 간 경합 방지.
 
 ## JPA / 무결성
 
@@ -74,3 +74,109 @@ Task → 배정 → Report → 첨부 ID 오름차순으로 잠금 순서를 통
 ## R02/R03 인수 테스트
 
 ReportMigrationTest / ReportPersistenceTest: V1~V4 적용, 교차 회사·배정·회차 FK, 중복 회차 UQ, 상태 CHECK, RESTRICT, 실제 INSERT/UPDATE, Auditing, Report version 증가, Hibernate validate. V2/V3 키 순서 확인 및 팀장 버전 승인 전 V4 적용 금지.
+
+## T07 연동 확정 사항: 동시성 및 트랜잭션
+
+이 절은 PR #137의 Task 구현을 기준으로 확정한 연동 계약이다.
+기존 설계의 잠금·version·트랜잭션 후보 설명과 충돌하는 경우
+이 절 및 [API 설계](api-design.md)의 확정 계약을 우선 적용한다.
+
+### 잠금 획득 순서
+
+```text
+Task
+  -> TaskAssignment
+    -> Report
+      -> ReportAttachment (ID 오름차순)
+```
+
+- 모든 변경 대상 조회는 tenantId 조건을 포함한다.
+- Report 서비스는 AssignmentMutationAccess.requireForMutation을 먼저 호출한다.
+- Task 측에서 부모 Task ID를 스칼라로 조회한다.
+- Task와 Assignment의 PESSIMISTIC_WRITE 잠금을 순서대로 획득한다.
+- 잠금 이후 부모 Task와 Assignment의 관계를 재확인한다.
+- 이후 Report 및 Attachment를 잠금 조회한다.
+- 동일 종류의 여러 행은 ID 오름차순으로 잠근다.
+- 복수 Task를 변경하는 신규 작업은 전체 잠금 순서를 별도로 설계한다.
+- Task 및 Assignment Repository를 Report에서 직접 변경하지 않는다.
+
+### Version 및 회차 정합성
+
+- Assignment version과 Report version은 서로 독립적이다.
+- 제출·재제출 요청의 assignmentVersion은 잠금 아래에서 검증한다.
+- 클라이언트의 오래된 version을 최신 DB 값으로 교체하지 않는다.
+- 승인·반려 요청의 version은 Report 자체의 version이다.
+- 검토 요청에 assignmentVersion이 없는 경우 Report version,
+  최신 회차, 대상 관계 및 Assignment 상태를 검증한 뒤
+  잠금 조회한 Assignment version을 상태 전이에 사용한다.
+- 작업별 권한을 확인한 후 version 및 상태 충돌을 판정한다.
+- 재제출은 기존 Report 수정이 아니라 새로운 회차 생성으로 처리한다.
+- 회차 생성과 첨부 연결은 동일 Assignment 잠금 아래에서 수행한다.
+- 기존 DB 제약조건과 version 검증을 함께 유지한다.
+
+### 트랜잭션 경계
+
+| 구성 요소 | 계약 |
+|---|---|
+| Report 변경 서비스 | 쓰기 가능한 REQUIRED |
+| AssignmentMutationAccess | MANDATORY |
+| AssignmentTransitions | REQUIRED |
+| 관련 DB 변경의 REQUIRES_NEW 분리 | 금지 |
+
+Report, Attachment 메타데이터 및 Assignment 상태 변경은
+동일 DB 트랜잭션에 참여해야 한다.
+
+AssignmentTransitions의 saveAndFlush는 커밋이 아니다.
+외부 트랜잭션이 실패하면 Assignment 상태와 version을 포함한
+관련 DB 변경이 모두 롤백되어야 한다.
+
+변경 대상 Entity를 잠금 획득 전에 동일 영속성 컨텍스트에
+미리 로딩하지 않는다. 이미 관리 상태인 Entity의 최신성은
+잠금 획득만으로 항상 보장되지 않는다.
+
+### 외부 저장소 및 알림
+
+파일 저장소는 DB 트랜잭션과 동일한 ACID 경계에 포함되지 않는다.
+기존 파일 저장소 보상 및 정리 정책을 유지한다.
+알림 발송은 성공적인 커밋 이후 처리한다.
+
+### 검증 범위
+
+T07에서 실제 MySQL 8.4 기반 통합 테스트 29개가 통과했다.
+Task 상태 전이, version 증가, 동시성, 외부 트랜잭션 참여 및
+롤백을 검증했다.
+
+실제 Report 및 Attachment를 포함하는 DB 원자성,
+회차 생성 경합, 파일 보상은 Report 측 통합 테스트에서
+추가로 검증해야 한다.
+
+본 절은 기존 테이블 구조나 DB Migration을 변경하지 않는다.
+
+
+## PR #148 통합 구현 및 Cleanup 계약
+
+기존 V4 테이블, FK, UNIQUE, CHECK 및 인덱스를 유지한다.
+이번 변경은 새로운 컬럼이나 Migration을 추가하지 않는다.
+
+일반 보고 제출 및 검토에서는 Task → Assignment → Report →
+ReportAttachment 순서로 필요한 잠금을 획득한다.
+
+Cleanup은 AssignmentAttachmentCleanupAccess를 사용하여
+Task 및 Assignment를 먼저 잠근 뒤 첨부파일을 잠금 조회한다.
+일반 사용자의 권한 검사와는 분리된 내부 배치 전용 계약이다.
+
+- 신규 Cleanup 대상은 만료된 STAGED 및 report_id IS NULL 조건이다.
+- 잠금 획득 후 tenant_id, assignment_id, 상태와 만료를 재검증한다.
+- ATTACHED 첨부 및 과거 보고 회차는 보존한다.
+- Cleanup은 Report나 Assignment의 상태와 version을 변경하지 않는다.
+- 개별 첨부파일의 DB 삭제 커밋이 확인된 이후 물리 파일을 삭제한다.
+- DB 롤백 또는 커밋 결과 불명확 시 파일을 삭제하지 않는다.
+- 물리 파일 삭제 실패는 로그에 기록한다.
+- 영속적인 삭제 재시도와 고아 파일 대조는 아직 미구현이다.
+
+실제 MySQL 통합 테스트에서 중복 제출, 동시 검토,
+제출과 첨부 삭제의 경합, 외부 트랜잭션 롤백,
+만료 첨부 정리 및 중복 Cleanup을 검증했다.
+
+자동 Cleanup 기본 설정은 false이다.
+자세한 설정과 운영 제한 사항은 [API 설계](api-design.md)를 참조한다.

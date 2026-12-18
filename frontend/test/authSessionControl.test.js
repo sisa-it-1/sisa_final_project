@@ -14,7 +14,10 @@ const { createCoordinatedAuth } = await import("../src/features/auth/lib/refresh
 const key = "tsunagu-work.auth.control"
 const user = { userId: 17, email: "test@example.test", displayName: "Test", status: "ACTIVE" }
 const credentials = { email: user.email, password: "fixture-only" }
-const result = { accessToken: "test.access.value", tokenType: "Bearer", expiresIn: 30, user }
+const result = {
+  accessToken: "test.access.value", tokenType: "Bearer", expiresIn: 30, user,
+  scope: "ACCOUNT", tenantId: null,
+}
 const csrf = { headerName: "X-XSRF-TOKEN", parameterName: "_csrf", token: "test_csrf" }
 const ready = {
   version: 1, epoch: crypto.randomUUID(), revision: 2, operation: crypto.randomUUID(),
