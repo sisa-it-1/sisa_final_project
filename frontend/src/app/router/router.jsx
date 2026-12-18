@@ -1,4 +1,4 @@
-import { UserRound } from "lucide-react"
+import { UserRound, ClipboardList } from "lucide-react"
 import { createBrowserRouter } from "react-router"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { PublicLayout } from "@/components/layout/PublicLayout"
@@ -10,9 +10,11 @@ import VerifyEmailPage from "@/pages/VerifyEmailPage"
 import NotFoundPage from "@/pages/NotFoundPage"
 import { GuestRoute } from "./GuestRoute"
 import { ProtectedRoute } from "./ProtectedRoute"
+import ReportPage from "@/pages/ReportPage"
 
 const navigation = [
   { to: "/app", labelKey: "account.title", icon: UserRound, end: true },
+  { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
 ]
 
 export const router = createBrowserRouter([
@@ -36,7 +38,9 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <AppLayout navigation={navigation} homeTo="/app" />,
-        children: [{ path: "app", Component: AccountPage }],
+        children: [{ path: "app", Component: AccountPage },
+          { path: "app/reports", Component: ReportPage },
+          ],
       },
     ],
   },

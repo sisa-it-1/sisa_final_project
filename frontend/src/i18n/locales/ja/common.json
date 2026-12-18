@@ -132,5 +132,24 @@
     "resendUncertain": "再発行の結果を確認できませんでした。新しいコードが発行されている可能性があります。最新のメールをご確認ください。",
     "unavailable": "現在メール認証を利用できません。",
     "continue": "メールアドレス認証へ進む"
+  },
+  "reports": {
+    "title": "業務報告",
+    "assignmentId": "業務割り当てID",
+    "version": "業務割り当てバージョン",
+    "memo": "業務実施内容",
+    "photos": "添付写真",
+    "delete": "削除",
+    "submit": "報告書を提出",
+    "success": "報告書が提出されました。",
+    "invalidPhoto": "5MB以下のJPGまたはPNG画像を3枚まで添付できます。",
+    "unknown": "処理結果を確認できません。再送信前に処理状況を確認してください。",
+    "reviewQueue": "承認待ち一覧",
+    "branchId": "店舗ID（任意）",
+    "approve": "承認",
+    "reject": "差し戻し",
+    "approveConfirm": "この報告書を承認しますか？",
+    "rejectConfirm": "この報告書を差し戻しますか？",
+    "reviewSuccess": "報告書の確認が完了しました。"
   }
 }

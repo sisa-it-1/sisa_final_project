@@ -1,0 +1,135 @@
+import { useEffect, useRef } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { useTranslation } from "react-i18next"
+import { Card, CardContent } from "@/components/ui/card"
+import { LoadingState } from "@/components/common/LoadingState"
+import { ErrorState } from "@/components/common/ErrorState"
+import { getApiErrorKey } from "@/api/errorMessages"
+import {
+  getReportDetail,
+  getAttachmentContent,
+} from "../api/reportApi"
+
+// 서버에 저장된 사진 조회
+function ReportPhoto({ userId, attachment }) {
+  const { t } = useTranslation()
+  const image = useRef(null)
+
+  const query = useQuery({
+    queryKey: ["reports", userId, "attachment", attachment.id],
+    queryFn: ({ signal }) =>
+      getAttachmentContent(attachment.id, signal),
+    gcTime: 0,
+  })
+
+  // Blob 형태의 이미지 데이터를 화면에 표시
+  useEffect(() => {
+    if (!query.data || !image.current) return
+
+    const url = URL.createObjectURL(query.data)
+    image.current.src = url
+
+    return () => URL.revokeObjectURL(url)
+  }, [query.data])
+
+  if (query.isPending) return <LoadingState />
+
+  if (query.isError) {
+    return (
+      <ErrorState
+        message={t(getApiErrorKey(query.error))}
+        onRetry={query.refetch}
+      />
+    )
+  }
+
+  return (
+    <img
+      ref={image}
+      alt={attachment.originalName}
+      className="h-40 w-full rounded-md object-contain"
+    />
+  )
+}
+
+// 보고서 상세 정보 조회 및 표시
+export default function ReportDetail({
+  userId,
+  reportId,
+  renderActions,
+}) {
+  const { t } = useTranslation()
+
+  const query = useQuery({
+    queryKey: ["reports", userId, "detail", reportId],
+    queryFn: ({ signal }) =>
+      getReportDetail(reportId, signal),
+    gcTime: 0,
+  })
+
+  if (query.isPending) return <LoadingState />
+
+  if (query.isError) {
+    return (
+      <ErrorState
+        message={t(getApiErrorKey(query.error))}
+        onRetry={query.refetch}
+      />
+    )
+  }
+
+  const report = query.data
+
+  return (
+    <Card>
+      <CardContent className="space-y-4">
+        <h2 className="text-lg font-semibold">
+          {t("reports.detail")} #{report.id}
+        </h2>
+
+        <p>
+          {t("reports.status")} — {t(`reports.${report.status}`)}
+        </p>
+
+        <p>
+          {t("reports.revision")} — {report.revisionNo}
+        </p>
+
+        <p>
+          {t("reports.submittedAt")} —{" "}
+          {new Date(report.submittedAt).toLocaleString()}
+        </p>
+
+        <p className="whitespace-pre-wrap break-words">
+          {report.memo}
+        </p>
+
+        {/* 반려된 보고서는 반려 사유 표시 */}
+        {report.rejectionReason && (
+          <div className="rounded-md border border-destructive p-3">
+            <p className="font-semibold text-destructive">
+              {t("reports.rejectionReason")}
+            </p>
+            <p className="whitespace-pre-wrap break-words">
+              {report.rejectionReason}
+            </p>
+          </div>
+        )}
+
+        {/* 보고서에 연결된 첨부 사진 표시 */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {report.attachments.map(attachment => (
+            <ReportPhoto
+              key={attachment.id}
+              userId={userId}
+              attachment={attachment}
+            />
+          ))}
+        </div>
+
+        {/* 추후 승인 및 반려 버튼을 표시할 영역 */}
+        {renderActions?.(report)}
+      </CardContent>
+    </Card>
+  )
+}
