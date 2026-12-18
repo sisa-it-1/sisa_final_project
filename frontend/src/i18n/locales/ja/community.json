@@ -1,0 +1,76 @@
+{
+  "community": {
+    "menu": "掲示板",
+    "board": {
+      "tenant": "全社",
+      "branch": "店舗"
+    },
+    "boards": {
+      "title": "掲示板",
+      "description": "参加している会社と店舗の掲示板です。",
+      "back": "掲示板一覧へ"
+    },
+    "posts": {
+      "title": "投稿一覧",
+      "write": "投稿する",
+      "emptyTitle": "投稿がありません",
+      "emptyDescription": "最初の投稿を書いてみましょう。",
+      "pagination": "ページ移動",
+      "previous": "前のページ",
+      "next": "次のページ",
+      "commentCount": "コメント数"
+    },
+    "postForm": {
+      "createTitle": "投稿の作成",
+      "editTitle": "投稿の編集",
+      "title": "タイトル",
+      "content": "本文",
+      "save": "保存する",
+      "saving": "保存中…",
+      "cancel": "キャンセル",
+      "leaveConfirm": "保存していない内容があります。このページを離れますか？",
+      "loadLatest": "最新の内容を読み込む"
+    },
+    "postDetail": {
+      "back": "投稿一覧へ",
+      "edit": "編集",
+      "delete": "削除",
+      "deleting": "削除中…",
+      "deleteConfirm": "この投稿を削除しますか？削除すると元に戻せません。"
+    },
+    "comments": {
+      "title": "コメント",
+      "empty": "まだコメントはありません。",
+      "label": "コメント",
+      "submit": "コメントする",
+      "submitting": "送信中…",
+      "edit": "編集",
+      "delete": "削除",
+      "save": "保存",
+      "cancel": "キャンセル",
+      "deleteConfirm": "このコメントを削除しますか？",
+      "loadLatest": "最新の内容を読み込む"
+    },
+    "translation": {
+      "language": "翻訳する言語",
+      "translate": "翻訳",
+      "translating": "翻訳中…",
+      "machine": "機械翻訳",
+      "showOriginal": "原文を表示",
+      "failed": "翻訳できませんでした。原文はそのまま表示しています。",
+      "languages": {
+        "ko": "韓国語",
+        "ja": "日本語",
+        "en": "英語"
+      }
+    },
+    "errors": {
+      "notFound": "対象が見つかりません。削除された可能性があります。",
+      "forbidden": "アクセス権限がありません。",
+      "conflict": "他の人が先に更新しました。最新の内容を確認してから、もう一度お試しください。",
+      "languageUnsupported": "この言語には翻訳できません。",
+      "translationLimited": "翻訳の回数が上限に達しました。しばらくしてからお試しください。",
+      "translationUnavailable": "現在、翻訳サービスを利用できません。"
+    }
+  }
+}
