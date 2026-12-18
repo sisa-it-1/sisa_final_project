@@ -74,3 +74,80 @@ Task → 배정 → Report → 첨부 ID 오름차순으로 잠금 순서를 통
 ## R02/R03 인수 테스트
 
 ReportMigrationTest / ReportPersistenceTest: V1~V4 적용, 교차 회사·배정·회차 FK, 중복 회차 UQ, 상태 CHECK, RESTRICT, 실제 INSERT/UPDATE, Auditing, Report version 증가, Hibernate validate. V2/V3 키 순서 확인 및 팀장 버전 승인 전 V4 적용 금지.
+
+## T07 연동 확정 사항: 동시성 및 트랜잭션
+
+이 절은 PR #137의 Task 구현을 기준으로 확정한 연동 계약이다.
+기존 설계의 잠금·version·트랜잭션 후보 설명과 충돌하는 경우
+이 절 및 [API 설계](api-design.md)의 확정 계약을 우선 적용한다.
+
+### 잠금 획득 순서
+
+```text
+Task
+  -> TaskAssignment
+    -> Report
+      -> ReportAttachment (ID 오름차순)
+```
+
+- 모든 변경 대상 조회는 tenantId 조건을 포함한다.
+- Report 서비스는 AssignmentMutationAccess.requireForMutation을 먼저 호출한다.
+- Task 측에서 부모 Task ID를 스칼라로 조회한다.
+- Task와 Assignment의 PESSIMISTIC_WRITE 잠금을 순서대로 획득한다.
+- 잠금 이후 부모 Task와 Assignment의 관계를 재확인한다.
+- 이후 Report 및 Attachment를 잠금 조회한다.
+- 동일 종류의 여러 행은 ID 오름차순으로 잠근다.
+- 복수 Task를 변경하는 신규 작업은 전체 잠금 순서를 별도로 설계한다.
+- Task 및 Assignment Repository를 Report에서 직접 변경하지 않는다.
+
+### Version 및 회차 정합성
+
+- Assignment version과 Report version은 서로 독립적이다.
+- 제출·재제출 요청의 assignmentVersion은 잠금 아래에서 검증한다.
+- 클라이언트의 오래된 version을 최신 DB 값으로 교체하지 않는다.
+- 승인·반려 요청의 version은 Report 자체의 version이다.
+- 검토 요청에 assignmentVersion이 없는 경우 Report version,
+  최신 회차, 대상 관계 및 Assignment 상태를 검증한 뒤
+  잠금 조회한 Assignment version을 상태 전이에 사용한다.
+- 작업별 권한을 확인한 후 version 및 상태 충돌을 판정한다.
+- 재제출은 기존 Report 수정이 아니라 새로운 회차 생성으로 처리한다.
+- 회차 생성과 첨부 연결은 동일 Assignment 잠금 아래에서 수행한다.
+- 기존 DB 제약조건과 version 검증을 함께 유지한다.
+
+### 트랜잭션 경계
+
+| 구성 요소 | 계약 |
+|---|---|
+| Report 변경 서비스 | 쓰기 가능한 REQUIRED |
+| AssignmentMutationAccess | MANDATORY |
+| AssignmentTransitions | REQUIRED |
+| 관련 DB 변경의 REQUIRES_NEW 분리 | 금지 |
+
+Report, Attachment 메타데이터 및 Assignment 상태 변경은
+동일 DB 트랜잭션에 참여해야 한다.
+
+AssignmentTransitions의 saveAndFlush는 커밋이 아니다.
+외부 트랜잭션이 실패하면 Assignment 상태와 version을 포함한
+관련 DB 변경이 모두 롤백되어야 한다.
+
+변경 대상 Entity를 잠금 획득 전에 동일 영속성 컨텍스트에
+미리 로딩하지 않는다. 이미 관리 상태인 Entity의 최신성은
+잠금 획득만으로 항상 보장되지 않는다.
+
+### 외부 저장소 및 알림
+
+파일 저장소는 DB 트랜잭션과 동일한 ACID 경계에 포함되지 않는다.
+기존 파일 저장소 보상 및 정리 정책을 유지한다.
+알림 발송은 성공적인 커밋 이후 처리한다.
+
+### 검증 범위
+
+T07에서 실제 MySQL 8.4 기반 통합 테스트 29개가 통과했다.
+Task 상태 전이, version 증가, 동시성, 외부 트랜잭션 참여 및
+롤백을 검증했다.
+
+실제 Report 및 Attachment를 포함하는 DB 원자성,
+회차 생성 경합, 파일 보상은 Report 측 통합 테스트에서
+추가로 검증해야 한다.
+
+본 절은 기존 테이블 구조나 DB Migration을 변경하지 않는다.
