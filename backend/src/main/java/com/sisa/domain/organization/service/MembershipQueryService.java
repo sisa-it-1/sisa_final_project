@@ -3,6 +3,7 @@ package com.sisa.domain.organization.service;
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.dto.response.MembershipResponse;
+import com.sisa.domain.organization.dto.response.MyTenantsResponse;
 import com.sisa.domain.organization.entity.BranchMembership;
 import com.sisa.domain.organization.entity.MembershipStatus;
 import com.sisa.domain.organization.entity.TenantMembership;
@@ -31,6 +32,12 @@ public class MembershipQueryService {
   private final TenantMembershipRepository tenantMembershipRepository;
   private final UserRepository userRepository;
   private final BranchMembershipRepository branchMembershipRepository;
+
+  @Transactional(readOnly = true)
+  public MyTenantsResponse findMyTenants(Long userId) {
+    return new MyTenantsResponse(
+        tenantMembershipRepository.findActiveTenantSummariesByUserId(userId));
+  }
 
   @Transactional(readOnly = true)
   public Page<TenantMembership> list(
