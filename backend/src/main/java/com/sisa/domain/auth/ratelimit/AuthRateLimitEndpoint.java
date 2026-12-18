@@ -13,7 +13,8 @@ public enum AuthRateLimitEndpoint {
   GOOGLE_CHALLENGE("google-challenge"),
   GOOGLE_LOGIN("google-login"),
   REFRESH("refresh"),
-  LOGOUT("logout");
+  LOGOUT("logout"),
+  TENANT_CONTEXT("tenant-context");
 
   private final String key;
 }

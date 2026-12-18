@@ -117,6 +117,11 @@ app:
           max-requests: 60
           window: 1m
 
+      tenant-context:
+        ip:
+          max-requests: 30
+          window: 1m
+
 
     jwt:
       secret: ${JWT_ACCESS_TOKEN_SECRET}
