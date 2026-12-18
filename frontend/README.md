@@ -249,6 +249,20 @@ export function useResource({ domain, userId, tenantId, resource, filters,
   同一セッションの更新ではキャッシュを維持し、利用者変更・失効時は破棄して古い応答を拒否します。
   キャッシュ削除や中断でサーバー処理は取り消せません。テナントの認可は必ずサーバーで行います。
 
+### コミュニティ画面の仮データ
+
+コミュニティ画面（`/community`）は実 API（`/api/boards` など）を使います。
+会社選択の画面ができるまでは、開発サーバーに限って仮データに切り替えて画面を確認できます。
+`frontend/.env.local`（Git に含めない）に次の1行を書き、開発サーバーを起動し直します。
+
+```dotenv
+VITE_COMMUNITY_API_MODE=mock
+```
+
+- 仮データを使うのは `npm run dev` のときだけです。`npm run build` では設定に関係なく実 API を使います。
+- 実 API でエラーが起きても仮データには切り替えません。
+- 仮データでは URL に `?mock=empty` または `?mock=error` を付けると、空の一覧と通信エラーを確認できます。
+
 ## デザインシステム
 
 ライトモードを基本に、操作には青、背景や本文には Zinc を使います。

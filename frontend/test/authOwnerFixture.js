@@ -118,14 +118,17 @@ function setup(t, initial = record, client = new QueryClient()) {
     calls.push(path)
     assert.ok(held)
     assert.ok(request.url === origin + "/api/auth/" + path)
-    assert.equal(request.headers.has("Authorization"), path === "me")
+    assert.equal(request.headers.has("Authorization"), path === "me" || path === "tenant-context")
     if (request.method === "POST") assert.ok(request.headers.get(csrf.headerName) === csrf.token)
     const reply = await env.replies[path]?.(request)
     if (reply) return reply
     if (path === "csrf") return Response.json(csrf)
     if (path === "logout") return new Response(null, { status: 204 })
     if (path === "refresh" || path === "login") {
-      return Response.json({ accessToken: "test.access.value", tokenType: "Bearer", expiresIn: env.expiresIn, user })
+      return Response.json({
+        accessToken: "test.access.value", tokenType: "Bearer", expiresIn: env.expiresIn,
+        user, scope: "ACCOUNT", tenantId: null,
+      })
     }
     if (path === "me") return Response.json({ ...user, displayName: "Verified" })
     throw new Error("Unexpected request")
