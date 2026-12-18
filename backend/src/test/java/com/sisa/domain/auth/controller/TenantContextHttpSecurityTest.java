@@ -1,5 +1,6 @@
 package com.sisa.domain.auth.controller;
 
+import static com.sisa.domain.auth.controller.TenantContextCookieAssertions.assertRefreshCookie;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.doThrow;
@@ -131,7 +132,8 @@ class TenantContextHttpSecurityTest {
             .header("X-Refresh-Token", NEXT)
             .param("tenantId", "999")
             .param("userId", "999");
-    assertSuccess(mvc.perform(req).andExpect(status().isOk()).andReturn(), target);
+    Instant requestStarted = Instant.now();
+    assertSuccess(mvc.perform(req).andExpect(status().isOk()).andReturn(), target, requestStarted);
     var order = inOrder(rateLimit, jwt, users, service);
     order.verify(rateLimit).checkIp(AuthRateLimitEndpoint.TENANT_CONTEXT, IP);
     order.verify(jwt).verifyAccessToken(BEARER);
@@ -146,11 +148,9 @@ class TenantContextHttpSecurityTest {
     TenantContext target = TenantContext.tenant(Long.MAX_VALUE);
     stubAuthentication(ACCOUNT);
     stubSuccess(ACCOUNT, target);
-    MvcResult result =
-        mvc.perform(authenticated("POST").content("{\"tenantId\":\"9223372036854775807\"}"))
-            .andExpect(status().isOk())
-            .andReturn();
-    assertSuccess(result, target);
+    var req = authenticated("POST").content("{\"tenantId\":\"9223372036854775807\"}");
+    Instant requestStarted = Instant.now();
+    assertSuccess(mvc.perform(req).andExpect(status().isOk()).andReturn(), target, requestStarted);
     verify(service).changeTenantContext(OLD, session(ACCOUNT), target);
     verifyNoMoreInteractions(service);
   }
@@ -559,7 +559,9 @@ class TenantContextHttpSecurityTest {
 
   private record CsrfPair(Cookie cookie, String token) {}
 
-  private static void assertSuccess(MvcResult result, TenantContext target) throws Exception {
+  private static void assertSuccess(MvcResult result, TenantContext target, Instant requestStarted)
+      throws Exception {
+    Instant responseReceived = Instant.now();
     content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON).match(result);
     header().string(HttpHeaders.CACHE_CONTROL, "no-store").match(result);
     jsonPath("$.accessToken").value(ACCESS).match(result);
@@ -586,7 +588,8 @@ class TenantContextHttpSecurityTest {
     assertThat(
             result.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream()
                 .filter(value -> value.startsWith("refresh_token=")))
-        .containsExactly(COOKIE.toString());
+        .singleElement()
+        .satisfies(cookie -> assertRefreshCookie(cookie, NEXT, requestStarted, responseReceived));
   }
 
   private static void assertFailure(MvcResult result, int httpStatus, String code)

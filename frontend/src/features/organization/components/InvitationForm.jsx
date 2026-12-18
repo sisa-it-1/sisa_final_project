@@ -13,7 +13,7 @@ const invitationErrorKeys = {
   BRANCH_NOT_FOUND: "organization.invitations.form.errors.branchNotFound",
 }
 
-export default function InvitationForm({ branches, onSubmit, onCancel }) {
+export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly = false, disabled = false }) {
   const { t } = useTranslation()
   const submitting = useRef(false)
 
@@ -29,7 +29,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
       email: "",
       tenantRole: "MEMBER",
       branchId: "",
-      branchRole: "",
+      branchRole: staffOnly ? "STAFF" : "",
     },
   })
 
@@ -45,7 +45,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
   async function submit(event) {
     event.preventDefault()
 
-    if (submitting.current) return
+    if (submitting.current || disabled) return
 
     submitting.current = true
 
@@ -58,7 +58,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
             setError("root.server", {
               type: "server",
               message:
-                invitationErrorKeys[result.reason] ??
+                result.errorKey ?? invitationErrorKeys[result.reason] ??
                 "organization.invitations.form.failed",
             })
           }
@@ -113,9 +113,9 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
               {t("organization.members.tenantRole.MEMBER")}
             </option>
 
-            <option value="HQ_ADMIN">
+            {!staffOnly && <option value="HQ_ADMIN">
               {t("organization.members.tenantRole.HQ_ADMIN")}
-            </option>
+            </option>}
           </select>
         )}
       </FormField>
@@ -167,9 +167,9 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
                   {t("organization.members.branchRole.STAFF")}
                 </option>
 
-                <option value="MANAGER">
+                {!staffOnly && <option value="MANAGER">
                   {t("organization.members.branchRole.MANAGER")}
-                </option>
+                </option>}
               </select>
             )}
           </FormField>
@@ -185,7 +185,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel }) {
       )}
 
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" disabled={isSubmitting}>
+        <Button type="submit" disabled={isSubmitting || disabled}>
           {t(
             isSubmitting
               ? "organization.invitations.form.submitting"

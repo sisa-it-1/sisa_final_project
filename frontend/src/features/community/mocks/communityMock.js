@@ -228,6 +228,7 @@ export async function translateMockComment(commentId, targetLanguage, mode) {
   await wait(mode)
   const comment = comments.find(item => item.id === commentId)
   if (!comment) throw new ApiError("http", { status: 404, code: "COM_NOT_FOUND" })
+    findPost(comment.postId)
   if (!languageMark[targetLanguage]) {
     throw new ApiError("http", { status: 400, code: "TRN_LANGUAGE_UNSUPPORTED" })
   }
