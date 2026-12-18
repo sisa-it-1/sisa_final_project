@@ -1,7 +1,7 @@
 # メール送信基盤 設定・利用ガイド
 
 - プロジェクト：Tsunagu-Work
-- 関連Issue：#37、#43、#48、#52
+- 関連Issue：#37、#43、#48、#52、#168
 - 関連設計：[会員・認証API設計書](api-design.md) / [会員・認証データベース設計書](database-design.md)
 
 ## 1. 目的と対象範囲
@@ -286,11 +286,192 @@ docker compose logs --tail=50 mailpit
 docker compose logs --tail=100 backend
 ```
 
-## 9. 将来の外部SMTP連携
+## 9. 本番環境向けGmail SMTP連携
 
-外部SMTPサービスの提供者は未確定である。運用時は開発用Mailpitを公開・使用しない構成とし、承認された送信元、TLS、資格情報管理、送信上限、配信状況の監視を整備する。
+Issue #168では、既存のSpring MailおよびSMTP設定を利用し、
+Gmail SMTPによる実際のメール送信を検証した。
 
-STARTTLS方式（587番ポート）の例では `SMTP_AUTH=true`、`SMTP_STARTTLS=true`、`SMTP_STARTTLS_REQUIRED=true`、`SMTP_SSL=false` を設定する。暗黙的TLS方式の場合は提供者の指定に従う。資格情報は環境変数または適切なシークレット管理機構から与える。
+JavaコードおよびDocker Composeの既存設定を変更せず、
+環境変数によってMailpitとGmail SMTPを切り替える。
+
+### 9.1 環境別の利用方針
+
+| 環境 | SMTP接続先 | 用途 |
+| --- | --- | --- |
+| ローカル開発 | Mailpit | 開発およびメール内容の確認 |
+| 自動テスト・CI | テスト専用設定・Mailpit | 回帰テストおよびSMTP統合テスト |
+| 本番・デモ環境 | Gmail SMTP | 実際の認証メール送信 |
+
+ローカル開発環境の既定値は変更しない。
+
+本番環境ではMailpitを使用せず、
+SMTPポートおよびWeb UIを外部に公開しない。
+
+### 9.2 Gmailアカウントの準備
+
+1. メール送信用の専用Googleアカウントを準備する。
+2. Googleアカウントの2段階認証を有効にする。
+3. SMTP接続用のアプリパスワードを発行する。
+4. アプリパスワードを安全な方法で管理する。
+
+通常のGoogleアカウントのパスワードは使用しない。
+
+アプリパスワードの発行可否は、
+Googleアカウントの設定および管理ポリシーに依存する。
+
+### 9.3 本番環境変数
+
+本番環境では以下のSMTP設定を使用する。
+
+```dotenv
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_USERNAME=<gmail-address>
+SMTP_PASSWORD=<google-app-password>
+SMTP_AUTH=true
+SMTP_STARTTLS=false
+SMTP_STARTTLS_REQUIRED=false
+SMTP_SSL=true
+MAIL_FROM=<gmail-address>
+```
+
+| 環境変数 | 設定値 | 説明 |
+| --- | --- | --- |
+| SMTP_HOST | smtp.gmail.com | Gmail SMTP接続先 |
+| SMTP_PORT | 465 | 暗黙的TLS用ポート |
+| SMTP_USERNAME | 送信用メールアドレス | SMTP認証ユーザー |
+| SMTP_PASSWORD | アプリパスワード | SMTP認証情報 |
+| SMTP_AUTH | true | SMTP認証を有効化 |
+| SMTP_STARTTLS | false | STARTTLSを無効化 |
+| SMTP_STARTTLS_REQUIRED | false | STARTTLSを必須としない |
+| SMTP_SSL | true | 暗黙的TLSを有効化 |
+| MAIL_FROM | 送信用メールアドレス | メール送信元 |
+
+465番ポートによる暗黙的TLSを使用する。
+STARTTLSとの併用は行わない。
+
+SMTP_USERNAMEとMAIL_FROMには、
+原則として同じ送信用メールアドレスを指定する。
+
+### 9.4 資格情報の管理
+
+- アプリパスワードをGitに登録しない。
+- 実際の資格情報を.env.exampleに記載しない。
+- 本番用環境変数は開発用設定と分離する。
+- 環境変数ファイルのアクセス権限を制限する。
+- SMTP認証情報をログやCI出力に表示しない。
+- 資格情報が漏洩した場合は失効および再発行を行う。
+- 本番環境では適切なシークレット管理を行う。
+
+### 9.5 設定確認
+
+本番用環境変数を設定した状態で、
+対象のDocker Compose構成を検証する。
+
+```bash
+docker compose config --quiet
+```
+
+環境変数の確認時はパスワードを出力しない。
+
+```bash
+docker compose exec backend printenv SMTP_HOST SMTP_PORT SMTP_AUTH SMTP_STARTTLS SMTP_STARTTLS_REQUIRED SMTP_SSL MAIL_FROM
+```
+
+Health Checkの成功はSMTP送信の成功を保証しない。
+
+実際の会員登録APIを利用し、
+メール送信状態および受信者への配送を確認する。
+
+### 9.6 ローカル検証環境
+
+既存の開発環境から独立したDocker Compose環境を構築し、
+Gmail SMTPを利用した動作確認を実施した。
+
+- Backend、MySQL、Redisを独立して起動した。
+- Dockerネットワークおよびボリュームを分離した。
+- 既存の開発用コンテナを停止・再起動しなかった。
+- Gmail SMTP用の環境変数ファイルをGit管理対象外とした。
+- 環境変数ファイルのアクセス権限を600に設定した。
+- フロントエンドおよびNginxを変更しなかった。
+
+### 9.7 実メール送信E2E検証結果
+
+GmailおよびNaverのメールアドレスを使用し、
+会員登録からメール認証完了までの動作を確認した。
+
+| 検証項目 | Gmail | Naver |
+| --- | --- | --- |
+| CSRFトークン取得 | PASS | PASS |
+| 会員登録 HTTP 201 | PASS | PASS |
+| PENDING状態の確認 | PASS | PASS |
+| 初回認証メール送信 | PASS | PASS |
+| 初回認証メール受信 | PASS | PASS |
+| 認証コード再発行 HTTP 200 | PASS | PASS |
+| 再発行メール受信 | PASS | PASS |
+| 旧認証コードの拒否 | PASS | PASS |
+| 新認証コードによる認証 HTTP 200 | PASS | PASS |
+| ACTIVE状態への変更 | PASS | PASS |
+| emailVerifiedAtの記録 | PASS | PASS |
+
+実際のメール送信および受信は合計4件確認した。
+
+Naver宛ての初回会員登録試行では入力検証エラーが発生した。
+テスト用パスワードを変更した再試行では正常に完了した。
+初回エラーの詳細原因は未特定である。
+
+### 9.8 回帰テスト結果
+
+既存のMailpitおよび認証関連テストを実行し、
+Gmail SMTP設定の追加検証による回帰がないことを確認した。
+
+| テストクラス | 成功件数 |
+| --- | ---: |
+| MailServiceTest | 5/5 |
+| VerificationMailServiceTest | 10/10 |
+| MailServiceIntegrationTest | 1/1 |
+| SignupIntegrationTest | 7/7 |
+| EmailVerificationIntegrationTest | 14/14 |
+| EmailVerificationResendIntegrationTest | 19/19 |
+| 合計 | 56/56 |
+
+| 集計項目 | 結果 |
+| --- | ---: |
+| Classes | 6 |
+| Tests | 56 |
+| Passed | 56 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+
+SMTP認証失敗およびメール送信障害時の処理も、
+既存の単体テストおよび統合テストによって検証した。
+
+### 9.9 運用上の注意事項
+
+Gmail SMTPはデモおよび小規模運用を想定する。
+
+Google側の送信上限、アカウント制限、
+迷惑メール判定および配信状況に注意する。
+
+SMTPサーバーによる受理と、
+最終宛先への配送完了は区別する。
+
+SMTP障害時は既存のNOT_CONFIRMED処理を維持する。
+
+AWS環境へのデプロイ時には以下を確認する。
+
+- 外向きTCP 465の接続可否
+- SMTP認証およびTLS接続
+- 実際の認証メール送信および受信
+- 本番環境における資格情報管理
+- Mailpitが起動・公開されていないこと
+- 送信上限および障害時の対応
+
+AWS本番環境でのSMTP接続および配送は、
+ローカル検証完了時点では未検証である。
+
+大規模運用時には専用メール配信サービスへの移行を検討する。
 
 ## 10. 会員登録APIとの連携
 
@@ -361,7 +542,7 @@ MailSendExceptionを発生させて検証する。
 - 第三者による先行登録への対策
 - アカウント列挙および処理時間差への追加対策
 - SMTP配送順序の制御および永続的な再試行機構
-- 本番環境のSMTP提供者の決定
+- AWS本番環境でのGmail SMTP接続および配送確認
 - 本番環境の送信上限および配信状況の監視
 
 必要な対策が完了するまでは開発・テスト環境での利用を前提とする。
