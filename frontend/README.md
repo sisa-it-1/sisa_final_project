@@ -33,20 +33,24 @@ Windows では Node.js 26.15.0 と npm を用意し、PowerShell で `cd fronten
 
 | ホスト側ポート | 用途 |
 | --- | --- |
-| 5174 | 自分の作業ツリーの Vite。認証の開発にはこのポートを使用 |
-| 28080 | 共有 Nginx。Docker の画面と API の入口 |
-| 25173 | Docker のフロントエンド単体の確認用。コンテナ内は 5173 |
+| 5174 | 独立 Vite の画面・認証（`http://127.0.0.1:5174`） |
+| 28080 | Nginx 経由の Docker の画面・認証・API（`http://localhost:28080`） |
+| 25173 | 旧 Docker 画面 URL のリダイレクト |
 | 28081 | バックエンドの直接確認用。コンテナ内は 8080 |
 | 28025 | ローカルの Mailpit。認証メールの確認用 |
 
 ### FE-09 の認証を使う場合
 
-開発時は、上記の手順で起動した Vite 開発サーバーの `http://127.0.0.1:5174` で認証を有効にします。
-設定の追加は不要です。
+独立 Vite では `http://127.0.0.1:5174`、Docker Compose では Nginx 経由の `http://localhost:28080` で認証します。
+各環境でブラウザーのオリジンが設定の 1 件と完全に一致する必要があります。
+Docker の `NGINX_PORT` を変更する場合は変更後のポートで開いてください。
+Docker 側の `http://127.0.0.1:28080` や旧フロントエンドポート（既定 25173）の画面 URL は、
+パスとクエリーを保って Docker の認証 URL にリダイレクトします。
 
-同じホストの別ポートでは Cookie が共有されても Web Locks とストレージは共有されません。
-同じブラウザーで Nginx（28080）や旧版から認証操作を並行して行わないでください。
-Web Locks と永続ストレージを利用できるブラウザーが必要です。
+Docker と独立 Vite はホスト名を分けて、ホスト限定の Cookie と認証セッションを分離します。
+Web Locks と永続ストレージを利用できるブラウザーが必要です。Docker のポートを変えると同じホストの
+Cookie が残り、Web Locks とストレージは新しいオリジンに分かれます。切替時は旧ポートでログアウトして
+タブを閉じ、新しい URL でログインしてください。
 
 以前の Cookie だけでは復元できないため、移行時は一度ログインしてください。
 以降は画面を開くとセッションの復元を試み、有効期限に合わせて自動更新します。
@@ -73,10 +77,9 @@ Local 認証と Google 認証は、ビルドに埋め込まれた同じ `AUTH_OR
 `npm run preview` はビルド済みファイルを配信するため、起動時の環境変数で埋め込み済みのオリジンを変更できません。
 公開前の確認項目は [本番 HTTPS の統合確認](docs/integration-verification.md#本番-https-の統合確認)を参照してください。
 
-### Google 認証（開発中、#115）
+### Google 認証（#115）
 
-Commit 1 で設定と SDK ローダーを実装しました。既定値は次のとおりです。
-ローカルで変更する場合は Git 管理外の `frontend/.env.local` に設定します。
+既定で無効です。独立 Vite で変更する場合は Git 管理外の `frontend/.env.local` に設定します。
 
 ```dotenv
 VITE_GOOGLE_AUTH_ENABLED=false
@@ -87,6 +90,10 @@ VITE_GOOGLE_CLIENT_ID=
 `AUTH_ORIGIN` と完全に一致する場合だけ読み込みを許可します。
 ID はバックエンドの `AUTH_GOOGLE_CLIENT_ID` と同じ値を使います。Client Secret は不要で、
 フロントエンドには設定しないでください。形式の検査だけでは登録状況や認証の可否は確認できません。
+
+Docker ではルートの `AUTH_GOOGLE_ENABLED` と公開の `AUTH_GOOGLE_CLIENT_ID` を Compose がフロントとバックエンドへ渡します。
+Google Cloud の承認済み JavaScript 生成元には、ローカル検証用の `http://localhost` と
+実際に開く `http://localhost:28080`（変更した場合はそのポート）を登録します。[Google Identity Services の設定](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
 
 SDK は明示的な要求時だけ読み込みます。通信待ちを 10 秒に制限し、自動再試行はしません。
 挿入前の失敗や自分で追加したスクリプトの通信エラー後は再要求できます。
@@ -153,7 +160,8 @@ Google ログインの成功応答は JSON 形式と会員情報を確認して�
 ### API プロキシ
 
 ```text
-Browser → Vite dev server → /api/ proxy → Nginx → Spring Boot
+独立 Vite: Browser → Vite dev server → /api/ proxy → Nginx → Spring Boot
+Docker: Browser → Nginx → Spring Boot (/api/) / Vite (画面)
 GET /api/health → http://127.0.0.1:28080/api/health → /actuator/health
 ```
 
@@ -186,12 +194,11 @@ PowerShell で既定値に戻すには停止後に `Remove-Item Env:DEV_API_PROX
 [Compose](../compose.yaml) のプロジェクト名は `sisa_final_project` です。
 ポートやネットワーク、ボリュームが競合するため、別の Worktree で全サービスを二重起動しないでください。
 フロント統合中は `sisa_final_project_frontend` のルートだけで Compose を操作します。
-マウント元は起動した側のファイルです。自分の変更は独立 Vite で確認します。
+マウント元は起動した側のファイルです。独立 Vite と Docker の起動手順は上記を参照してください。
 
 [Dockerfile](Dockerfile) は開発用です。`node:26.15.0-bookworm-slim`（Debian）を使い、
 `/app` で `node` ユーザーが `npm ci` を実行し、Vite を 5173 で起動します。
-Nginx は画面を `frontend:5173`、API を `backend:8080` に転送します。
-コンテナ内の 127.0.0.1 はそのコンテナ自身です。28080 は接続確認用です。認証は独立 Vite の 5174 で行います。
+Nginx は画面を `frontend:5173`、API を `backend:8080` に転送します。Docker の Vite ポートはコンテナネットワーク内で使用します。
 依存関係が古い場合は担当者にイメージの再ビルドを相談し、共有サービスを無断で再起動しないでください。
 
 ## 技術構成とコードの場所
@@ -758,8 +765,8 @@ BroadcastChannel の変更通知と storage イベントは
 
 ### 準備
 
-- 共有の Spring Boot、MySQL、Redis、Nginx、Mailpit が起動していることを確認します。
-  上記の手順で独立した Vite を起動し、`/api/` の転送先がローカル Nginx であることを確認します。
+- Spring Boot、MySQL、Redis、Nginx、Mailpit が起動していることを確認します。
+  Docker を検証する場合は Nginx の認証 URL を開き、独立 Vite を検証する場合は `/api/` の転送先を確認します。
   実環境の確認ではスタブやテスト用の認証状態を使いません。
 - [メール設定](../docs/auth/mail-setup.md) と実行環境を照合します。[Compose](../compose.yaml) の既定では
   バックエンドから `mailpit:1025` に送ります。実際の SMTP 接続先がローカルの Mailpit で、
@@ -770,7 +777,7 @@ BroadcastChannel の変更通知と storage イベントは
 
 ### ブラウザーでの確認手順
 
-1. [ホーム](http://127.0.0.1:5174/)で接続を確認し、会員登録を 1 回行います。
+1. [Docker](http://localhost:28080/) または [独立 Vite](http://127.0.0.1:5174/) で接続を確認し、会員登録を 1 回行います。
    各送信で CSRF の GET が 200 となり、対応する POST が 1 回だけ送られることを確認します。
    登録が 201 の場合は `PENDING` と送信状態、画面の案内を照合します。
 2. [Mailpit](http://127.0.0.1:28025/) で `to:` にテスト用アドレスを指定して検索し、
@@ -820,7 +827,7 @@ npm run build
 | 症状 | 確認すること |
 | --- | --- |
 | Node.js の違い・インストール失敗 | `node -v` と .nvmrc、ネットワーク、npm のエラーを確認。ロックファイルを削除せず、`git diff -- package.json package-lock.json` で差分を確認 |
-| ポート使用中 | 認証には 5174 が必要。使用者と調整し、無断停止や別ポートでの認証を避ける |
+| ポート使用中 | 独立 Vite は 5174 を使用。Docker は `NGINX_PORT` とブラウザーの URL を一致させる |
 | 接続失敗 | `http://127.0.0.1:28080/api/health` で UP を確認。変更した Nginx ポート、起動時のプロキシ設定、二重の /api を確認 |
 | CORS エラー | 別ポートの API を直接呼ばず、同一オリジンの /api/ を開発プロキシに渡す。保護設定を緩めない |
 | 翻訳キーが表示される | 両言語の JSON とキーの階層を確認。両方にない場合はキー自体が表示される |

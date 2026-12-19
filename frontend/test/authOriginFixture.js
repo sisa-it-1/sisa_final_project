@@ -10,11 +10,19 @@ export function configuredOrigin(options) {
 }
 
 export function setPublicOrigin(t, origin) {
-  const previous = env.AUTH_PUBLIC_ORIGIN
+  setEnvironment(t, "AUTH_PUBLIC_ORIGIN", origin)
+}
+
+export function setDockerNginxPort(t, port) {
+  setEnvironment(t, "DOCKER_NGINX_PORT", port)
+}
+
+function setEnvironment(t, name, value) {
+  const previous = env[name]
   t.after(() => {
-    if (previous === undefined) delete env.AUTH_PUBLIC_ORIGIN
-    else env.AUTH_PUBLIC_ORIGIN = previous
+    if (previous === undefined) delete env[name]
+    else env[name] = previous
   })
-  if (origin === undefined) delete env.AUTH_PUBLIC_ORIGIN
-  else env.AUTH_PUBLIC_ORIGIN = origin
+  if (value === undefined) delete env[name]
+  else env[name] = value
 }

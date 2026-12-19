@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { getGoogleAuthConfig } from "../src/features/auth/lib/googleAuthConfig.js"
-import { configuredOrigin, development, production, publicOrigin, setPublicOrigin } from "./authOriginFixture.js"
+import { configuredOrigin, development, production, publicOrigin, setDockerNginxPort, setPublicOrigin } from "./authOriginFixture.js"
 
 const origin = configuredOrigin(development)
 const browser = { location: { origin } }
@@ -81,6 +81,37 @@ test("Google configuration independently requires the exact production browser o
   for (const browserOrigin of ["http://app.example.test", "https://other.example.test", `${publicOrigin}:8443`]) {
     assert.equal(getGoogleAuthConfig({ browser: { location: { origin: browserOrigin } }, env: config }), null)
   }
+})
+
+test("Google uses the same canonical Docker origin as local authentication", t => {
+  setDockerNginxPort(t, "38080")
+  const AUTH_ORIGIN = configuredOrigin(development)
+  assert.equal(AUTH_ORIGIN, "http://localhost:38080")
+  const config = { ...env, AUTH_ORIGIN }
+  assert.equal(getGoogleAuthConfig({ browser: { location: { origin: AUTH_ORIGIN } }, env: config })?.clientId, env.VITE_GOOGLE_CLIENT_ID)
+  for (const browserOrigin of [origin, "http://127.0.0.1:38080", "http://localhost:28080", "http://localhost:25173"]) {
+    assert.equal(getGoogleAuthConfig({ browser: { location: { origin: browserOrigin } }, env: config }), null)
+  }
+})
+
+test("the Docker port has no effect on production, preview or other modes", t => {
+  setDockerNginxPort(t, "38080")
+  setPublicOrigin(t, publicOrigin)
+  assert.equal(configuredOrigin(production), publicOrigin)
+  assert.equal(configuredOrigin({ ...development, isPreview: true }), null)
+  assert.equal(configuredOrigin({ ...development, mode: "staging" }), null)
+})
+
+for (const port of ["", "0", "028080", "65536", "80 ", "28080/path", "evil.test"]) {
+  test(`Docker rejects invalid port ${JSON.stringify(port)}`, t => {
+    setDockerNginxPort(t, port)
+    assert.throws(() => configuredOrigin(development), /DOCKER_NGINX_PORT must be a decimal port/)
+  })
+}
+
+test("Docker normalizes the default HTTP port", t => {
+  setDockerNginxPort(t, "80")
+  assert.equal(configuredOrigin(development), "http://localhost")
 })
 
 for (const [name, value] of [
