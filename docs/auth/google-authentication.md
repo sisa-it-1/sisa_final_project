@@ -212,7 +212,8 @@ cd backend
 
 ## 13. 残課題
 
-- Googleログイン画面・Frontend状態管理との統合、実ブラウザーと実Googleアカウントでの検証。
+- Googleログイン画面・Frontend状態管理との統合はPR #167でmainへ反映済み。
+- 2026-12-19に実Googleアカウントを使用したローカル統合検証を実施済み。詳細は[Frontend統合検証記録](../../frontend/docs/integration-verification.md)を参照する。実際の本番配備環境での検証は未実施。
 - Googleアカウント手動連携（再認証、用途分離、既存会員の所有権確認）、連携解除等は別途設計する。
 - テナント・店舗単位の認可は別ドメインの契約と統合する。
 - HTTPS、Origin、Cookie、CSP、Proxy信頼境界、Redis障害監視・容量・運用、本番負荷に応じたRate Limitを確認する。
