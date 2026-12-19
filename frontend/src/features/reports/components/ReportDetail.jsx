@@ -3,16 +3,14 @@ import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Card, CardContent } from "@/components/ui/card"
 import { LoadingState } from "@/components/common/LoadingState"
-import { ErrorState } from "@/components/common/ErrorState"
-import { getApiErrorKey } from "@/api/errorMessages"
 import {
   getReportDetail,
   getAttachmentContent,
 } from "../api/reportApi"
+import ReportQueryFallback from "./ReportQueryFallback"
 
 // 서버에 저장된 사진 조회
 function ReportPhoto({ scope, attachment }) {
-  const { t } = useTranslation()
   const image = useRef(null)
 
   const query = useQuery({
@@ -37,10 +35,7 @@ function ReportPhoto({ scope, attachment }) {
 
   if (query.isError) {
     return (
-      <ErrorState
-        message={t(getApiErrorKey(query.error))}
-        onRetry={query.refetch}
-      />
+      <ReportQueryFallback query={query} />
     )
   }
 
@@ -73,10 +68,7 @@ export default function ReportDetail({
 
   if (query.isError) {
     return (
-      <ErrorState
-        message={t(getApiErrorKey(query.error))}
-        onRetry={query.refetch}
-      />
+      <ReportQueryFallback query={query} />
     )
   }
 

@@ -4,11 +4,10 @@ import { useTranslation } from "react-i18next"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/common/LoadingState"
-import { ErrorState } from "@/components/common/ErrorState"
-import { getApiErrorKey } from "@/api/errorMessages"
 import { useAssignment } from "@/features/task/hooks/useAssignmentQueries"
 import { reportAssignmentMode } from "../lib/reportAssignmentFlow"
 import ReportSubmitForm from "./ReportSubmitForm"
+import ReportQueryFallback from "./ReportQueryFallback"
 
 // 할당 ID가 없거나 올바르지 않을 때 할당 목록으로 안내한다
 export function ReportAssignmentGuide() {
@@ -43,10 +42,7 @@ export default function ReportAssignmentPanel({
     const retry = ![401, 403, 404, 429].includes(status)
     return (
       <div className="space-y-4">
-        <ErrorState
-          message={t(getApiErrorKey(query.error))}
-          onRetry={retry ? () => query.refetch({ cancelRefetch: false }) : undefined}
-        />
+        <ReportQueryFallback query={query} retry={retry} />
         <Link className="underline" to="/assignments">
           {t("reportFlow.toAssignments")}
         </Link>
@@ -115,6 +111,7 @@ export default function ReportAssignmentPanel({
           refreshing={query.isFetching}
           resubmit={mode === "resubmit"}
           onSubmitted={() => setMessage("reports.success")}
+          onOutcome={setMessage}
         />
       ) : (
         <p role="status">{t(`reportFlow.mode.${mode}`)}</p>

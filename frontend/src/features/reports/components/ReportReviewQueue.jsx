@@ -5,12 +5,11 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { LoadingState } from "@/components/common/LoadingState"
-import { ErrorState } from "@/components/common/ErrorState"
 import { EmptyState } from "@/components/common/EmptyState"
-import { getApiErrorKey } from "@/api/errorMessages"
 import { getReviewQueue } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
 import ReportReviewActions from "./ReportReviewActions"
+import ReportQueryFallback from "./ReportQueryFallback"
 
 export default function ReportReviewQueue({ scope, context }) {
   const { t } = useTranslation()
@@ -115,10 +114,7 @@ export default function ReportReviewQueue({ scope, context }) {
               {query.isPending && <LoadingState />}
 
               {query.isError && (
-                <ErrorState
-                  message={t(getApiErrorKey(query.error))}
-                  onRetry={query.refetch}
-                />
+                <ReportQueryFallback query={query} />
               )}
 
               {query.isSuccess && (
@@ -194,6 +190,7 @@ export default function ReportReviewQueue({ scope, context }) {
               context={context}
               report={report}
               onReviewed={handleReviewed}
+              onOutcome={setMessage}
             />
           )}
         />

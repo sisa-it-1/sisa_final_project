@@ -4,11 +4,10 @@ import { useTranslation } from "react-i18next"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/common/EmptyState"
-import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
-import { getApiErrorKey } from "@/api/errorMessages"
 import { getReportHistory } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
+import ReportQueryFallback from "./ReportQueryFallback"
 
 export default function ReportHistory({
   scope,
@@ -53,10 +52,7 @@ export default function ReportHistory({
               {query.isPending && <LoadingState />}
 
               {query.isError && (
-                <ErrorState
-                  message={t(getApiErrorKey(query.error))}
-                  onRetry={query.refetch}
-                />
+                <ReportQueryFallback query={query} />
               )}
 
               {query.isSuccess && (

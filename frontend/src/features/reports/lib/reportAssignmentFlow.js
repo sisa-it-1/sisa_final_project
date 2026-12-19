@@ -59,3 +59,30 @@ export function reportRelatedKeys(context) {
 export function invalidateRelated(queryClient, keys) {
   for (const queryKey of keys) queryClient.invalidateQueries({ queryKey })
 }
+
+// task の useAssignment と同じ構成の割当詳細キー。会社が選択されていなければ null
+export function assignmentDetailKey(context, assignmentId) {
+  const task = taskQueryScope(context)
+  return task.ready ? [...task.assignmentsKey, "detail", assignmentId] : null
+}
+
+// 指定したクエリだけを取り直し、今回の取得に成功したときだけ最新データを返す。
+// 失敗・取り消し・該当クエリなしは null(結果を確かめられなかった)
+export async function recheckQuery(queryClient, queryKey) {
+  if (!queryKey) return null
+  const before = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0
+  try {
+    await queryClient.refetchQueries({ queryKey, exact: true }, { throwOnError: true })
+  } catch {
+    return null
+  }
+  const state = queryClient.getQueryState(queryKey)
+  if (!state || state.status !== "success" || state.dataUpdateCount <= before) return null
+  return queryClient.getQueryData(queryKey) ?? null
+}
+
+// 表示中の一覧(履歴・承認待ち)を取り直す。失敗は各画面の表示に任せる
+export function refreshActive(queryClient, keys) {
+  return Promise.all(keys.map(queryKey =>
+    queryClient.refetchQueries({ queryKey, type: "active" })))
+}
