@@ -1,4 +1,5 @@
 import {
+  Bell,
   Building2,
   ClipboardList,
   ClipboardCheck,
@@ -44,6 +45,7 @@ import TaskCreatePage from "@/features/task/pages/TaskCreatePage"
 import TaskDetailPage from "@/features/task/pages/TaskDetailPage"
 import AssignmentListPage from "@/features/task/pages/AssignmentListPage"
 import AssignmentDetailPage from "@/features/task/pages/AssignmentDetailPage"
+import NotificationListPage from "@/features/notification/pages/NotificationListPage"
 
 const navigation = [
   {
@@ -55,6 +57,7 @@ const navigation = [
   { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
   { to: "/tasks", labelKey: "task.menu", icon: ListTodo },
   { to: "/assignments", labelKey: "task.assignmentMenu", icon: ClipboardCheck },
+  { to: "/notifications", labelKey: "notification.menu", icon: Bell },
   {
     to: "/community",
     labelKey: "community.menu",
@@ -127,6 +130,11 @@ export const router = createBrowserRouter([
               { path: "assignments", Component: AssignmentListPage },
               { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
             ],
+          },
+          {
+            // 通知は選択中の会社に紐づく。会社未選択のときは画面も API も使わない
+            Component: TenantRequired,
+            children: [{ path: "notifications", Component: NotificationListPage }],
           },
           {
             // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
