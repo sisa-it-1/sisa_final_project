@@ -1,6 +1,8 @@
 import {
   Building2,
   ClipboardList,
+  ClipboardCheck,
+  ListTodo,
   Mail,
   MessagesSquare,
   Settings,
@@ -37,6 +39,11 @@ import { ProtectedRoute } from "./ProtectedRoute"
 import TenantCreatePage from "@/features/organization/pages/TenantCreatePage"
 import TenantSettingsPage from "@/features/organization/pages/TenantSettingsPage"
 import InvitationAcceptPage from "@/features/organization/pages/InvitationAcceptPage"
+import TaskListPage from "@/features/task/pages/TaskListPage"
+import TaskCreatePage from "@/features/task/pages/TaskCreatePage"
+import TaskDetailPage from "@/features/task/pages/TaskDetailPage"
+import AssignmentListPage from "@/features/task/pages/AssignmentListPage"
+import AssignmentDetailPage from "@/features/task/pages/AssignmentDetailPage"
 
 const navigation = [
   {
@@ -46,45 +53,43 @@ const navigation = [
     end: true,
   },
   { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
-  ...(import.meta.env.DEV
-    ? [
-        {
-          to: "/community",
-          labelKey: "community.menu",
-          icon: MessagesSquare,
-        },
-        {
-          to: "/tenants/select",
-          labelKey: "organization.tenants.title",
-          icon: Building2,
-          end: true,
-        },
-        {
-          to: "/organization/branches",
-          labelKey: "organization.branches.title",
-          icon: Store,
-          end: true,
-        },
-        {
-          to: "/organization/members",
-          labelKey: "organization.members.title",
-          icon: UsersRound,
-          end: true,
-        },
-        {
-          to: "/organization/invitations",
-          labelKey: "organization.invitations.title",
-          icon: Mail,
-          end: true,
-        },
-        {
-          to: "/organization/settings",
-          labelKey: "organization.tenants.settings.title",
-          icon: Settings,
-          end: true,
-        },
-      ]
-    : []),
+  { to: "/tasks", labelKey: "task.menu", icon: ListTodo },
+  { to: "/assignments", labelKey: "task.assignmentMenu", icon: ClipboardCheck },
+  {
+    to: "/community",
+    labelKey: "community.menu",
+    icon: MessagesSquare,
+  },
+  {
+    to: "/tenants/select",
+    labelKey: "organization.tenants.title",
+    icon: Building2,
+    end: true,
+  },
+  {
+    to: "/organization/branches",
+    labelKey: "organization.branches.title",
+    icon: Store,
+    end: true,
+  },
+  {
+    to: "/organization/members",
+    labelKey: "organization.members.title",
+    icon: UsersRound,
+    end: true,
+  },
+  {
+    to: "/organization/invitations",
+    labelKey: "organization.invitations.title",
+    icon: Mail,
+    end: true,
+  },
+  {
+    to: "/organization/settings",
+    labelKey: "organization.tenants.settings.title",
+    icon: Settings,
+    end: true,
+  },
 ]
 
 export const router = createBrowserRouter([
@@ -92,7 +97,7 @@ export const router = createBrowserRouter([
     Component: PublicLayout,
     children: [
       { index: true, Component: HomePage },
-      ...(import.meta.env.DEV ? [{ path: "invite", Component: InvitationAcceptPage }] : []),
+      { path: "invite", Component: InvitationAcceptPage },
       {
         Component: GuestRoute,
         children: [
@@ -112,66 +117,73 @@ export const router = createBrowserRouter([
         children: [
           { path: "app", Component: AccountPage },
           { path: "app/reports", Component: ReportPage },
-          ...(import.meta.env.DEV
-            ? [
-                {
-                  // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
-                  Component: TenantRequired,
-                  children: [
-                    { path: "community", Component: BoardListPage },
-                    { path: "community/boards/:boardId", Component: PostListPage },
-                    { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
-                    { path: "community/posts/:postId", Component: PostDetailPage },
-                    { path: "community/posts/:postId/edit", Component: PostEditPage },
-                  ],
-                },
-                {
-                  path: "tenants/select",
-                  Component: TenantSelectPage,
-                },
-                {
-                  Component: TenantRequired,
-                  children: [
-                    {
-                      path: "organization/branches",
-                      Component: BranchListPage,
-                    },
-                    {
-                      path: "organization/branches/new",
-                      Component: BranchCreatePage,
-                    },
-                    {
-                      path: "organization/branches/:branchId",
-                      Component: BranchDetailPage,
-                    },
-                    {
-                      path: "organization/branches/:branchId/edit",
-                      Component: BranchEditPage,
-                    },
-                    {
-                      path: "organization/members",
-                      Component: MembershipListPage,
-                    },
-                    {
-                      path: "organization/members/:membershipId/edit",
-                      Component: MembershipEditPage,
-                    },
-                    {
-                      path: "organization/invitations",
-                      Component: InvitationManagePage,
-                    },
-                    {
-                      path: "organization/settings",
-                      Component: TenantSettingsPage,
-                    },
-                  ],
-                },
-                {
-                  path: "tenants/new",
-                  Component: TenantCreatePage,
-                },
-              ]
-            : []),
+          {
+            // Match the selected authenticated company; never select a company through a task URL.
+            Component: TenantRequired,
+            children: [
+              { path: "tasks", Component: TaskListPage },
+              { path: "tasks/new", Component: TaskCreatePage },
+              { path: "tasks/:taskId", Component: TaskDetailPage },
+              { path: "assignments", Component: AssignmentListPage },
+              { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
+            ],
+          },
+          {
+            // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
+            Component: TenantRequired,
+            children: [
+              { path: "community", Component: BoardListPage },
+              { path: "community/boards/:boardId", Component: PostListPage },
+              { path: "community/boards/:boardId/posts/new", Component: PostCreatePage },
+              { path: "community/posts/:postId", Component: PostDetailPage },
+              { path: "community/posts/:postId/edit", Component: PostEditPage },
+            ],
+          },
+          {
+            path: "tenants/select",
+            Component: TenantSelectPage,
+          },
+          {
+            Component: TenantRequired,
+            children: [
+              {
+                path: "organization/branches",
+                Component: BranchListPage,
+              },
+              {
+                path: "organization/branches/new",
+                Component: BranchCreatePage,
+              },
+              {
+                path: "organization/branches/:branchId",
+                Component: BranchDetailPage,
+              },
+              {
+                path: "organization/branches/:branchId/edit",
+                Component: BranchEditPage,
+              },
+              {
+                path: "organization/members",
+                Component: MembershipListPage,
+              },
+              {
+                path: "organization/members/:membershipId/edit",
+                Component: MembershipEditPage,
+              },
+              {
+                path: "organization/invitations",
+                Component: InvitationManagePage,
+              },
+              {
+                path: "organization/settings",
+                Component: TenantSettingsPage,
+              },
+            ],
+          },
+          {
+            path: "tenants/new",
+            Component: TenantCreatePage,
+          },
         ],
       },
     ],
