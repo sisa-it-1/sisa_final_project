@@ -1,4 +1,4 @@
-﻿import {
+import {
   Building2,
   ClipboardList,
   Mail,
@@ -187,4 +187,3 @@ export const router = createBrowserRouter([
     ],
   },
 ])
-
