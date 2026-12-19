@@ -113,7 +113,9 @@ function snapshot(method, args) {
   endpoint(method, path)
   validate(args.length <= (body ? 3 : 2))
   const options = args[body ? 2 : 1]
-  const allowed = method === "get" ? ["signal", "params", "replay"] : ["signal"]
+  const allowed = ["signal"]
+  if (method === "get" || method === "delete") allowed.push("params")
+  if (method === "get") allowed.push("replay")
   const fields = options === undefined ? [] : entries(options)
   validate(fields.every(([name]) => allowed.includes(name)))
   const { signal, params, replay } = Object.assign(Object.create(null), Object.fromEntries(fields))
