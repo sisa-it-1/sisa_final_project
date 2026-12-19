@@ -1,6 +1,8 @@
 import {
   Building2,
   ClipboardList,
+  ClipboardCheck,
+  ListTodo,
   Mail,
   MessagesSquare,
   Settings,
@@ -37,6 +39,11 @@ import { ProtectedRoute } from "./ProtectedRoute"
 import TenantCreatePage from "@/features/organization/pages/TenantCreatePage"
 import TenantSettingsPage from "@/features/organization/pages/TenantSettingsPage"
 import InvitationAcceptPage from "@/features/organization/pages/InvitationAcceptPage"
+import TaskListPage from "@/features/task/pages/TaskListPage"
+import TaskCreatePage from "@/features/task/pages/TaskCreatePage"
+import TaskDetailPage from "@/features/task/pages/TaskDetailPage"
+import AssignmentListPage from "@/features/task/pages/AssignmentListPage"
+import AssignmentDetailPage from "@/features/task/pages/AssignmentDetailPage"
 
 const navigation = [
   {
@@ -46,6 +53,8 @@ const navigation = [
     end: true,
   },
   { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
+  { to: "/tasks", labelKey: "task.menu", icon: ListTodo },
+  { to: "/assignments", labelKey: "task.assignmentMenu", icon: ClipboardCheck },
   {
     to: "/community",
     labelKey: "community.menu",
@@ -108,6 +117,17 @@ export const router = createBrowserRouter([
         children: [
           { path: "app", Component: AccountPage },
           { path: "app/reports", Component: ReportPage },
+          {
+            // Match the selected authenticated company; never select a company through a task URL.
+            Component: TenantRequired,
+            children: [
+              { path: "tasks", Component: TaskListPage },
+              { path: "tasks/new", Component: TaskCreatePage },
+              { path: "tasks/:taskId", Component: TaskDetailPage },
+              { path: "assignments", Component: AssignmentListPage },
+              { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
+            ],
+          },
           {
             // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
             Component: TenantRequired,
