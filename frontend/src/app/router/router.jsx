@@ -34,6 +34,11 @@ import { ProtectedRoute } from "./ProtectedRoute"
 import TenantCreatePage from "@/features/organization/pages/TenantCreatePage"
 import TenantSettingsPage from "@/features/organization/pages/TenantSettingsPage"
 import InvitationAcceptPage from "@/features/organization/pages/InvitationAcceptPage"
+import TaskListPage from "@/features/task/pages/TaskListPage"
+import TaskCreatePage from "@/features/task/pages/TaskCreatePage"
+import TaskDetailPage from "@/features/task/pages/TaskDetailPage"
+import AssignmentListPage from "@/features/task/pages/AssignmentListPage"
+import AssignmentDetailPage from "@/features/task/pages/AssignmentDetailPage"
 
 const navigation = [
   {
@@ -106,6 +111,11 @@ export const router = createBrowserRouter([
         element: <AppLayout navigation={navigation} homeTo="/app" />,
         children: [
           { path: "app", Component: AccountPage },
+          { path: "tasks", Component: TaskListPage },
+          { path: "tasks/new", Component: TaskCreatePage },
+          { path: "tasks/:taskId", Component: TaskDetailPage },
+          { path: "assignments", Component: AssignmentListPage },
+          { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
           ...(import.meta.env.DEV
             ? [
                 { path: "community", Component: BoardListPage },
