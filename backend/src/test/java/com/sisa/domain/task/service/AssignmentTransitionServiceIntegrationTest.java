@@ -3,6 +3,7 @@ package com.sisa.domain.task.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.organization.error.OrganizationErrorCode;
 import com.sisa.domain.organization.service.MembershipAccessService;
 import com.sisa.domain.task.api.AssignmentAccess;
@@ -38,6 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -78,6 +80,8 @@ class AssignmentTransitionServiceIntegrationTest {
 
   @Autowired private AssignmentTransitions assignmentTransitions;
   @Autowired private AssignmentService assignmentService;
+
+  @MockitoBean private NotificationCreationService notificationCreationService;
   @Autowired private AssignmentAccess assignmentAccess;
   @Autowired private AssignmentMutationAccess assignmentMutationAccess;
   @Autowired private TaskRepository taskRepository;
@@ -1037,5 +1041,104 @@ class AssignmentTransitionServiceIntegrationTest {
     jdbcTemplate.update("DELETE FROM tenant_memberships");
     jdbcTemplate.update("DELETE FROM tenants");
     jdbcTemplate.update("DELETE FROM users");
+  }
+
+  @Autowired
+  private com.sisa.domain.task.api.AssignmentAttachmentCleanupAccess attachmentCleanupAccess;
+
+  @Test
+  void cleanupLockRequiresExistingTransaction() {
+
+    assertThatThrownBy(
+            () -> attachmentCleanupAccess.lockForAttachmentCleanup(1L, savedAssignment.getId()))
+        .isInstanceOf(IllegalTransactionStateException.class);
+
+    assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+  }
+
+  @Test
+  void cleanupLockRejectsReadOnlyTransaction() {
+
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+    transaction.setReadOnly(true);
+
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status ->
+                        attachmentCleanupAccess.lockForAttachmentCleanup(
+                            1L, savedAssignment.getId())))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+  }
+
+  @Test
+  void cleanupLockRejectsForeignTenant() {
+
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status ->
+                        attachmentCleanupAccess.lockForAttachmentCleanup(
+                            2L, savedAssignment.getId())))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(TaskErrorCode.TASK_NOT_FOUND));
+
+    assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+  }
+
+  @Test
+  void cleanupLockRejectsInvalidIdentifiers() {
+
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status ->
+                        attachmentCleanupAccess.lockForAttachmentCleanup(
+                            0L, savedAssignment.getId())))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status -> attachmentCleanupAccess.lockForAttachmentCleanup(1L, 0L)))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+  }
+
+  @Test
+  void cleanupLockDoesNotChangeAssignment() {
+
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+    transaction.executeWithoutResult(
+        status -> {
+          attachmentCleanupAccess.lockForAttachmentCleanup(1L, savedAssignment.getId());
+
+          assertThat(status.isRollbackOnly()).isFalse();
+
+          assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+        });
+
+    assertPersisted(TaskAssignmentStatus.ASSIGNED, 0L);
+  }
+
+  @Test
+  void cleanupLockRetainsLocksUntilCallerCompletes() throws Exception {
+
+    assertTransitionWaitsForLock(
+        () -> attachmentCleanupAccess.lockForAttachmentCleanup(1L, savedAssignment.getId()));
   }
 }

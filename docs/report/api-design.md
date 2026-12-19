@@ -30,11 +30,11 @@ Path: assignmentId. Body: ReportSubmitRequest.
 {"id":"701","assignmentId":"301","revisionNo":1,"status":"SUBMITTED","assignmentStatus":"IN_REVIEW","version":0,"submittedAt":"2026-12-09T01:00:00Z"}
 ```
 
-메모 1–10000자, 첨부 1–3개(제안), 중복 ID 거부, assignmentVersion 필수. tenantId/제출자 ID는 인증에서만 결정. ASSIGNED/REJECTED만 제출 허용. AssignmentMutationAccess.requireForMutation으로 Task·배정 잠금을 먼저 획득하고, 제출 권한과 클라이언트 assignmentVersion을 검증한 후 새 회차 저장, 같은 업로더·회사·배정의 만료 전 STAGED 파일만 ATTACHED 전환, AssignmentTransitions.transition에 검증된 클라이언트 assignmentVersion을 전달하여 IN_REVIEW. 하나라도 실패하면 DB 변경 롤백.
+공백이 아닌 메모 1–10000자, 첨부 1–3개(구현 기준), 중복 ID 거부, assignmentVersion 필수. tenantId/제출자 ID는 인증에서만 결정. ASSIGNED/REJECTED만 제출 허용. AssignmentMutationAccess.requireForMutation으로 Task·배정 잠금을 먼저 획득하고, 제출 권한과 클라이언트 assignmentVersion을 검증한 후 새 회차 저장, 같은 업로더·회사·배정의 만료 전 STAGED 파일만 ATTACHED 전환, 클라이언트 assignmentVersion과 일치함을 검증한 잠금 컨텍스트의 version을 AssignmentTransitions.transition에 전달하여 IN_REVIEW. 하나라도 실패하면 DB 변경 롤백.
 
 ## 사진
 
-01 multipart file 1개: 배정 접근 및 상태 검사, MIME/실제 파일 검증, JPEG/PNG 5MB/장 제안. 반환 id, assignmentId, status, originalName, contentType, sizeBytes, expiresAt. 저장 키 비공개. FileStorage로 로컬/S3 분리.
+01 multipart file 1개: 배정 접근 및 상태 검사, MIME/실제 파일 검증, JPEG/PNG 최대 5MiB/장. 반환 id, assignmentId, status, originalName, contentType, sizeBytes, expiresAt. 저장 키 비공개. FileStorage로 로컬/S3 분리.
 02 STAGED 업로더 및 만료 검사, ATTACHED 보고 조회 권한 검사, private/no-store 바이너리.
 03 STAGED 업로더만 삭제, ATTACHED 삭제 거부. 외부 저장소 실패 및 고아 파일 정리 정책 필요.
 
@@ -45,7 +45,7 @@ Path: assignmentId. Body: ReportSubmitRequest.
 
 ## 오류 및 통합
 
-400 COMMON_VALIDATION_FAILED / RPT_FILE_INVALID, 403 RPT_FORBIDDEN, 404 RPT_NOT_FOUND, 409 RPT_STATE_CONFLICT / RPT_ATTACHMENT_CONFLICT, 413 RPT_FILE_TOO_LARGE, 415 RPT_FILE_TYPE_UNSUPPORTED, 503 RPT_STORAGE_UNAVAILABLE. 타 회사 404, 동일 회사 권한 부족 403 제안. 실제 오류 코드·계약은 팀 합의.
+400 COMMON_VALIDATION_FAILED / RPT_FILE_INVALID, 403 RPT_FORBIDDEN, 404 RPT_NOT_FOUND, 409 RPT_STATE_CONFLICT / RPT_ATTACHMENT_CONFLICT, 413 RPT_FILE_TOO_LARGE, 415 RPT_FILE_TYPE_UNSUPPORTED, 503 RPT_STORAGE_UNAVAILABLE. 타 회사 대상은 tenant-scoped 조회로 차단하며, Report 및 Task의 대상 없음 오류는 404, 권한 부족은 403을 사용한다. 기존 Task·Organization 오류 계약도 전파될 수 있다.
 
 조회: 인증된 Actor 해결 → MembershipAccess → AssignmentAccess → Report 조회.
 
@@ -82,6 +82,12 @@ public interface AssignmentMutationAccess {
         Long assignmentId);
 }
 
+public interface AssignmentAttachmentCleanupAccess {
+    void lockForAttachmentCleanup(
+        Long tenantId,
+        Long assignmentId);
+}
+
 public interface AssignmentTransitions {
     void transition(
         AssignmentActor actor,
@@ -111,6 +117,7 @@ public record AssignmentView(
 | AssignmentAccess | com.sisa.domain.task.api |
 | AssignmentMutationAccess | com.sisa.domain.task.api |
 | AssignmentTransitions | com.sisa.domain.task.api |
+| AssignmentAttachmentCleanupAccess | com.sisa.domain.task.api |
 | AssignmentView | com.sisa.domain.task.api |
 | AssignmentActor | com.sisa.domain.task.service |
 | TaskAssignmentStatus | com.sisa.domain.task.entity |
@@ -122,6 +129,7 @@ public record AssignmentView(
 | AssignmentAccess | 상세 및 이력 조회, 조회 권한 확인 | REQUIRED / readOnly |
 | AssignmentMutationAccess | 변경 전 Task·Assignment 잠금 및 조회 권한 확인 | MANDATORY |
 | AssignmentTransitions | 최종 권한·Version·상태 검증 및 상태 전이 | REQUIRED |
+| AssignmentAttachmentCleanupAccess | 내부 Cleanup용 잠금 획득 | MANDATORY |
 
 `requireAccessible`은 쓰기 잠금을 획득하지 않는다.
 
@@ -327,78 +335,185 @@ FileStorage 후보: store(key, stream, length, contentType), open(key), delete(k
 - R08 검토: Task·Assignment → Report 순서로 잠금 획득, 검토 권한, 최신 SUBMITTED 및 IN_REVIEW, Report version과 Assignment version 계약 확인. 검토 목록과 count에 동일한 범위 필터 적용. 승인/반려 후 알림은 커밋 이후 별도 처리; NTF API 01/02 및 event_key 중복 방지는 담당 3과 협의.
 - MockMvc 9 API, ProblemDetail/CSRF/REST Docs, FileValidator/LocalFileStorage 단위 테스트, Testcontainers 동시성·롤백, 실제 JWT 연동은 별도 검증. 운영 인증 우회 금지.
 
-<<<<<<< HEAD
-## RPT-API-05~07 구현 및 테스트 결과 (2026-12-15)
+## RPT-API-05~07 구현 및 테스트 결과
 
-관련 Issue: #93
+관련 Issue: #93. 2026-12-15 구현 당시 신규 조회 테스트 28개
+(응답 DTO 6개, Service 12개, Controller 10개)와
+보고 도메인 전체 테스트 200개가 통과했다.
 
-### 구현 완료 항목
+현재 구현에서는 ReportQueryAccessAdapter를 통해 실제 인증과
+조직 및 업무 배정 권한을 연동한다.
 
-- RPT-API-05: 업무 보고 이력 조회
-- RPT-API-06: 업무 보고 상세 조회
-- RPT-API-07: 승인 대기 목록 조회
-- 조회 응답 DTO 4개 구현
-- Repository 페이지 조회 및 최신 회차 필터링
-- 회사 및 업무 배정 범위 필터링
-- 본인이 제출한 보고서의 검토 대상 제외
-- 목록 조회 및 countQuery 조건 일치
-- ReportQueryAccess 연동 계약 정의
-- ReportQueryService 구현
-- ReportQueryController 구현
-- ReportQueryConfiguration 구현
+- 페이지 기본값: page=0, size=20.
+- 허용 페이지 크기: 1~100.
+- 이력 조회: revisionNo DESC.
+- 검토 대기 목록: 최신 SUBMITTED, submittedAt ASC, id ASC.
+- 직원은 접근 가능한 배정의 본인 작성 보고만 조회한다.
+- 허용된 관리자는 해당 배정의 전체 보고 이력을 조회한다.
+- 본인이 작성한 보고서는 검토 대기 목록에서 제외한다.
+- 목록과 countQuery의 필터 조건을 일치시킨다.
+- `app.report.query.enabled`에 따라 조회 API를 활성화한다.
 
-### 페이지 처리 정책
+### T07 연동 인수 테스트 결과
 
-- 기본 페이지 번호: 0
-- 기본 페이지 크기: 20
-- 최대 페이지 크기: 100 (임시 정책)
-- 보고 이력: revisionNo DESC
-- 승인 대기 목록: submittedAt ASC, id ASC
+- [x] 실제 AssignmentMutationAccess를 이용한 Task 및 배정 잠금.
+- [x] Report·Attachment·Assignment의 동일 트랜잭션 처리.
+- [x] 중복 제출 시 한 요청만 성공하고 회차 중복 방지.
+- [x] 동시 승인·반려 시 한 요청만 성공.
+- [x] 오래된 assignmentVersion 및 Report version 거부.
+- [x] 타 회사 및 허용 범위 밖 Report 접근 거부.
+- [x] 외부 트랜잭션 롤백 시 상태·version·회차 복원.
+- [x] 첨부파일 연결 이후 삭제 및 재사용 거부.
+- [x] 만료된 STAGED 첨부 정리 및 동시 정리 정합성 검증.
+- [ ] 실제 브라우저를 이용한 프론트엔드 E2E 검증.
+- [ ] 파일 삭제 실패에 대한 영속적인 재시도 및 고아 파일 대조.
+- [ ] 알림 발송 및 중복 방지 계약 구현·검증.
 
-### 테스트 결과
+담당자 변경 후 기존 담당자 제출 거부 및 담당자 변경과 제출의
+경합은 Task 통합 테스트에서 검증되었다.
+모든 Report HTTP 경합 패턴이 검증되었다는 의미는 아니다.
 
-| 테스트 구분 | 테스트 수 | 결과 |
-|---|---:|---|
-| ReportQueryResponseTest | 6 | PASS |
-| ReportQueryServiceTest | 12 | PASS |
-| ReportQueryControllerTest | 10 | PASS |
-| 신규 테스트 합계 | 28 | PASS |
-| 보고 도메인 전체 테스트 | 200 | PASS |
 
-- 실패: 0
-- 오류: 0
-- 건너뜀: 0
-- Spotless Check: SUCCESS
-- 강제 재컴파일 및 재테스트: SUCCESS
+## PR #148 머지 후 통합 구현 계약
 
-### 미완료 및 연동 예정 항목
+이 절은 `fix/report-post-merge`의 검증된 구현 상태를 기록한다.
+앞선 R01 후보 계약이나 역사적 검증 결과와 다른 경우
+이 절의 실제 구현 설명을 우선 적용한다.
 
-- V3 업무 배정 테이블 머지 이후 DB 통합 테스트
-- 실제 인증 및 회사 소속 권한 연동
-- 지점 및 업무 배정 접근 권한 연동
-- JWT 및 Spring Security 통합 검증
-- 조회 API 조건부 활성화 검증
-- 프론트엔드 연동
-- 전체 프로젝트 통합 테스트 재수행
+### 실제 인증 및 접근 연동
 
-현재 조회 API는 app.report.query.enabled 설정으로 조건부 활성화한다.
-실제 권한 구현체 연동 전까지 기본 비활성화 상태를 유지한다.
+ReportActorResolver는 Spring Security의 인증된 AuthenticatedUser와
+TENANT scope를 확인하고 AssignmentActorResolver를 재사용한다.
 
-=======
+ReportAssignmentAuthorization은 제출자의 직원·담당자 관계와
+EXECUTE_TASK, 관리자의 REVIEW_TASK 및 배정 접근 범위를 검사한다.
 
-### T07 연동 인수 테스트 추가 항목
+ReportSubmissionAccessAdapter, ReportReviewAccessAdapter,
+ReportQueryAccessAdapter는 실제 Task 및 Organization 계약을 사용한다.
+사용자 요청에서 tenantId, userId 또는 역할을 별도로 신뢰하지 않는다.
 
-- [ ] 실제 AssignmentMutationAccess Bean을 통한 잠금 획득.
-- [ ] Report 저장 실패 시 Assignment 상태 및 version 롤백.
-- [ ] Assignment 상태 전이 실패 시 Report·Attachment 메타데이터 롤백.
-- [ ] 중복 제출 시 한 요청만 성공하고 회차 중복이 발생하지 않음.
-- [ ] 승인·반려 동시 요청 시 한 요청만 성공.
-- [ ] 담당자 변경 후 기존 담당자의 제출 거부.
-- [ ] 오래된 assignmentVersion 및 Report version 거부.
-- [ ] 타 회사 Report·Assignment·Attachment 접근 거부.
-- [ ] 권한 없는 사용자에게 상태·version 충돌 정보 노출 방지.
-- [ ] 파일 저장소 보상 및 성공적인 커밋 이후 알림 처리.
+기존 단일 ReportAssignmentAccessAdapter를 별도로 추가하지 않는다.
 
-위 항목은 Report 측 추가 인수 테스트이며,
-Task 측 테스트 통과만으로 완료 처리하지 않는다.
->>>>>>> origin/main
+검토는 본사 관리자 또는 허용된 지점 관리자에게 허용한다.
+본인이 작성한 보고는 직접 승인하거나 반려할 수 없다.
+운영 환경에서 인증 우회나 permitAll을 허용하지 않는다.
+
+### 제출 및 검토 요청
+
+- 제출: memo, attachmentIds, assignmentVersion.
+- 승인: Report version.
+- 반려: reason, Report version.
+- 제출의 assignmentVersion과 검토의 Report version은 독립적이다.
+- 제출 컨텍스트의 회사·사용자·배정·상태·version을 검증한다.
+- 첨부파일은 같은 회사·배정·업로더에 속해야 한다.
+- STAGED, reportId 없음, expiresAt 존재 및 만료 전 조건을 확인한다.
+- 모든 첨부파일 검증이 끝나기 전에는 보고서를 저장하지 않는다.
+- 상태 전이 예외는 성공 응답으로 변환하지 않는다.
+
+### 첨부파일 저장 및 제한
+
+| 항목 | 현재 구현 |
+|---|---|
+| 파일 형식 | JPEG, PNG |
+| 보고당 첨부 | 1~3개 |
+| 파일 크기 | 최대 5MiB |
+| 이미지 가로·세로 크기 | 각각 최대 8192픽셀 |
+| 총 픽셀 수 | 최대 25,000,000 |
+| 임시 보존 기간 | 기본 24시간 |
+| 저장소 구현 | LocalFileStorage |
+| Docker 저장 경로 | /app/report-storage |
+| Docker named volume | report_storage |
+| 컨테이너 UID/GID | 10001:10001 |
+| Spring multipart 전송 제한 | 파일 및 요청 각각 6MiB |
+| Nginx 업로드 경로 제한 | 6MiB |
+
+업로드 요청의 multipart 필드명은 `file`이다.
+서버 생성 UUID 저장 키와 실제 저장 경로는 외부에 공개하지 않는다.
+
+사진 조회는 인증 및 접근 권한 검사 후 바이너리로 반환하며,
+Cache-Control private/no-store 및 X-Content-Type-Options nosniff를 사용한다.
+
+업로드는 사전 권한 확인 및 파일 저장 이후 짧은 DB 트랜잭션으로
+Task와 배정을 잠그고 권한·상태를 재확인한다.
+
+DB 저장 시도 전 실패 또는 확인된 롤백에서는 파일 삭제 보상을
+시도한다. 커밋 결과가 불명확하면 정상 파일 손실을 방지하기 위해
+파일을 보존하고 대조에 필요한 로그를 기록한다.
+
+사용자 삭제는 업로더 본인의 STAGED 파일에 한하며,
+ATTACHED 파일은 삭제할 수 없다.
+
+### 기능 활성화 설정
+
+| 설정 | 기본 Spring 설정 | Docker Compose |
+|---|---|---|
+| app.report.submit.enabled | false | REPORT_ENABLED |
+| app.report.review.enabled | false | REPORT_ENABLED |
+| app.report.query.enabled | false | REPORT_ENABLED |
+| app.report.attachment.enabled | false | REPORT_ENABLED |
+| app.report.cleanup.enabled | false | false |
+
+Docker Compose의 REPORT_ENABLED는 기본 true이다.
+일반 Spring 실행에서는 Report 기능을 사용하려면
+필요한 기능 플래그와 저장 경로를 명시적으로 설정해야 한다.
+
+APP_REPORT_STORAGE_ROOT는 Compose에서 /app/report-storage를 사용한다.
+report_storage Volume은 DB Volume과 별도로 보존한다.
+
+### 만료 첨부파일 Cleanup
+
+AssignmentAttachmentCleanupAccess는 신뢰된 내부 배치 작업만
+사용하는 잠금 전용 계약이다. 외부 HTTP API를 추가하지 않는다.
+
+사용자 인증을 대신하거나 사용자 권한을 부여하는 인터페이스가 아니다.
+양수 tenantId와 assignmentId 및 기존 쓰기 트랜잭션을 요구한다.
+Task와 Assignment를 tenant 조건으로 잠그고 관계를 재확인한다.
+Assignment의 상태나 version을 변경하지 않는다.
+
+ReportAttachmentCleanupAccessAdapter가 이 계약을 이용한다.
+
+AttachmentCleanupJob은 외부 트랜잭션 없이 시작한다.
+
+1. 만료된 STAGED 후보를 최대 100개 조회한다.
+2. 각 후보를 독립적인 DB 트랜잭션으로 처리한다.
+3. Task → TaskAssignment → ReportAttachment 순서로 잠근다.
+4. 회사·배정·STAGED·reportId 없음·만료 여부를 다시 확인한다.
+5. 첨부 메타데이터 삭제 및 flush를 실행한다.
+6. 실제 DB 커밋 성공이 확인된 경우에만 물리 파일을 삭제한다.
+7. 이미 삭제되었거나 상태가 변경된 후보는 건너뛴다.
+
+정리 결과는 scanned, deleted, skipped, failed로 기록한다.
+
+AttachmentCleanupSchedulingConfiguration은
+app.report.cleanup.enabled=true인 경우에만 스케줄러를 등록한다.
+
+- app.report.cleanup.initial-delay: 기본 PT1H.
+- app.report.cleanup.fixed-delay: 기본 PT1H.
+
+자동 Cleanup은 기본 Spring 설정과 Compose 모두에서 비활성화한다.
+파일 삭제 실패의 영속적인 재시도, 고아 파일 대조,
+프로세스 중단 복구 및 다중 인스턴스 운영 정책은 별도 과제이다.
+
+### 통합 검증 결과
+
+| 검증 항목 | 결과 |
+|---|---|
+| Task 전체 테스트 | 157/157 |
+| Report 전체 테스트 | 344/344 |
+| Task·Report 합계 | 501/501 |
+| ReportWorkflowApiIntegrationTest | 17/17 |
+| ReportApiActivationIntegrationTest | 3/3 |
+| AttachmentCleanupSchedulingConfigurationTest | 2/2 |
+| AssignmentTransitionServiceIntegrationTest | 35/35 |
+
+실제 Spring Bean, MySQL·Redis Testcontainers, 로그인, 회사 선택,
+JWT 및 MockMvc를 이용하여 핵심 보고 흐름을 검증했다.
+
+Docker 이미지 빌드, 비루트 저장소 접근, 신규 Volume 영속성,
+Compose 기능 활성화 및 Nginx 구문을 검증했다.
+
+실제 브라우저 E2E와 외부 운영 서버 배포 검증을 완료했다는 의미는 아니다.
+전체 Backend 회귀 테스트는 최종 검증 단계에서 별도로 수행한다.
+
+ReportHistoryAccess 및 배포된 Task의 취소 확장,
+알림 발송 연동은 현재 완료 범위에 포함하지 않는다.

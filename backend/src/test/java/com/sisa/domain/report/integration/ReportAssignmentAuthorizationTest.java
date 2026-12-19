@@ -140,4 +140,78 @@ class ReportAssignmentAuthorizationTest {
         canSubmit,
         canReview);
   }
+
+  @Test
+  void allowsBranchWideSubmission() {
+
+    AssignmentView view = createView(null, true, false);
+
+    assertSame(view, authorization.requireSubmitAllowed(staff, view));
+
+    verify(membershipAccess).requireBranch(1L, 10L, 20L, BranchAction.EXECUTE_TASK);
+  }
+
+  @Test
+  void allowsManagerOfTargetBranch() {
+
+    AssignmentActor manager =
+        new AssignmentActor(
+            3L, 10L, 300L, TaskRole.BRANCH_MANAGER, Set.of(20L), Set.of(), Set.of(20L));
+
+    AssignmentView view = createView(100L, false, true);
+
+    assertSame(view, authorization.requireReviewAllowed(manager, view));
+
+    verify(membershipAccess).requireBranch(3L, 10L, 20L, BranchAction.REVIEW_TASK);
+  }
+
+  @Test
+  void rejectsManagerOfAnotherBranch() {
+
+    AssignmentActor manager =
+        new AssignmentActor(
+            3L, 10L, 300L, TaskRole.BRANCH_MANAGER, Set.of(99L), Set.of(), Set.of(99L));
+
+    AssignmentView view = createView(100L, false, true);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class, () -> authorization.requireReviewAllowed(manager, view));
+
+    assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
+
+    verifyNoInteractions(membershipAccess);
+  }
+
+  @Test
+  void executePermissionFailurePrecedesStateConflict() {
+
+    AssignmentView view = createView(100L, false, false);
+
+    BusinessException denied = new BusinessException(ReportErrorCode.FORBIDDEN);
+
+    doThrow(denied).when(membershipAccess).requireBranch(1L, 10L, 20L, BranchAction.EXECUTE_TASK);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class, () -> authorization.requireSubmitAllowed(staff, view));
+
+    assertSame(denied, exception);
+  }
+
+  @Test
+  void reviewPermissionFailurePrecedesStateConflict() {
+
+    AssignmentView view = createView(100L, false, false);
+
+    BusinessException denied = new BusinessException(ReportErrorCode.FORBIDDEN);
+
+    doThrow(denied).when(membershipAccess).requireBranch(2L, 10L, 20L, BranchAction.REVIEW_TASK);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class, () -> authorization.requireReviewAllowed(reviewer, view));
+
+    assertSame(denied, exception);
+  }
 }

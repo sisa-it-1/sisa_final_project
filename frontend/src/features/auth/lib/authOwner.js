@@ -24,7 +24,7 @@ function renewalTime(expiresAt, now) {
   return Math.max(now + 5000, expiresAt - lead)
 }
 
-export function createAuthOwner(queryClient, { origin, browser = globalThis, tokens = store }) {
+export function createAuthOwner(queryClient, { origin, browser = globalThis, tokens = store, env }) {
   const listeners = new Set()
   let snapshot = { ...anonymous, status: "initializing" }
   let session = null
@@ -159,6 +159,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function checkSession() {
     if (disposed || !coordinator || signingOut) return
     coordinator.reconcile()
+    coordinator.google.check()
     if (!session || coordinator.contextActive) return
 
     const now = Date.now()
@@ -217,6 +218,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
 
   function pageHide(event) {
     if (!event.persisted) dispose()
+    else coordinator.google.actions.cancel()
   }
 
   async function start() {
@@ -228,8 +230,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     }
     try {
       if (typeof AbortSignal.any !== "function") throw new ApiError("authentication")
-      coordinator = createCoordinatedAuth({ getUser: () => session?.user ?? null, onChange, sendMutation },
-        { origin, browser, tokens })
+      coordinator = createCoordinatedAuth({
+        getUser: () => session?.user ?? null, onChange, sendMutation, requireGuest, executeLogin,
+      }, { origin, browser, tokens, env })
     } catch {
       queryClient.clear()
       publish(unavailable("auth.unavailable"))
@@ -262,17 +265,28 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function requireGuest(signal) {
     if (disposed || signal?.aborted) throw new ApiError("cancelled")
     if (!coordinator || snapshot.status === "unavailable") throw new ApiError("authentication")
-    if (signingOut || snapshot.status !== "anonymous" || coordinator.active) throw new ApiError("busy")
+    if (signingOut || snapshot.status !== "anonymous" || coordinator.active || coordinator.csrfActive) {
+      throw new ApiError("busy")
+    }
   }
 
-  async function signIn(credentials, signal) {
+  // A rendered guest action can outlive both the render and its session state.
+  function canStartGuestAction() {
+    if (disposed || !coordinator) return false
+    try {
+      coordinator.reconcile()
+      requireGuest()
+      return !["pending", "uncertain", "unavailable"].includes(coordinator.controlStatus)
+    } catch {
+      return false
+    }
+  }
+
+  async function executeLogin(begin, signal) {
     requireGuest(signal)
     const pending = { ...anonymous, status: "authenticating" }
     const controller = new AbortController()
-    const login = coordinator.login(
-      credentials,
-      signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-    )
+    const login = begin(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal)
     try {
       publish(pending, { propagate: true })
       await login
@@ -341,7 +355,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   function guestOperation(name) {
     return async (data, signal) => {
       requireGuest(signal)
-      return coordinator[name](data, signal)
+      const pending = coordinator[name](data, signal)
+      coordinator.google.actions.cancel()
+      return pending
     }
   }
 
@@ -379,7 +395,9 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       return () => listeners.delete(listener)
     },
     actions: {
-      signIn,
+      canStartGuestAction,
+      get google() { return coordinator?.google.actions ?? null },
+      signIn: (credentials, signal) => executeLogin(waiting => coordinator.login(credentials, waiting), signal),
       signOut,
       selectTenant,
       signup: guestOperation("signup"),

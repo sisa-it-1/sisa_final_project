@@ -5,6 +5,11 @@ spring:
   application:
     name: finalProject
 
+  servlet:
+    multipart:
+      max-file-size: 6MB
+      max-request-size: 6MB
+
   jpa:
     hibernate:
       ddl-auto: validate
@@ -144,6 +149,21 @@ app:
     login:
       cookie:
         secure: ${AUTH_REFRESH_COOKIE_SECURE:true}
+  report:
+    submit:
+      enabled: false
+    review:
+      enabled: false
+    query:
+      enabled: false
+    attachment:
+      enabled: false
+    cleanup:
+      enabled: false
+    storage:
+      max-file-size: 5MB
+      staged-ttl: 24h
+
 management:
   endpoints:
     web:

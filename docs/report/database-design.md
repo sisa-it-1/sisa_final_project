@@ -2,7 +2,7 @@
 
 > Issue #28 (R01) · [담당 04 상세 개발지시서](https://drive.google.com/file/d/1zpPsSOVu6IjudV8Y2DF2wfij4gA3REpE/view) 반영 · 팀 검토 초안 (구현/테스트 및 합의 완료 아님)
 
-12_09 Database Design v0.1, PART 10–11, 17 기반 검토 초안. V4__create_report_tables.sql은 팀장 배정 및 V2/V3 선행 스키마 확인 후 구현한다. 적용된 SQL은 수정하지 않는다.
+12_09 Database Design v0.1, PART 10–11, 17 기반 검토 초안. V4__create_report_tables.sql은 PR #148에서 main에 반영되었다. V2/V3 선행 스키마와 연계하며 적용된 SQL은 수정하지 않는다.
 
 ## reports
 
@@ -52,7 +52,7 @@
 - FK (tenant_id, uploaded_by) → tenant_memberships(tenant_id,user_id)
 - UQ(storage_key), IDX(tenant_id,assignment_id,report_id), IDX(status,expires_at)
 - CHECK size_bytes > 0. STAGED: report_id NULL, expires_at NOT NULL. ATTACHED: report_id NOT NULL, expires_at NULL.
-- 임시 보존 24시간 제안. 연결된 파일과 과거 보고는 삭제하지 않음. 만료 청소/삭제와 제출 간 경합 방지.
+- 임시 보존 기본 24시간. 연결된 파일과 과거 보고는 삭제하지 않음. 만료 청소/삭제와 제출 간 경합 방지.
 
 ## JPA / 무결성
 
@@ -151,3 +151,32 @@ Task 상태 전이, version 증가, 동시성, 외부 트랜잭션 참여 및
 추가로 검증해야 한다.
 
 본 절은 기존 테이블 구조나 DB Migration을 변경하지 않는다.
+
+
+## PR #148 통합 구현 및 Cleanup 계약
+
+기존 V4 테이블, FK, UNIQUE, CHECK 및 인덱스를 유지한다.
+이번 변경은 새로운 컬럼이나 Migration을 추가하지 않는다.
+
+일반 보고 제출 및 검토에서는 Task → Assignment → Report →
+ReportAttachment 순서로 필요한 잠금을 획득한다.
+
+Cleanup은 AssignmentAttachmentCleanupAccess를 사용하여
+Task 및 Assignment를 먼저 잠근 뒤 첨부파일을 잠금 조회한다.
+일반 사용자의 권한 검사와는 분리된 내부 배치 전용 계약이다.
+
+- 신규 Cleanup 대상은 만료된 STAGED 및 report_id IS NULL 조건이다.
+- 잠금 획득 후 tenant_id, assignment_id, 상태와 만료를 재검증한다.
+- ATTACHED 첨부 및 과거 보고 회차는 보존한다.
+- Cleanup은 Report나 Assignment의 상태와 version을 변경하지 않는다.
+- 개별 첨부파일의 DB 삭제 커밋이 확인된 이후 물리 파일을 삭제한다.
+- DB 롤백 또는 커밋 결과 불명확 시 파일을 삭제하지 않는다.
+- 물리 파일 삭제 실패는 로그에 기록한다.
+- 영속적인 삭제 재시도와 고아 파일 대조는 아직 미구현이다.
+
+실제 MySQL 통합 테스트에서 중복 제출, 동시 검토,
+제출과 첨부 삭제의 경합, 외부 트랜잭션 롤백,
+만료 첨부 정리 및 중복 Cleanup을 검증했다.
+
+자동 Cleanup 기본 설정은 false이다.
+자세한 설정과 운영 제한 사항은 [API 설계](api-design.md)를 참조한다.

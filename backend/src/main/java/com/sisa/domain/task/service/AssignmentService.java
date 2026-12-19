@@ -1,8 +1,10 @@
 package com.sisa.domain.task.service;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.organization.access.BranchAction;
 import com.sisa.domain.organization.access.MembershipAccess;
 import com.sisa.domain.organization.entity.MembershipStatus;
+import com.sisa.domain.organization.entity.TenantMembership;
 import com.sisa.domain.organization.repository.BranchMembershipRepository;
 import com.sisa.domain.organization.repository.TenantMembershipRepository;
 import com.sisa.domain.task.dto.AssigneeUpdateRequest;
@@ -36,6 +38,7 @@ public class AssignmentService {
   private final BranchMembershipRepository branchMembershipRepository;
   private final TaskRepository taskRepository;
   private final MembershipAccess membershipAccess;
+  private final NotificationCreationService notificationCreationService;
 
   /** T06: 배정 담당자 변경 */
   @Transactional
@@ -86,14 +89,22 @@ public class AssignmentService {
     }
 
     Long targetMembershipId = request.getAssigneeMembershipId();
+    Long previousMembershipId = assignment.getTenantMembershipId();
+
+    TenantMembership targetMembership = null;
 
     if (targetMembershipId != null) {
-      validateAssignee(actor, assignment, targetMembershipId);
+      targetMembership = validateAssignee(actor, assignment, targetMembershipId);
     }
 
     assignment.changeAssignee(targetMembershipId);
 
     TaskAssignment saved = taskAssignmentRepository.saveAndFlush(assignment);
+
+    if (targetMembership != null && !Objects.equals(previousMembershipId, targetMembershipId)) {
+      notificationCreationService.notifyTaskAssigned(
+          saved.getTenantId(), targetMembership.getUserId(), saved.getId(), saved.getVersion());
+    }
 
     return AssigneeUpdateResponse.from(saved);
   }
@@ -265,18 +276,21 @@ public class AssignmentService {
   }
 
   /** 담당자 유효성 검증 */
-  private void validateAssignee(
+  private TenantMembership validateAssignee(
       AssignmentActor actor, TaskAssignment assignment, Long targetMembershipId) {
 
-    tenantMembershipRepository
-        .findByTenantIdAndId(actor.tenantId(), targetMembershipId)
-        .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
-        .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
+    TenantMembership targetMembership =
+        tenantMembershipRepository
+            .findByTenantIdAndId(actor.tenantId(), targetMembershipId)
+            .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
+            .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
 
     branchMembershipRepository
         .findByTenantIdAndBranchIdAndTenantMembershipId(
             actor.tenantId(), assignment.getBranchId(), targetMembershipId)
         .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
         .orElseThrow(() -> new BusinessException(TaskErrorCode.TASK_ACCESS_DENIED));
+
+    return targetMembership;
   }
 }

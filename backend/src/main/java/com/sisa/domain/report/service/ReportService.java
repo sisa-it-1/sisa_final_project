@@ -1,5 +1,6 @@
 package com.sisa.domain.report.service;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.dto.request.ReportSubmitRequest;
 import com.sisa.domain.report.dto.response.ReportSubmitResponse;
 import com.sisa.domain.report.entity.Report;
@@ -9,6 +10,8 @@ import com.sisa.domain.report.repository.ReportAttachmentRepository;
 import com.sisa.domain.report.repository.ReportRepository;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionContext;
 import com.sisa.domain.report.service.ReportSubmissionAccess.SubmissionState;
+import com.sisa.domain.task.entity.TaskAssignment;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import com.sisa.global.error.BusinessException;
 import com.sisa.global.error.CommonErrorCode;
 import java.time.Clock;
@@ -30,6 +33,8 @@ public class ReportService {
   private final ReportAttachmentRepository reportAttachmentRepository;
   private final ReportSubmissionAccess submissionAccess;
   private final Clock clock;
+  private final TaskAssignmentRepository taskAssignmentRepository;
+  private final NotificationCreationService notificationCreationService;
 
   /** 업무 보고서를 제출하거나 재제출한다. */
   @Transactional
@@ -44,6 +49,8 @@ public class ReportService {
 
     // 현재 사용자의 권한을 확인하고 업무 배정 잠금을 획득한다.
     SubmissionContext context = submissionAccess.lockForSubmission(assignmentId);
+
+    validateSubmissionContext(context, assignmentId);
 
     // 사용자가 조회한 배정 버전과 현재 DB 버전을 비교한다.
     if (context.version() != request.assignmentVersion()) {
@@ -83,7 +90,7 @@ public class ReportService {
 
     // 모든 첨부파일의 소유권과 상태를 검사한다.
     for (ReportAttachment attachment : attachments) {
-      validateAttachment(attachment, assignmentId, userId, now);
+      validateAttachment(attachment, tenantId, assignmentId, userId, now);
     }
 
     // 새로운 보고서 객체를 생성한다.
@@ -102,6 +109,15 @@ public class ReportService {
 
     // 변경사항을 DB에 반영하고 제약조건 오류를 확인한다.
     reportRepository.flush();
+
+    // 잠금이 유지된 업무 배정에서 대상 지점을 조회하고 제출 알림을 저장한다.
+    TaskAssignment assignment =
+        taskAssignmentRepository
+            .findByTenantIdAndId(tenantId, assignmentId)
+            .orElseThrow(() -> new BusinessException(ReportErrorCode.NOT_FOUND));
+
+    notificationCreationService.notifyReportSubmitted(
+        tenantId, assignment.getBranchId(), assignmentId, savedReport.getId(), userId);
 
     // 보고서 제출 결과를 반환한다.
     return ReportSubmitResponse.from(savedReport, "IN_REVIEW");
@@ -123,9 +139,36 @@ public class ReportService {
     }
   }
 
+  /** 잠금 조회로 반환된 내부 제출 정보를 검증한다. */
+  private void validateSubmissionContext(SubmissionContext context, Long assignmentId) {
+
+    if (context == null
+        || context.tenantId() == null
+        || context.tenantId() <= 0
+        || context.userId() == null
+        || context.userId() <= 0
+        || context.version() < 0
+        || context.state() == null) {
+      throw new BusinessException(ReportErrorCode.FORBIDDEN);
+    }
+
+    if (!Objects.equals(context.assignmentId(), assignmentId)) {
+      throw new BusinessException(ReportErrorCode.NOT_FOUND);
+    }
+  }
+
   /** 첨부파일의 소유권, 업무 배정 및 사용 가능 상태를 검사한다. */
   private void validateAttachment(
-      ReportAttachment attachment, Long assignmentId, Long userId, LocalDateTime now) {
+      ReportAttachment attachment,
+      Long tenantId,
+      Long assignmentId,
+      Long userId,
+      LocalDateTime now) {
+
+    // 다른 회사의 첨부파일은 사용할 수 없다.
+    if (!Objects.equals(attachment.getTenantId(), tenantId)) {
+      throw new BusinessException(ReportErrorCode.NOT_FOUND);
+    }
 
     // 다른 업무에 등록된 첨부파일은 사용할 수 없다.
     if (!Objects.equals(attachment.getAssignmentId(), assignmentId)) {
@@ -140,12 +183,12 @@ public class ReportService {
     }
 
     // 이미 연결된 첨부파일은 다시 사용할 수 없다.
-    if (!attachment.isStaged()) {
+    if (!attachment.isStaged() || attachment.getReportId() != null) {
       throw new BusinessException(ReportErrorCode.ATTACHMENT_CONFLICT);
     }
 
     // 유효기간이 지난 첨부파일은 사용할 수 없다.
-    if (attachment.isExpired(now)) {
+    if (attachment.getExpiresAt() == null || attachment.isExpired(now)) {
       throw new BusinessException(ReportErrorCode.ATTACHMENT_CONFLICT);
     }
   }

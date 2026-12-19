@@ -1,7 +1,7 @@
 package com.sisa.domain.community.controller;
 
+import static com.sisa.domain.community.controller.CommunityCsrfTestSupport.csrfFromEndpoint;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -79,7 +79,7 @@ class PostControllerTest {
         .perform(
             post("/api/boards/{boardId}/posts", boardId)
                 .with(loginAs(TenantContext.tenant(tenantId)))
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"会議のお知らせ\",\"content\":\"本文です\"}"))
         .andExpect(status().isCreated())
@@ -96,7 +96,7 @@ class PostControllerTest {
         .perform(
             post("/api/boards/{boardId}/posts", boardId)
                 .with(loginAs(TenantContext.tenant(tenantId)))
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"\",\"content\":\"本文です\"}"))
         .andExpect(status().isBadRequest())
@@ -138,7 +138,7 @@ class PostControllerTest {
         .perform(
             patch("/api/posts/{postId}", postId)
                 .with(loginAs(TenantContext.tenant(tenantId)))
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"会議は10時から\",\"version\":0}"))
         .andExpect(status().isOk())
@@ -156,7 +156,7 @@ class PostControllerTest {
             delete("/api/posts/{postId}", postId)
                 .param("version", "0")
                 .with(loginAs(TenantContext.tenant(tenantId)))
-                .with(csrf()))
+                .with(csrfFromEndpoint(mockMvc)))
         .andExpect(status().isNoContent());
   }
 

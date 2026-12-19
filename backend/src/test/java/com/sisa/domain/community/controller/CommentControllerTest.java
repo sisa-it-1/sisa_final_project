@@ -1,7 +1,7 @@
 package com.sisa.domain.community.controller;
 
+import static com.sisa.domain.community.controller.CommunityCsrfTestSupport.csrfFromEndpoint;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -82,7 +82,7 @@ class CommentControllerTest {
         .perform(
             post("/api/posts/{postId}/comments", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"content\":\"了解です\"}"))
         .andExpect(status().isCreated())
@@ -99,7 +99,7 @@ class CommentControllerTest {
         .perform(
             post("/api/posts/{postId}/comments", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"content\":\" \"}"))
         .andExpect(status().isBadRequest())
@@ -125,7 +125,7 @@ class CommentControllerTest {
         .perform(
             patch("/api/comments/{commentId}", commentId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"content\":\"了解しました\",\"version\":0}"))
         .andExpect(status().isOk())
@@ -142,7 +142,7 @@ class CommentControllerTest {
         .perform(
             patch("/api/comments/{commentId}", commentId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"content\":\"古い画面から\",\"version\":0}"))
         .andExpect(status().isConflict())
@@ -158,7 +158,7 @@ class CommentControllerTest {
             delete("/api/comments/{commentId}", commentId)
                 .param("version", "0")
                 .with(loginAsWriter())
-                .with(csrf()))
+                .with(csrfFromEndpoint(mockMvc)))
         .andExpect(status().isNoContent());
   }
 

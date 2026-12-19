@@ -3,6 +3,7 @@ package com.sisa.domain.report.config;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+import com.sisa.domain.notification.service.NotificationCreationService;
 import com.sisa.domain.report.controller.AttachmentController;
 import com.sisa.domain.report.controller.ReportQueryController;
 import com.sisa.domain.report.controller.ReportReviewController;
@@ -26,6 +27,7 @@ import com.sisa.domain.report.service.ReportSubmissionAccess;
 import com.sisa.domain.report.storage.FileStorage;
 import com.sisa.domain.report.storage.FileValidator;
 import com.sisa.domain.report.storage.StorageProperties;
+import com.sisa.domain.task.repository.TaskAssignmentRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -78,6 +80,8 @@ class ReportServiceConfigurationTest {
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
         .withBean(ReportAttachmentRepository.class, () -> mock(ReportAttachmentRepository.class))
         .withBean(ReportSubmissionAccess.class, () -> mock(ReportSubmissionAccess.class))
+        .withBean(TaskAssignmentRepository.class, () -> mock(TaskAssignmentRepository.class))
+        .withBean(NotificationCreationService.class, () -> mock(NotificationCreationService.class))
         .run(
             context -> {
               assertNull(context.getStartupFailure());
@@ -99,6 +103,7 @@ class ReportServiceConfigurationTest {
         .withPropertyValues("app.report.review.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
         .withBean(ReportReviewAccess.class, () -> mock(ReportReviewAccess.class))
+        .withBean(NotificationCreationService.class, () -> mock(NotificationCreationService.class))
         .run(
             context -> {
               assertNull(context.getStartupFailure());
@@ -184,6 +189,8 @@ class ReportServiceConfigurationTest {
         .withPropertyValues("app.report.submit.enabled=true")
         .withBean(ReportRepository.class, () -> mock(ReportRepository.class))
         .withBean(ReportAttachmentRepository.class, () -> mock(ReportAttachmentRepository.class))
+        .withBean(TaskAssignmentRepository.class, () -> mock(TaskAssignmentRepository.class))
+        .withBean(NotificationCreationService.class, () -> mock(NotificationCreationService.class))
         .run(
             context -> {
               // 필수 권한 구현체가 없으면 서버 시작에 실패해야 한다.

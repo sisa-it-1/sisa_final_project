@@ -118,4 +118,79 @@ class ReportSubmissionAccessAdapterTest {
 
     return new AssignmentView(30L, 10L, 20L, 100L, status, 3L, true, false);
   }
+
+  @Test
+  void rejectsForeignTenantSubmissionContext() {
+
+    when(actorResolver.requireActor()).thenReturn(actor);
+
+    BusinessException exception =
+        assertThrows(
+            BusinessException.class,
+            () ->
+                adapter.markInReview(
+                    new SubmissionContext(999L, 1L, 30L, 3L, SubmissionState.ASSIGNED)));
+
+    assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
+
+    verifyNoInteractions(transitions);
+  }
+
+  @Test
+  void rejectsNullSubmissionContext() {
+
+    when(actorResolver.requireActor()).thenReturn(actor);
+
+    BusinessException exception =
+        assertThrows(BusinessException.class, () -> adapter.markInReview(null));
+
+    assertEquals(ReportErrorCode.FORBIDDEN, exception.getErrorCode());
+
+    verifyNoInteractions(transitions);
+  }
+
+  @Test
+  void rejectsUnsupportedAssignmentStatuses() {
+
+    when(actorResolver.requireActor()).thenReturn(actor);
+
+    for (TaskAssignmentStatus status :
+        Set.of(
+            TaskAssignmentStatus.IN_REVIEW,
+            TaskAssignmentStatus.APPROVED,
+            TaskAssignmentStatus.CANCELLED)) {
+
+      AssignmentView view = createView(status);
+
+      when(mutationAccess.requireForMutation(actor, 30L)).thenReturn(view);
+
+      BusinessException exception =
+          assertThrows(BusinessException.class, () -> adapter.lockForSubmission(30L));
+
+      assertEquals(ReportErrorCode.STATE_CONFLICT, exception.getErrorCode());
+
+      verify(authorization).requireSubmitAllowed(actor, view);
+    }
+
+    verifyNoInteractions(transitions);
+  }
+
+  @Test
+  void rejectsMissingLockedAssignmentVersion() {
+
+    AssignmentView view =
+        new AssignmentView(30L, 10L, 20L, 100L, TaskAssignmentStatus.ASSIGNED, null, true, false);
+
+    when(actorResolver.requireActor()).thenReturn(actor);
+
+    when(mutationAccess.requireForMutation(actor, 30L)).thenReturn(view);
+
+    BusinessException exception =
+        assertThrows(BusinessException.class, () -> adapter.lockForSubmission(30L));
+
+    assertEquals(ReportErrorCode.STATE_CONFLICT, exception.getErrorCode());
+
+    verify(authorization).requireSubmitAllowed(actor, view);
+    verifyNoInteractions(transitions);
+  }
 }

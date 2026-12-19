@@ -30,6 +30,10 @@ function candidate(accessToken = payload.accessToken) {
   return store.createAccessToken({ ...payload, accessToken }, Date.now())
 }
 
+function refreshedSession(profile = user) {
+  return { candidate: candidate(), user: profile, context: { scope: payload.scope, tenantId: payload.tenantId } }
+}
+
 function delayed() {
   const started = Promise.withResolvers()
   const reply = Promise.withResolvers()
@@ -46,7 +50,7 @@ function delayed() {
 
 function setup(t, {
   existing = null,
-  refresh = () => ({ candidate: candidate(), user }),
+  refresh = () => refreshedSession(),
   getMe = () => latest,
   onChange,
 } = {}) {
@@ -126,7 +130,7 @@ test("a synchronous reentrant caller joins, a later request starts a new flight"
   const { coordinator, counts } = setup(t, {
     refresh() {
       nested ??= coordinator.request()
-      return { candidate: candidate(), user }
+      return refreshedSession()
     },
   })
   const session = await coordinator.request()
@@ -186,7 +190,7 @@ for (const [name, refreshed, me, existing = user, confirmations = 1] of [
 ]) {
   test(`${name} prevents commitment and blocks replacement`, async t => {
     const { coordinator, changes, counts } = setup(t, {
-      existing, refresh: () => ({ candidate: candidate(), user: refreshed }), getMe: () => me,
+      existing, refresh: () => refreshedSession(refreshed), getMe: () => me,
     })
     await fails(coordinator.request(), "invalidResponse")
     await fails(coordinator.request(), "authentication")
@@ -198,7 +202,7 @@ for (const [name, refreshed, me, existing = user, confirmations = 1] of [
 
 test("an invalid candidate never reaches Me", async t => {
   const { coordinator, counts } = setup(t, {
-    refresh: () => ({ candidate: { ...candidate(), accessToken: "invalid" }, user }),
+    refresh: () => ({ ...refreshedSession(), candidate: { ...candidate(), accessToken: "invalid" } }),
   })
   await fails(coordinator.request(), "authentication")
   assert.equal(coordinator.blocked, true)
@@ -294,7 +298,7 @@ test("cancelling one waiter leaves the shared signal and the other waiter intact
   await fails(cancelled, "cancelled")
   assert.equal(signal.aborted, false)
   assert.equal(listeners(first.signal), 0)
-  response.resolve({ candidate: candidate(), user })
+  response.resolve(refreshedSession())
   assert.deepEqual((await remaining).user, latest)
   assert.equal(listeners(second.signal), 0)
   counts(1, 1)
@@ -311,7 +315,7 @@ for (const success of [true, false]) {
     await Promise.all(waiting)
     assert.equal(signal.aborted, false)
     assert.equal(coordinator.active, true)
-    if (success) response.resolve({ candidate: candidate(), user })
+    if (success) response.resolve(refreshedSession())
     else response.reject(new ApiError("network"))
     await coordinator.whenSettled()
     assert.equal(coordinator.active, false)
@@ -348,7 +352,7 @@ for (const success of [true, false]) {
     await fails(coordinator.request(), "authentication")
     assert.throws(() => coordinator.commitVerifiedLogin(coordinator.generation, candidate(), other),
       { kind: "busy" })
-    if (success) response.resolve({ candidate: candidate(), user })
+    if (success) response.resolve(refreshedSession())
     else response.reject(new ApiError("timeout"))
     await fails(waiting, "cancelled")
     await drained
@@ -363,7 +367,7 @@ for (const success of [true, false]) {
     const newMe = delayed()
     const { coordinator, changes, counts } = setup(t, {
       existing: user,
-      refresh: () => ({ candidate: candidate(), user: changes.length ? other : user }),
+      refresh: () => refreshedSession(changes.length ? other : user),
       getMe: (...args) => (changes.length ? newMe : oldMe).respond(...args),
     })
     const original = coordinator.generation
@@ -399,7 +403,7 @@ test("only a current verified login releases the barrier", async t => {
   let first = true
   const { coordinator, counts } = setup(t, {
     refresh() {
-      if (!first) return { candidate: candidate(), user: other }
+      if (!first) return refreshedSession(other)
       first = false
       throw new ApiError("timeout")
     },

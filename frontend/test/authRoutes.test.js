@@ -19,6 +19,8 @@ import koErrors from "../src/i18n/locales/ko/errors.json" with { type: "json" }
 const src = new URL("../src/", import.meta.url)
 const compiled = new Map()
 for (const path of [
+  "features/auth/components/GoogleAuthSection.jsx", "features/auth/components/SignupForm.jsx",
+  "pages/SignupPage.jsx", "pages/VerifyEmailPage.jsx", "features/auth/components/VerifyEmailForm.jsx",
   "features/auth/context/AuthProvider.jsx", "app/router/GuestRoute.jsx", "app/router/ProtectedRoute.jsx",
   "components/common/LoadingState.jsx", "components/common/ErrorState.jsx", "components/ui/button.jsx",
   "features/auth/components/LogoutButton.jsx", "features/auth/components/LoginForm.jsx",
@@ -57,6 +59,9 @@ const { LogoutButton } = await import("../src/features/auth/components/LogoutBut
 const { AppSidebar } = await import("../src/components/layout/AppSidebar.jsx")
 const { MobileNavigation } = await import("../src/components/layout/MobileNavigation.jsx")
 const { default: LoginPage } = await import("../src/pages/LoginPage.jsx")
+const { default: SignupPage } = await import("../src/pages/SignupPage.jsx")
+const { default: VerifyEmailPage } = await import("../src/pages/VerifyEmailPage.jsx")
+const { useGoogleAuth } = await import("../src/features/auth/hooks/useGoogleAuth.js")
 hooks.deregister()
 
 const i18n = createInstance()
@@ -236,4 +241,59 @@ test("mobile trigger is labelled and the portal source mounts the shared action 
   const source = readFileSync(new URL("components/layout/MobileNavigation.jsx", src), "utf8")
   assert.match(source, /<Dialog\.Content[\s\S]*<AppNavigation[\s\S]*<LogoutButton \/>[\s\S]*<\/Dialog\.Content>/)
   assert.doesNotMatch(source, /signOut|authApi/)
+})
+
+for (const [language, locale] of [["ja", ja], ["ko", ko]]) {
+  test(`${language} Google preparation follows both local forms without starting GIS`, () => {
+    const google = { getSnapshot: () => ({ enabled: true, status: "idle" }) }
+    const guest = { status: "anonymous", google }
+    for (const [Page, action] of [[LoginPage, "login"], [SignupPage, "signup"]]) {
+      const html = renderPage(h(Page), guest, language)
+      const [form, after] = html.split("</form>")
+      assert.ok(form.includes('type="submit"') && !form.includes(locale.googleAuth[action]))
+      assert.ok(after.includes(locale.googleAuth.or))
+      assert.match(after, /<button [^>]*type="button"/)
+      assert.ok(after.includes(locale.googleAuth[action]))
+      assert.ok(!html.includes("data-google-button"))
+      for (const lifecycle of [null, { getSnapshot: () => ({ enabled: false, status: "idle" }) }]) {
+        const hidden = renderPage(h(Page), { ...guest, google: lifecycle }, language)
+        assert.ok(!hidden.includes(locale.googleAuth[action]) && !hidden.includes(locale.googleAuth.or))
+      }
+    }
+    const verification = renderPage(h(VerifyEmailPage), guest, language)
+    assert.ok(verification.includes(locale.verifyEmail.resendTitle))
+    assert.ok(!verification.includes(locale.googleAuth.signup))
+  })
+
+  test(`${language} ready host, submission, conflict and reload render distinct guest markup`, () => {
+    function page(status, owner = "anonymous", error = null) {
+      const google = { getSnapshot: () => ({ status, enabled: true, reloadRequired: !!error, error }) }
+      return renderPage(h(LoginPage), { status: owner, google }, language)
+    }
+    const ready = page("ready")
+    assert.match(ready, /<div data-google-button[^>]*><\/div>/)
+    assert.ok(ready.includes(locale.googleAuth.cancel))
+    assert.doesNotMatch(ready, /<button [^>]*type="submit"[^>]*disabled/)
+    for (const status of ["submitting", "settling"]) {
+      const html = page(status, "authenticating")
+      assert.ok(html.includes(locale.googleAuth[status]) && !html.includes("data-google-button"))
+      assert.match(html, /<button [^>]*type="submit"[^>]*disabled/)
+      assert.equal(html.includes(locale.googleAuth.cancel + "<"), status === "submitting")
+    }
+    const failure = page("failed", "anonymous", { code: "AUTH_EMAIL_ALREADY_EXISTS" })
+    assert.ok(failure.includes(locale.googleAuth.existingEmail))
+    assert.ok(failure.includes(locale.googleAuth.reloadRequired))
+    assert.ok(!failure.includes(locale.googleAuth.login))
+    assert.equal(failure.match(/role="alert"/g).length, 1)
+  })
+}
+
+test("leaving signup entry disconnects the Google view even with a ready snapshot", () => {
+  function SignupStage({ delivery }) {
+    const { section } = useGoogleAuth(!delivery)
+    return section.view?.ready ? "ready" : "hidden"
+  }
+  const snapshot = { status: "anonymous", google: { getSnapshot: () => ({ status: "ready", enabled: true }) } }
+  assert.equal(renderPage(h(SignupStage, { delivery: null }), snapshot), "ready")
+  assert.equal(renderPage(h(SignupStage, { delivery: "SENT" }), snapshot), "hidden")
 })
