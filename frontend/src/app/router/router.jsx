@@ -1,4 +1,4 @@
-import {
+﻿import {
   Building2,
   ClipboardList,
   Mail,
@@ -116,19 +116,16 @@ export const router = createBrowserRouter([
         element: <AppLayout navigation={navigation} homeTo="/app" />,
         children: [
           { path: "app", Component: AccountPage },
-<<<<<<< HEAD
           { path: "app/reports", Component: ReportPage },
-=======
           { path: "tasks", Component: TaskListPage },
           { path: "tasks/new", Component: TaskCreatePage },
           { path: "tasks/:taskId", Component: TaskDetailPage },
           { path: "assignments", Component: AssignmentListPage },
           { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
->>>>>>> 9a5b0d6 (feat: implement task management UI)
           ...(import.meta.env.DEV
             ? [
                 {
-                  // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
+                  // 鴉싩ㅎ?믧겦?뜹뎺??렡鹽뷸씮?믦〃鹽뷩걵?싥갂PI ?귛뫜?겹겒?꾠귚폏鹽얇굮?뉎굤?욍걟?뗣겏?삯씊?믢퐳?딁쎍??
                   Component: TenantRequired,
                   children: [
                     { path: "community", Component: BoardListPage },
@@ -190,3 +187,4 @@ export const router = createBrowserRouter([
     ],
   },
 ])
+
