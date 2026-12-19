@@ -6,6 +6,7 @@ import { isTaskAccessDenied } from "../lib/taskWriteFlow.js"
 import { TaskQueryState } from "../components/TaskQueryState"
 import { taskLongId } from "../lib/taskApiContract.js"
 import { canChangeAssignment } from "../lib/taskActionPolicy.js"
+import { reportSubmitPath, reportHistoryPath } from "../lib/taskActionPolicy.js"
 import { useAssignment, useUpdateAssignee } from "../hooks/useAssignmentQueries"
 
 export default function AssignmentDetailPage() {
@@ -46,6 +47,8 @@ function AssignmentEditor({ assignment, context, assignmentId, blocked, submit }
   )
   const updateAssignee = useUpdateAssignee(context, assignmentId)
   const canChange = canChangeAssignment(assignment.status)
+  const submitPath = reportSubmitPath(assignment)
+  const historyPath = submitPath ? null : reportHistoryPath(assignment)
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -99,6 +102,18 @@ function AssignmentEditor({ assignment, context, assignmentId, blocked, submit }
             {updateAssignee.isPending ? "변경 중..." : "담당자 변경"}
           </button>
         </form>
+      )}
+
+      {submitPath && (
+        <Link to={submitPath}
+          className="inline-block rounded-md bg-primary px-4 py-2 text-primary-foreground">
+          {assignment.status === "REJECTED" ? "보고 재제출" : "보고 작성"}
+        </Link>
+      )}
+      {historyPath && (
+        <Link className="block underline" to={historyPath}>
+          보고 이력 보기
+        </Link>
       )}
 
       <Link className="underline" to="/assignments">
