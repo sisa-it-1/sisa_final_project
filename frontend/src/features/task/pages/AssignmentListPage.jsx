@@ -1,35 +1,23 @@
 ﻿import { useState } from "react"
-import { Link, useSearchParams } from "react-router"
-import { useQuery } from "@tanstack/react-query"
-import { protectedApi } from "@/api/protectedApi"
-import { useAuth } from "@/features/auth/hooks/useAuth"
+import { Link, useOutletContext } from "react-router"
 import { useAssignments } from "../hooks/useAssignmentQueries"
+import { TaskPagination } from "../components/TaskPagination"
+import { TaskQueryState } from "../components/TaskQueryState"
+import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
+import { taskQueryScope } from "../lib/taskQueryScope.js"
 
 export default function AssignmentListPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const { user } = useAuth()
-  const tenantId = searchParams.get("tenantId") ?? ""
-  const [status, setStatus] = useState("")
+  const context = useOutletContext()
+  return <AssignmentListSession key={JSON.stringify([context?.userId, context?.tenantId])} context={context} />
+}
 
-  const tenantsQuery = useQuery({
-    queryKey: ["organization", "myTenants", user?.userId ?? null],
-    enabled: Boolean(user?.userId),
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const result = await protectedApi.get("/tenants/me", { signal })
-      return result.items ?? []
-    },
-  })
-
-  const assignmentsQuery = useAssignments(tenantId, {
-    page: 0,
-    size: 20,
-    ...(status ? { status } : {}),
-  })
-
-  function selectTenant(value) {
-    setSearchParams(value ? { tenantId: value } : {})
-  }
+function AssignmentListSession({ context }) {
+  const { ready } = taskQueryScope(context)
+  const [list, setList] = useState(INITIAL_TASK_LIST)
+  const assignmentsQuery = useAssignments(context, taskListParams(list))
+  const visible = ready && assignmentsQuery.isSuccess && !assignmentsQuery.isFetching && !assignmentsQuery.isError
+  const navigation = visible ? taskPageNavigation(assignmentsQuery.data, list.page) : null
+  const showItems = navigation && !navigation.outOfRange
 
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6 p-6">
@@ -40,44 +28,28 @@ export default function AssignmentListPage() {
 
       <div className="flex flex-wrap gap-3">
         <label className="space-y-1">
-          <span className="block text-sm">테넌트</span>
-          <select className="rounded-md border p-2" value={tenantId}
-            onChange={(event) => selectTenant(event.target.value)}>
-            <option value="">테넌트를 선택하세요</option>
-            {(tenantsQuery.data ?? []).map((tenant) => (
-              <option key={tenant.tenantId} value={tenant.tenantId}>
-                {tenant.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="space-y-1">
           <span className="block text-sm">상태</span>
-          <select className="rounded-md border p-2" value={status}
-            onChange={(event) => setStatus(event.target.value)}>
+          <select className="rounded-md border p-2" value={list.status}
+            onChange={event => setList(current => selectTaskStatus(current, event.target.value))}>
             <option value="">전체</option>
-            <option value="PENDING">대기</option>
-            <option value="IN_PROGRESS">진행 중</option>
-            <option value="COMPLETED">완료</option>
+            <option value="ASSIGNED">할당</option>
+            <option value="IN_REVIEW">검토 중</option>
+            <option value="APPROVED">승인</option>
+            <option value="REJECTED">반려</option>
             <option value="CANCELLED">취소</option>
           </select>
         </label>
       </div>
 
-      {tenantsQuery.isPending && <p>테넌트 정보를 불러오는 중입니다...</p>}
-      {tenantsQuery.error && <p role="alert">테넌트 정보를 불러오지 못했습니다.</p>}
-      {assignmentsQuery.isPending && <p>할당 업무를 불러오는 중입니다...</p>}
-      {assignmentsQuery.error && <p role="alert">할당 업무 조회에 실패했습니다.</p>}
+      {!ready && <p>먼저 테넌트를 선택해 주세요.</p>}
+      {ready && <TaskQueryState query={assignmentsQuery} pageMismatch={visible && navigation === null} />}
 
-      {!tenantId && <p>먼저 테넌트를 선택해 주세요.</p>}
-
-      {tenantId && !assignmentsQuery.isPending && !assignmentsQuery.error && (
+      {showItems && (
         <section className="space-y-3">
-          {(assignmentsQuery.data ?? []).length === 0 ? (
+          {(assignmentsQuery.data?.items ?? []).length === 0 ? (
             <p className="rounded-lg border p-6 text-center">할당된 업무가 없습니다.</p>
           ) : (
-            assignmentsQuery.data.map((assignment) => (
+            assignmentsQuery.data.items.map((assignment) => (
               <article key={assignment.id} className="rounded-lg border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -91,7 +63,7 @@ export default function AssignmentListPage() {
                     </p>
                   </div>
                   <Link className="rounded-md border px-3 py-2 underline"
-                    to={`/assignments/${assignment.id}?tenantId=${tenantId}`}>
+                    to={`/assignments/${assignment.id}`}>
                     상세 보기
                   </Link>
                 </div>
@@ -101,6 +73,8 @@ export default function AssignmentListPage() {
         </section>
       )}
 
+      {navigation && <TaskPagination navigation={navigation} disabled={assignmentsQuery.isFetching}
+        onPage={page => setList(current => ({ ...current, page }))} />}
       <nav className="flex gap-3 border-t pt-4">
         <Link className="underline" to="/tasks">작업 목록</Link>
       </nav>

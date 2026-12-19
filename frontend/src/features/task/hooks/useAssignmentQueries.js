@@ -1,38 +1,38 @@
 ﻿import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { taskApi } from "../api/taskApi"
+import { taskQueryScope } from "../lib/taskQueryScope.js"
 
-export function useAssignments(tenantId, params = {}) {
+export function useAssignments(context, params = {}) {
+  const { tenantId, ready, assignmentsKey } = taskQueryScope(context)
   return useQuery({
-    queryKey: ["assignments", tenantId, params],
-    enabled: Boolean(tenantId),
+    queryKey: [...assignmentsKey, "list", params],
+    enabled: ready,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const result = await taskApi.getAssignments(tenantId, params, signal)
-      return result.items ?? result.content ?? []
-    },
+    queryFn: ({ signal }) => taskApi.getAssignments(tenantId, params, signal),
   })
 }
 
-export function useAssignment(tenantId, assignmentId) {
+export function useAssignment(context, assignmentId) {
+  const { tenantId, ready, assignmentsKey } = taskQueryScope(context)
   return useQuery({
-    queryKey: ["assignments", tenantId, "detail", assignmentId],
-    enabled: Boolean(tenantId && assignmentId),
+    queryKey: [...assignmentsKey, "detail", assignmentId],
+    enabled: ready && Boolean(assignmentId),
     retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: ({ signal }) => taskApi.getAssignment(tenantId, assignmentId, signal),
   })
 }
 
-export function useUpdateAssignee(tenantId, assignmentId) {
+export function useUpdateAssignee(context, assignmentId) {
+  const { tenantId, assignmentsKey } = taskQueryScope(context)
   const queryClient = useQueryClient()
 
   return useMutation({
+    retry: false,
     mutationFn: (data) => taskApi.updateAssignee(tenantId, assignmentId, data),
-    onSuccess: (result) => {
-      queryClient.setQueryData(
-        ["assignments", tenantId, "detail", assignmentId],
-        result,
-      )
-      queryClient.invalidateQueries({ queryKey: ["assignments", tenantId] })
-    },
+    // AssigneeUpdateResponse is not AssignmentDetailResponse.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: assignmentsKey, refetchType: "none" }),
   })
 }

@@ -1,28 +1,27 @@
 ﻿import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
-import { Link } from "react-router"
-import { Plus, ClipboardList } from "lucide-react"
-import { protectedApi } from "@/api/protectedApi"
+import { Link, useOutletContext } from "react-router"
+import { Plus } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
-import { LoadingState } from "@/components/common/LoadingState"
-import { ErrorState } from "@/components/common/ErrorState"
 import { EmptyState } from "@/components/common/EmptyState"
 import { Button } from "@/components/ui/button"
 import { useTasks } from "../hooks/useTaskQueries"
+import { TaskPagination } from "../components/TaskPagination"
+import { TaskQueryState } from "../components/TaskQueryState"
+import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
+import { taskQueryScope } from "../lib/taskQueryScope.js"
 
 export default function TaskListPage() {
-  const [tenantId, setTenantId] = useState("")
-  const [status, setStatus] = useState("")
+  const context = useOutletContext()
+  return <TaskListSession key={JSON.stringify([context?.userId, context?.tenantId])} context={context} />
+}
 
-  const tenantsQuery = useQuery({
-    queryKey: ["organization", "myTenants"],
-    queryFn: async () => {
-      const result = await protectedApi.get("/tenants/me")
-      return result.items ?? []
-    },
-  })
-
-  const tasksQuery = useTasks(tenantId, status)
+function TaskListSession({ context }) {
+  const { ready } = taskQueryScope(context)
+  const [list, setList] = useState(INITIAL_TASK_LIST)
+  const tasksQuery = useTasks(context, taskListParams(list))
+  const visible = ready && tasksQuery.isSuccess && !tasksQuery.isFetching && !tasksQuery.isError
+  const navigation = visible ? taskPageNavigation(tasksQuery.data, list.page) : null
+  const showItems = navigation && !navigation.outOfRange
 
   return (
     <div className="space-y-6">
@@ -31,7 +30,7 @@ export default function TaskListPage() {
         description="테넌트의 작업을 조회하고 관리합니다."
         actions={
           <Button asChild>
-            <Link to={`/tasks/new${tenantId ? `?tenantId=${tenantId}` : ""}`}>
+            <Link to="/tasks/new">
               <Plus className="size-4" /> 작업 생성
             </Link>
           </Button>
@@ -40,24 +39,10 @@ export default function TaskListPage() {
 
       <div className="flex flex-wrap gap-3">
         <select
-          aria-label="테넌트 선택"
-          className="h-10 rounded-md border bg-background px-3 text-sm"
-          value={tenantId}
-          onChange={event => setTenantId(event.target.value)}
-        >
-          <option value="">테넌트를 선택하세요</option>
-          {(tenantsQuery.data ?? []).map(tenant => (
-            <option key={tenant.tenantId} value={tenant.tenantId}>
-              {tenant.name}
-            </option>
-          ))}
-        </select>
-
-        <select
           aria-label="작업 상태"
           className="h-10 rounded-md border bg-background px-3 text-sm"
-          value={status}
-          onChange={event => setStatus(event.target.value)}
+          value={list.status}
+          onChange={event => setList(current => selectTaskStatus(current, event.target.value))}
         >
           <option value="">전체 상태</option>
           <option value="DRAFT">임시저장</option>
@@ -66,29 +51,18 @@ export default function TaskListPage() {
         </select>
       </div>
 
-      {tenantsQuery.isPending && <LoadingState />}
-      {tenantsQuery.isError && <ErrorState onRetry={tenantsQuery.refetch} />}
+      {!ready && <EmptyState title="테넌트 정보가 없습니다." />}
+      {ready && <TaskQueryState query={tasksQuery} pageMismatch={visible && navigation === null} />}
 
-      {!tenantsQuery.isPending && tenantsQuery.data?.length === 0 && (
-        <EmptyState title="소속된 테넌트가 없습니다." />
-      )}
+      {showItems && tasksQuery.data.items.length === 0 && <EmptyState title="작업이 없습니다." />}
 
-      {tenantId && tasksQuery.isPending && <LoadingState />}
-      {tenantId && tasksQuery.isError && (
-        <ErrorState onRetry={tasksQuery.refetch} />
-      )}
-
-      {tenantId && !tasksQuery.isPending && !tasksQuery.isError &&
-        tasksQuery.data?.length === 0 && <EmptyState title="작업이 없습니다." />}
-
-      {tenantId && !tasksQuery.isPending && !tasksQuery.isError &&
-        tasksQuery.data?.length > 0 && (
+      {showItems && tasksQuery.data.items.length > 0 && (
           <div className="overflow-hidden rounded-xl border bg-card">
             <ul className="divide-y">
-              {tasksQuery.data.map(task => (
+              {tasksQuery.data.items.map(task => (
                 <li key={task.id} className="p-4">
                   <Link
-                    to={`/tasks/${task.id}?tenantId=${tenantId}`}
+                    to={`/tasks/${task.id}`}
                     className="flex items-center justify-between gap-4 hover:underline"
                   >
                     <div className="min-w-0">
@@ -106,12 +80,9 @@ export default function TaskListPage() {
             </ul>
           </div>
         )}
-      {!tenantId && !tenantsQuery.isPending && tenantsQuery.data?.length > 0 && (
-        <div className="rounded-xl border p-8 text-center text-muted-foreground">
-          <ClipboardList className="mx-auto mb-3 size-8" />
-          테넌트를 선택하면 작업 목록을 확인할 수 있습니다.
-        </div>
-      )}
+      {navigation && <TaskPagination navigation={navigation} disabled={tasksQuery.isFetching}
+        onPage={page => setList(current => ({ ...current, page }))} />}
+      <Link className="underline" to="/assignments">할당 업무 목록</Link>
     </div>
   )
 }

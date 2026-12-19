@@ -1,5 +1,11 @@
 import { useState } from "react"
-import { Link, useParams, useSearchParams } from "react-router"
+import { Link, useParams, useOutletContext } from "react-router"
+import { useTaskWriteFlow } from "../hooks/useTaskWriteFlow.js"
+import { TaskWriteFeedback } from "../components/TaskWriteFeedback"
+import { isTaskAccessDenied } from "../lib/taskWriteFlow.js"
+import { TaskQueryState } from "../components/TaskQueryState"
+import { taskLongId } from "../lib/taskApiContract.js"
+import { canMutateDraft } from "../lib/taskActionPolicy.js"
 import {
   useCancelTask,
   usePublishTask,
@@ -9,59 +15,76 @@ import {
 
 export default function TaskDetailPage() {
   const { taskId } = useParams()
-  const [searchParams] = useSearchParams()
-  const tenantId = searchParams.get("tenantId") ?? ""
-  const { data: task, isPending, error, refetch } = useTask(tenantId, taskId)
-
-  if (!tenantId) return <p>테넌트 정보가 없습니다. 작업 목록에서 다시 접근해 주세요.</p>
-  if (isPending) return <p>작업 정보를 불러오는 중입니다...</p>
-  if (error) {
-    return (
-      <section>
-        <p>작업 정보를 불러오지 못했습니다.</p>
-        <button type="button" onClick={() => refetch()}>다시 시도</button>
-      </section>
-    )
-  }
-  if (!task) return <p>작업을 찾을 수 없습니다.</p>
-
-  return <TaskDetailEditor key={`${task.id}-${task.version}`} task={task} tenantId={tenantId} taskId={taskId} />
+  const context = useOutletContext()
+  return <TaskDetailRoute key={JSON.stringify([context?.userId, context?.tenantId, taskId])}
+    context={context} taskId={taskId} />
 }
 
-function TaskDetailEditor({ task, tenantId, taskId }) {
+function TaskDetailRoute({ context, taskId }) {
+  const query = useTask(context, taskId)
+  if (!context?.tenantId) return <p>테넌트 정보가 없습니다. 작업 목록에서 다시 접근해 주세요.</p>
+  if (query.isPending || (query.isFetching && !query.isFetchedAfterMount)) return <p>작업 정보를 불러오는 중입니다...</p>
+  if (!query.data && query.isError) {
+    return <TaskQueryState query={query} />
+  }
+  if (!query.data) return <p>작업을 찾을 수 없습니다.</p>
+
+  return <TaskDetailSession query={query} context={context} taskId={taskId} />
+}
+
+function TaskDetailSession({ query, context, taskId }) {
+  const { flow, state } = useTaskWriteFlow(query.data)
+  const blocked = state.phase !== "ready" || query.isError || query.isFetching || state.hidden
+  const hidden = state.hidden || isTaskAccessDenied(query.error)
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <TaskWriteFeedback state={state} query={query} onReload={() => flow.reload(query.refetch)} />
+      {!hidden && <TaskDetailEditor key={state.revision} task={state.detail} context={context} taskId={taskId}
+        blocked={blocked} submit={write => flow.submit(write, query.refetch)} />}
+      {hidden && <Link className="underline" to="/tasks">작업 목록으로</Link>}
+    </div>
+  )
+}
+
+function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
   const [title, setTitle] = useState(task.title ?? "")
   const [content, setContent] = useState(task.content ?? "")
   const [dueAt, setDueAt] = useState(task.dueAt?.slice(0, 16) ?? "")
   const [branchIds, setBranchIds] = useState("")
 
-  const updateTask = useUpdateTask(tenantId, taskId)
-  const publishTask = usePublishTask(tenantId, taskId)
-  const cancelTask = useCancelTask(tenantId, taskId)
+  const updateTask = useUpdateTask(context, taskId)
+  const publishTask = usePublishTask(context, taskId)
+  const cancelTask = useCancelTask(context, taskId)
 
-  const isDraft = task.status === "DRAFT"
+  const isDraft = canMutateDraft(task.status)
 
   async function handleUpdate(event) {
     event.preventDefault()
-    await updateTask.mutateAsync({
+    if (blocked || !isDraft) return
+    await submit(() => updateTask.mutateAsync({
       version: task.version,
       title,
       content,
       dueAt: dueAt.length === 16 ? `${dueAt}:00` : dueAt,
-    })
+    }))
   }
 
   async function handlePublish() {
-    const ids = branchIds.split(",").map((value) => value.trim()).filter(Boolean)
-    if (ids.length === 0 || ids.some((id) => !/^[1-9]\d*$/.test(id))) {
-      window.alert("게시할 지점 ID를 쉼표로 구분해 입력해 주세요.")
+    if (blocked || !isDraft) return
+    const ids = branchIds.split(",").map(value => value.trim()).filter(Boolean)
+    try {
+      if (!ids.length || new Set(ids).size !== ids.length) throw new TypeError("Invalid branches")
+      ids.forEach(id => taskLongId(id, "branchId"))
+    } catch {
+      window.alert("올바른 지점 ID를 중복 없이 쉼표로 구분해 입력해 주세요.")
       return
     }
-    await publishTask.mutateAsync({ version: task.version, branchIds: ids })
+    await submit(() => publishTask.mutateAsync({ version: task.version, branchIds: ids }))
   }
 
   async function handleCancel() {
-    if (!window.confirm("이 작업을 취소하시겠습니까?")) return
-    await cancelTask.mutateAsync({ version: task.version })
+    if (blocked || !isDraft || !window.confirm("이 작업을 취소하시겠습니까?")) return
+    await submit(() => cancelTask.mutateAsync({ version: task.version }))
   }
 
   return (
@@ -71,7 +94,7 @@ function TaskDetailEditor({ task, tenantId, taskId }) {
           <h1 className="text-2xl font-bold">작업 상세</h1>
           <p className="text-sm text-muted-foreground">작업 ID: {task.id}</p>
         </div>
-        <Link className="underline" to={`/tasks?tenantId=${tenantId}`}>목록으로</Link>
+        <Link className="underline" to="/tasks">목록으로</Link>
       </div>
 
       <p>상태: {task.status}</p>
@@ -81,30 +104,29 @@ function TaskDetailEditor({ task, tenantId, taskId }) {
           <span>제목</span>
           <input className="w-full rounded-md border p-2" value={title}
             onChange={(event) => setTitle(event.target.value)}
-            maxLength={200} required disabled={!isDraft} />
+            maxLength={200} required disabled={blocked || !isDraft} />
         </label>
 
         <label className="block space-y-1">
           <span>내용</span>
           <textarea className="w-full rounded-md border p-2" value={content}
             onChange={(event) => setContent(event.target.value)}
-            maxLength={10000} rows={6} disabled={!isDraft} />
+            maxLength={10000} rows={6} disabled={blocked || !isDraft} />
         </label>
 
         <label className="block space-y-1">
           <span>마감 일시</span>
           <input className="w-full rounded-md border p-2" type="datetime-local"
             value={dueAt} onChange={(event) => setDueAt(event.target.value)}
-            required disabled={!isDraft} />
+            required disabled={blocked || !isDraft} />
         </label>
 
         {isDraft && (
           <button className="rounded-md bg-primary px-4 py-2 text-primary-foreground"
-            type="submit" disabled={updateTask.isPending}>
+            type="submit" disabled={blocked || updateTask.isPending}>
             {updateTask.isPending ? "저장 중..." : "수정 저장"}
           </button>
         )}
-        {updateTask.error && <p role="alert">수정에 실패했습니다.</p>}
       </form>
 
       {isDraft && (
@@ -114,23 +136,21 @@ function TaskDetailEditor({ task, tenantId, taskId }) {
             <span>게시할 지점 ID (쉼표로 구분)</span>
             <input className="w-full rounded-md border p-2" value={branchIds}
               onChange={(event) => setBranchIds(event.target.value)}
-              placeholder="예: 1, 2, 3" />
+              placeholder="예: 1, 2, 3" disabled={blocked} />
           </label>
-          <button type="button" onClick={handlePublish} disabled={publishTask.isPending}
+          <button type="button" onClick={handlePublish} disabled={blocked || publishTask.isPending}
             className="rounded-md bg-primary px-4 py-2 text-primary-foreground">
             {publishTask.isPending ? "게시 중..." : "게시"}
           </button>
-          {publishTask.error && <p role="alert">게시하지 못했습니다. 지점 ID와 작업 상태를 확인해 주세요.</p>}
         </section>
       )}
 
-      {task.status === "PUBLISHED" && (
+      {isDraft && (
         <section className="border-t pt-4">
-          <button type="button" onClick={handleCancel} disabled={cancelTask.isPending}
+          <button type="button" onClick={handleCancel} disabled={blocked || cancelTask.isPending}
             className="rounded-md border px-4 py-2">
             {cancelTask.isPending ? "취소 중..." : "작업 취소"}
           </button>
-          {cancelTask.error && <p role="alert">작업 취소에 실패했습니다.</p>}
         </section>
       )}
     </main>

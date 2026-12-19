@@ -1,50 +1,67 @@
 ﻿import { useState } from "react"
-import { Link, useParams, useSearchParams } from "react-router"
+import { Link, useParams, useOutletContext } from "react-router"
+import { useTaskWriteFlow } from "../hooks/useTaskWriteFlow.js"
+import { TaskWriteFeedback } from "../components/TaskWriteFeedback"
+import { isTaskAccessDenied } from "../lib/taskWriteFlow.js"
+import { TaskQueryState } from "../components/TaskQueryState"
+import { taskLongId } from "../lib/taskApiContract.js"
+import { canChangeAssignment } from "../lib/taskActionPolicy.js"
 import { useAssignment, useUpdateAssignee } from "../hooks/useAssignmentQueries"
 
 export default function AssignmentDetailPage() {
   const { assignmentId } = useParams()
-  const [searchParams] = useSearchParams()
-  const tenantId = searchParams.get("tenantId") ?? ""
-  const assignmentQuery = useAssignment(tenantId, assignmentId)
+  const context = useOutletContext()
+  return <AssignmentDetailRoute key={JSON.stringify([context?.userId, context?.tenantId, assignmentId])}
+    context={context} assignmentId={assignmentId} />
+}
 
-  if (!tenantId) return <p>테넌트 정보가 없습니다.</p>
-  if (assignmentQuery.isPending) return <p>할당 업무를 불러오는 중입니다...</p>
-  if (assignmentQuery.error) {
-    return <p role="alert">할당 업무 조회에 실패했습니다.</p>
-  }
-  if (!assignmentQuery.data) return <p>할당 업무를 찾을 수 없습니다.</p>
+function AssignmentDetailRoute({ context, assignmentId }) {
+  const query = useAssignment(context, assignmentId)
+  if (!context?.tenantId) return <p>테넌트 정보가 없습니다.</p>
+  if (query.isPending || (query.isFetching && !query.isFetchedAfterMount)) return <p>할당 업무를 불러오는 중입니다...</p>
+  if (!query.data && query.isError) return <TaskQueryState query={query} />
+  if (!query.data) return <p>할당 업무를 찾을 수 없습니다.</p>
+  return <AssignmentDetailSession query={query} context={context} assignmentId={assignmentId} />
+}
 
+function AssignmentDetailSession({ query, context, assignmentId }) {
+  const { flow, state } = useTaskWriteFlow(query.data)
+  const blocked = state.phase !== "ready" || query.isError || query.isFetching || state.hidden
+  const hidden = state.hidden || isTaskAccessDenied(query.error)
   return (
-    <AssignmentEditor
-      key={`${assignmentQuery.data.id}-${assignmentQuery.data.version}`}
-      assignment={assignmentQuery.data}
-      tenantId={tenantId}
-      assignmentId={assignmentId}
-    />
+    <div className="mx-auto max-w-3xl space-y-4">
+      <TaskWriteFeedback state={state} query={query} onReload={() => flow.reload(query.refetch)} />
+      {!hidden && <AssignmentEditor key={state.revision} assignment={state.detail} context={context}
+        assignmentId={assignmentId} blocked={blocked} submit={write => flow.submit(write, query.refetch)} />}
+      {hidden && <Link className="underline" to="/assignments">할당 업무 목록으로</Link>}
+    </div>
   )
 }
 
-function AssignmentEditor({ assignment, tenantId, assignmentId }) {
+function AssignmentEditor({ assignment, context, assignmentId, blocked, submit }) {
   const [membershipId, setMembershipId] = useState(
     assignment.assigneeMembershipId == null
       ? ""
       : String(assignment.assigneeMembershipId),
   )
-  const updateAssignee = useUpdateAssignee(tenantId, assignmentId)
+  const updateAssignee = useUpdateAssignee(context, assignmentId)
+  const canChange = canChangeAssignment(assignment.status)
 
   async function handleSubmit(event) {
     event.preventDefault()
+    if (blocked || !canChange) return
 
-    if (membershipId && !/^[1-9]\d*$/.test(membershipId)) {
+    try {
+      if (membershipId) taskLongId(membershipId, "assigneeMembershipId")
+    } catch {
       window.alert("올바른 멤버십 ID를 입력해 주세요.")
       return
     }
 
-    await updateAssignee.mutateAsync({
+    await submit(() => updateAssignee.mutateAsync({
       version: assignment.version,
       assigneeMembershipId: membershipId ? membershipId : null,
-    })
+    }))
   }
 
   return (
@@ -64,27 +81,27 @@ function AssignmentEditor({ assignment, tenantId, assignmentId }) {
         <p className="whitespace-pre-wrap">{assignment.content}</p>
       </section>
 
-      <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border p-4">
-        <h2 className="font-semibold">담당자 변경</h2>
-        <label className="block space-y-1">
-          <span>담당자 멤버십 ID</span>
-          <input
-            className="w-full rounded-md border p-2"
-            value={membershipId}
-            onChange={(event) => setMembershipId(event.target.value)}
-            placeholder="멤버십 ID 입력 (빈 값은 담당자 해제)"
-          />
-        </label>
-        <button type="submit" disabled={updateAssignee.isPending}
-          className="rounded-md bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50">
-          {updateAssignee.isPending ? "변경 중..." : "담당자 변경"}
-        </button>
-        {updateAssignee.error && (
-          <p role="alert">담당자 변경에 실패했습니다. 권한과 멤버십 ID를 확인해 주세요.</p>
-        )}
-      </form>
+      {canChange && (
+        <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border p-4">
+          <h2 className="font-semibold">담당자 변경</h2>
+          <label className="block space-y-1">
+            <span>담당자 멤버십 ID</span>
+            <input
+              className="w-full rounded-md border p-2"
+              value={membershipId}
+              disabled={blocked}
+              onChange={(event) => setMembershipId(event.target.value)}
+              placeholder="멤버십 ID 입력 (빈 값은 담당자 해제)"
+            />
+          </label>
+          <button type="submit" disabled={blocked || updateAssignee.isPending}
+            className="rounded-md bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50">
+            {updateAssignee.isPending ? "변경 중..." : "담당자 변경"}
+          </button>
+        </form>
+      )}
 
-      <Link className="underline" to={`/assignments?tenantId=${tenantId}`}>
+      <Link className="underline" to="/assignments">
         할당 업무 목록으로
       </Link>
     </main>

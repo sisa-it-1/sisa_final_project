@@ -1,6 +1,8 @@
 import {
   Building2,
   ClipboardList,
+  ClipboardCheck,
+  ListTodo,
   Mail,
   MessagesSquare,
   Settings,
@@ -51,6 +53,8 @@ const navigation = [
     end: true,
   },
   { to: "/app/reports", labelKey: "reports.title", icon: ClipboardList },
+  { to: "/tasks", labelKey: "task.menu", icon: ListTodo },
+  { to: "/assignments", labelKey: "task.assignmentMenu", icon: ClipboardCheck },
   ...(import.meta.env.DEV
     ? [
         {
@@ -117,15 +121,21 @@ export const router = createBrowserRouter([
         children: [
           { path: "app", Component: AccountPage },
           { path: "app/reports", Component: ReportPage },
-          { path: "tasks", Component: TaskListPage },
-          { path: "tasks/new", Component: TaskCreatePage },
-          { path: "tasks/:taskId", Component: TaskDetailPage },
-          { path: "assignments", Component: AssignmentListPage },
-          { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
+          {
+            // Match the selected authenticated company; never select a company through a task URL.
+            Component: TenantRequired,
+            children: [
+              { path: "tasks", Component: TaskListPage },
+              { path: "tasks/new", Component: TaskCreatePage },
+              { path: "tasks/:taskId", Component: TaskDetailPage },
+              { path: "assignments", Component: AssignmentListPage },
+              { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
+            ],
+          },
           ...(import.meta.env.DEV
             ? [
                 {
-                  // 鴉싩ㅎ?믧겦?뜹뎺??렡鹽뷸씮?믦〃鹽뷩걵?싥갂PI ?귛뫜?겹겒?꾠귚폏鹽얇굮?뉎굤?욍걟?뗣겏?삯씊?믢퐳?딁쎍??
+                  // 会社を選ぶ前は掲示板を表示せず、API も呼ばない。会社を切り替えると画面を作り直す
                   Component: TenantRequired,
                   children: [
                     { path: "community", Component: BoardListPage },

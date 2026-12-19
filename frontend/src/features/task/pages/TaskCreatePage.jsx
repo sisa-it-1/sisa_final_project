@@ -1,7 +1,8 @@
 ﻿import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
-import { useNavigate, useSearchParams } from "react-router"
-import { protectedApi } from "@/api/protectedApi"
+import { useNavigate, useOutletContext } from "react-router"
+import { useTranslation } from "react-i18next"
+import { useTaskCreationFlow } from "../hooks/useTaskCreationFlow.js"
+import { taskQueryScope } from "../lib/taskQueryScope.js"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,44 +10,38 @@ import { Textarea } from "@/components/ui/textarea"
 import { useCreateTask } from "../hooks/useTaskQueries"
 
 export default function TaskCreatePage() {
+  const context = useOutletContext()
+  return <TaskCreateSession key={JSON.stringify([context?.userId, context?.tenantId])} context={context} />
+}
+
+function TaskCreateSession({ context }) {
   const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const initialTenantId = params.get("tenantId") ?? ""
-  const [tenantId, setTenantId] = useState(initialTenantId)
+  const { t } = useTranslation()
+  const { ready } = taskQueryScope(context)
+  const { flow, state } = useTaskCreationFlow()
+  const blocked = !ready || state.phase !== "ready"
   const [title, setTitle] = useState("")
   const [content, setContent] = useState("")
   const [dueAt, setDueAt] = useState("")
   const [errorMessage, setErrorMessage] = useState("")
 
-  const tenantsQuery = useQuery({
-    queryKey: ["organization", "myTenants"],
-    queryFn: async () => {
-      const result = await protectedApi.get("/tenants/me")
-      return result.items ?? []
-    },
-  })
-
-  const createMutation = useCreateTask(tenantId)
+  const createMutation = useCreateTask(context)
 
   async function handleSubmit(event) {
     event.preventDefault()
+    if (blocked) return
     setErrorMessage("")
 
-    if (!tenantId || !title.trim() || !dueAt) {
-      setErrorMessage("테넌트, 작업 제목, 마감일을 입력해 주세요.")
+    if (!ready || !title.trim() || !dueAt || title.trim().length > 200 || content.length > 10000) {
+      setErrorMessage(t("task.errors.invalidCreate"))
       return
     }
 
-    try {
-      const result = await createMutation.mutateAsync({
-        title: title.trim(),
-        content,
-        dueAt: dueAt.length === 16 ? `${dueAt}:00` : dueAt,
-      })
-      navigate(`/tasks/${result.id}?tenantId=${tenantId}`)
-    } catch {
-      setErrorMessage("작업 생성에 실패했습니다. 입력값과 권한을 확인해 주세요.")
-    }
+    await flow.submit(() => createMutation.mutateAsync({
+      title: title.trim(),
+      content,
+      dueAt: dueAt.length === 16 ? `${dueAt}:00` : dueAt,
+    }), result => navigate(`/tasks/${result.id}`))
   }
 
   return (
@@ -55,27 +50,10 @@ export default function TaskCreatePage() {
 
       <form onSubmit={handleSubmit} className="space-y-5 rounded-xl border bg-card p-5">
         <div className="space-y-2">
-          <label htmlFor="task-tenant" className="text-sm font-medium">테넌트</label>
-          <select
-            id="task-tenant"
-            required
-            value={tenantId}
-            onChange={event => setTenantId(event.target.value)}
-            className="h-10 w-full rounded-md border bg-background px-3"
-          >
-            <option value="">테넌트를 선택하세요</option>
-            {(tenantsQuery.data ?? []).map(tenant => (
-              <option key={tenant.tenantId} value={tenant.tenantId}>
-                {tenant.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="space-y-2">
           <label htmlFor="task-title" className="text-sm font-medium">작업 제목</label>
           <Input
             id="task-title"
+            disabled={blocked}
             value={title}
             onChange={event => setTitle(event.target.value)}
             maxLength={200}
@@ -88,6 +66,7 @@ export default function TaskCreatePage() {
           <label htmlFor="task-content" className="text-sm font-medium">작업 내용</label>
           <Textarea
             id="task-content"
+            disabled={blocked}
             value={content}
             onChange={event => setContent(event.target.value)}
             maxLength={10000}
@@ -100,6 +79,7 @@ export default function TaskCreatePage() {
           <label htmlFor="task-due" className="text-sm font-medium">마감일</label>
           <Input
             id="task-due"
+            disabled={blocked}
             type="datetime-local"
             value={dueAt}
             onChange={event => setDueAt(event.target.value)}
@@ -111,11 +91,16 @@ export default function TaskCreatePage() {
           <p role="alert" className="text-sm text-destructive">{errorMessage}</p>
         )}
 
+        {state.errorKey && <p role="alert" className="text-sm text-destructive">{t(state.errorKey)}</p>}
+        {["uncertain", "denied", "created"].includes(state.phase) && (
+          <p role="alert" className="text-sm text-destructive">{t(`task.creation.${state.phase}`)}</p>
+        )}
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => navigate("/tasks")}>
             취소
           </Button>
-          <Button type="submit" disabled={createMutation.isPending}>
+          <Button type="submit" disabled={blocked || createMutation.isPending}>
             {createMutation.isPending ? "저장 중..." : "작업 생성"}
           </Button>
         </div>
