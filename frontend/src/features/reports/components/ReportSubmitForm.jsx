@@ -49,6 +49,7 @@ function PhotoPreview({ file }) {
 }
 
 export default function ReportSubmitForm({
+  scope,
   initialAssignmentId = "",
   initialVersion = "",
 }) {
@@ -74,7 +75,7 @@ export default function ReportSubmitForm({
 
   // 중복 요청 방지 및 오류 처리
   function run(action, onSuccess, isSubmit = false) {
-    if (busy || uncertain) return
+    if (busy || uncertain || !scope.ready) return
 
     setMessage("")
 
@@ -150,6 +151,9 @@ export default function ReportSubmitForm({
 
     if (!canSubmit) return
 
+    // 클릭 시점의 사용자·회사 캐시만 갱신 대상으로 고정한다
+    const reportsKey = scope.baseKey
+
     const request = {
       memo: memo.trim(),
       attachmentIds: photos.map(photo => photo.id),
@@ -166,7 +170,7 @@ export default function ReportSubmitForm({
         setPhotos([])
         setVersion("")
         queryClient.invalidateQueries({
-          queryKey: ["reports"],
+          queryKey: reportsKey,
         })
       },
       true

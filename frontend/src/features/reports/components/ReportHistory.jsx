@@ -12,7 +12,7 @@ import { getReportHistory } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
 
 export default function ReportHistory({
-  userId,
+  scope,
   initialAssignmentId = "",
 }) {
   const { t } = useTranslation()
@@ -28,14 +28,14 @@ export default function ReportHistory({
   const [selectedId, setSelectedId] = useState(null)
 
   const query = useQuery({
-    queryKey: ["reports", userId, "history", assignmentId, page],
+    queryKey: scope.historyKey(assignmentId, page),
     queryFn: ({ signal }) =>
       getReportHistory(assignmentId, {
         page,
         size: 10,
         signal,
       }),
-    enabled: /^[1-9]\d{0,18}$/.test(assignmentId),
+    enabled: scope.ready && /^[1-9]\d{0,18}$/.test(assignmentId),
     gcTime: 0,
   })
 
@@ -164,7 +164,7 @@ export default function ReportHistory({
       {selectedId && (
         <ReportDetail
           key={selectedId}
-          userId={userId}
+          scope={scope}
           reportId={selectedId}
         />
       )}

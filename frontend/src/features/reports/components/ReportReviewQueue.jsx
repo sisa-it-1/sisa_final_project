@@ -12,7 +12,7 @@ import { getReviewQueue } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
 import ReportReviewActions from "./ReportReviewActions"
 
-export default function ReportReviewQueue({ userId }) {
+export default function ReportReviewQueue({ scope }) {
   const { t } = useTranslation()
 
   const [inputBranchId, setInputBranchId] = useState("")
@@ -24,7 +24,7 @@ export default function ReportReviewQueue({ userId }) {
 
   // 현재 사용자가 검토할 수 있는 보고서 목록
   const query = useQuery({
-    queryKey: ["reports", userId, "queue", branchId, page],
+    queryKey: scope.queueKey(branchId, page),
 
     queryFn: ({ signal }) =>
       getReviewQueue({
@@ -35,7 +35,7 @@ export default function ReportReviewQueue({ userId }) {
       }),
 
     // 조회 버튼을 누른 이후에만 API 호출
-    enabled: opened,
+    enabled: scope.ready && opened,
     gcTime: 0,
   })
 
@@ -186,10 +186,11 @@ export default function ReportReviewQueue({ userId }) {
       {selectedId && (
         <ReportDetail
           key={selectedId}
-          userId={userId}
+          scope={scope}
           reportId={selectedId}
           renderActions={report => (
             <ReportReviewActions
+              scope={scope}
               report={report}
               onReviewed={handleReviewed}
             />

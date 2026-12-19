@@ -11,14 +11,15 @@ import {
 } from "../api/reportApi"
 
 // 서버에 저장된 사진 조회
-function ReportPhoto({ userId, attachment }) {
+function ReportPhoto({ scope, attachment }) {
   const { t } = useTranslation()
   const image = useRef(null)
 
   const query = useQuery({
-    queryKey: ["reports", userId, "attachment", attachment.id],
+    queryKey: scope.attachmentKey(attachment.id),
     queryFn: ({ signal }) =>
       getAttachmentContent(attachment.id, signal),
+    enabled: scope.ready,
     gcTime: 0,
   })
 
@@ -54,16 +55,17 @@ function ReportPhoto({ userId, attachment }) {
 
 // 보고서 상세 정보 조회 및 표시
 export default function ReportDetail({
-  userId,
+  scope,
   reportId,
   renderActions,
 }) {
   const { t } = useTranslation()
 
   const query = useQuery({
-    queryKey: ["reports", userId, "detail", reportId],
+    queryKey: scope.detailKey(reportId),
     queryFn: ({ signal }) =>
       getReportDetail(reportId, signal),
+    enabled: scope.ready,
     gcTime: 0,
   })
 
@@ -121,7 +123,7 @@ export default function ReportDetail({
           {report.attachments.map(attachment => (
             <ReportPhoto
               key={attachment.id}
-              userId={userId}
+              scope={scope}
               attachment={attachment}
             />
           ))}
