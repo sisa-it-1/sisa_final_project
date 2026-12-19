@@ -162,8 +162,10 @@ services:
 
     restart: unless-stopped
 
-    ports:
-      - "127.0.0.1:${FRONTEND_PORT:-25173}:5173"
+    environment:
+      DOCKER_NGINX_PORT: "${NGINX_PORT:-28080}"
+      VITE_GOOGLE_AUTH_ENABLED: "${AUTH_GOOGLE_ENABLED:-false}"
+      VITE_GOOGLE_CLIENT_ID: "${AUTH_GOOGLE_CLIENT_ID:-}"
 
     volumes:
       - ./frontend/src:/app/src
@@ -190,11 +192,16 @@ services:
     image: nginx:1.31.0-alpine
     restart: unless-stopped
 
+    environment:
+      NGINX_PORT: "${NGINX_PORT:-28080}"
+      NGINX_ENVSUBST_FILTER: "^NGINX_PORT$"
+
     ports:
       - "127.0.0.1:${NGINX_PORT:-28080}:80"
+      - "127.0.0.1:${FRONTEND_PORT:-25173}:81"
 
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
 
     networks:
       proxy:

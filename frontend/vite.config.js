@@ -6,7 +6,15 @@ import { defineConfig } from 'vite'
 
 function resolveAuthOrigin({ command, mode, isPreview }) {
   if (isPreview) return null
-  if (command === 'serve' && mode === 'development') return 'http://127.0.0.1:5174'
+  if (command === 'serve' && mode === 'development') {
+    const port = env.DOCKER_NGINX_PORT
+    if (port === undefined) return 'http://127.0.0.1:5174'
+    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) {
+      throw new Error('DOCKER_NGINX_PORT must be a decimal port between 1 and 65535')
+    }
+    // Keep Docker's host-only cookies separate from those on standalone Vite.
+    return new URL(`http://localhost:${port}`).origin
+  }
   if (command !== 'build' || mode !== 'production') return null
 
   const origin = env.AUTH_PUBLIC_ORIGIN
@@ -25,13 +33,13 @@ export default defineConfig(options => ({
   },
   plugins: [react(), tailwindcss()],
   server: {
-    proxy: {
+    proxy: env.DOCKER_NGINX_PORT === undefined ? {
       // Match Nginx's /api/ location and preserve the browser's Host and Origin.
       '^/api/': {
         target: env.DEV_API_PROXY_TARGET || 'http://127.0.0.1:28080',
         changeOrigin: false,
       },
-    },
+    } : {},
   },
   preview: { proxy: {} },
   resolve: {

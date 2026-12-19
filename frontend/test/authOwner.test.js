@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { QueryClient } from "@tanstack/react-query"
 import { requestLogout } from "../src/features/auth/lib/logoutPresentation.js"
-import { configuredOrigin, development, production, setPublicOrigin } from "./authOriginFixture.js"
+import { configuredOrigin, development, production, setDockerNginxPort, setPublicOrigin } from "./authOriginFixture.js"
 import {
   createAuthOwner, credentials, login, now, origin, pause, record, rotation, setup, tokens, user,
 } from "./authOwnerFixture.js"
@@ -655,6 +655,25 @@ test("production builds without an explicit origin, preview and other modes cann
   await owner.initialize()
   await assert.rejects(owner.actions.signIn(credentials))
   assert.equal(owner.getSnapshot().notice, "auth.disabled")
+  assert.deepEqual(env.calls, [])
+})
+
+test("Docker enables auth only on its canonical browser origin", async t => {
+  setDockerNginxPort(t, "28080")
+  const dockerOrigin = configuredOrigin(development)
+  const env = setup(t, null)
+  for (const browserOrigin of ["http://localhost:28080", origin, "http://127.0.0.1:28080", "http://localhost:25173"]) {
+    env.browser.location.origin = browserOrigin
+    const owner = env.open({ origin: dockerOrigin })
+    await owner.initialize()
+    if (browserOrigin === "http://localhost:28080") {
+      assert.equal(owner.getSnapshot().status, "anonymous")
+    } else {
+      assert.equal(owner.getSnapshot().notice, "auth.origin")
+      await assert.rejects(owner.actions.signIn(credentials))
+    }
+    await owner.dispose()
+  }
   assert.deepEqual(env.calls, [])
 })
 
