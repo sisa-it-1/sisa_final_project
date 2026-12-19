@@ -1,7 +1,7 @@
 // Configuration alone says nothing about the backend, Auth Owner or session.
 export function getGoogleAuthConfig({ browser = globalThis, env } = {}) {
-  // Only Node tests supply deployment settings. In Vite the same define as
-  // Auth Owner is null for builds, Preview and unsupported server modes.
+  // Only Node tests supply deployment settings. Vite embeds the same trusted
+  // origin for Google and Auth Owner.
   if (import.meta.env?.MODE !== undefined) {
     if (browser !== globalThis) return null
     env = {
