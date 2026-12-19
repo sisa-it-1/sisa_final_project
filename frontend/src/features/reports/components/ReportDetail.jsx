@@ -3,22 +3,21 @@ import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Card, CardContent } from "@/components/ui/card"
 import { LoadingState } from "@/components/common/LoadingState"
-import { ErrorState } from "@/components/common/ErrorState"
-import { getApiErrorKey } from "@/api/errorMessages"
 import {
   getReportDetail,
   getAttachmentContent,
 } from "../api/reportApi"
+import ReportQueryFallback from "./ReportQueryFallback"
 
 // 서버에 저장된 사진 조회
-function ReportPhoto({ userId, attachment }) {
-  const { t } = useTranslation()
+function ReportPhoto({ scope, attachment }) {
   const image = useRef(null)
 
   const query = useQuery({
-    queryKey: ["reports", userId, "attachment", attachment.id],
+    queryKey: scope.attachmentKey(attachment.id),
     queryFn: ({ signal }) =>
       getAttachmentContent(attachment.id, signal),
+    enabled: scope.ready,
     gcTime: 0,
   })
 
@@ -36,10 +35,7 @@ function ReportPhoto({ userId, attachment }) {
 
   if (query.isError) {
     return (
-      <ErrorState
-        message={t(getApiErrorKey(query.error))}
-        onRetry={query.refetch}
-      />
+      <ReportQueryFallback query={query} />
     )
   }
 
@@ -54,16 +50,17 @@ function ReportPhoto({ userId, attachment }) {
 
 // 보고서 상세 정보 조회 및 표시
 export default function ReportDetail({
-  userId,
+  scope,
   reportId,
   renderActions,
 }) {
   const { t } = useTranslation()
 
   const query = useQuery({
-    queryKey: ["reports", userId, "detail", reportId],
+    queryKey: scope.detailKey(reportId),
     queryFn: ({ signal }) =>
       getReportDetail(reportId, signal),
+    enabled: scope.ready,
     gcTime: 0,
   })
 
@@ -71,10 +68,7 @@ export default function ReportDetail({
 
   if (query.isError) {
     return (
-      <ErrorState
-        message={t(getApiErrorKey(query.error))}
-        onRetry={query.refetch}
-      />
+      <ReportQueryFallback query={query} />
     )
   }
 
@@ -121,7 +115,7 @@ export default function ReportDetail({
           {report.attachments.map(attachment => (
             <ReportPhoto
               key={attachment.id}
-              userId={userId}
+              scope={scope}
               attachment={attachment}
             />
           ))}

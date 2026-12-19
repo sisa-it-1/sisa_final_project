@@ -1,0 +1,59 @@
+{
+  "reportFlow": {
+    "noAssignment": "업무 보고는 할당된 업무에서 작성합니다. 할당 목록에서 업무를 선택해 주세요.",
+    "toAssignments": "할당 목록으로",
+    "toAssignmentDetail": "할당 상세 보기",
+    "yes": "예",
+    "no": "아니요",
+    "assignment": {
+      "heading": "보고 대상 업무",
+      "branch": "지점 ID",
+      "status": "할당 상태",
+      "dueAt": "마감",
+      "noDueAt": "미정",
+      "canSubmit": "제출 가능"
+    },
+    "assignmentStatus": {
+      "ASSIGNED": "할당됨",
+      "IN_REVIEW": "검토 중",
+      "APPROVED": "승인됨",
+      "REJECTED": "반려됨",
+      "CANCELLED": "취소됨"
+    },
+    "mode": {
+      "submitTitle": "보고 작성",
+      "resubmitTitle": "보고 재제출",
+      "resubmitButton": "재제출",
+      "resubmitNotice": "반려된 보고입니다. 아래 이력에서 반려 사유를 확인한 뒤 다시 제출해 주세요.",
+      "inReview": "이 업무의 보고는 검토 중입니다. 검토가 끝날 때까지 새로 제출할 수 없습니다.",
+      "approved": "이 업무의 보고는 승인되었습니다.",
+      "cancelled": "취소된 업무이므로 보고를 제출할 수 없습니다.",
+      "notAllowed": "이 업무에 보고를 제출할 권한이 없거나 지금은 제출할 수 없는 상태입니다."
+    },
+    "reload": "다시 불러오기",
+    "reloadNotice": "표시를 최신 상태로 갱신하지 못했습니다. 다시 불러와 주세요.",
+    "outcome": {
+      "conflict": "다른 사용자가 먼저 변경했습니다. 최신 상태를 다시 불러왔으니 내용을 확인한 뒤 다시 시도해 주세요.",
+      "checking": "처리 결과를 확인하고 있습니다...",
+      "recheckFailed": "처리 결과를 확인하지 못했습니다. 다시 보내기 전에 '다시 확인'으로 현재 상태를 확인해 주세요.",
+      "recheck": "다시 확인",
+      "alreadySubmitted": "이 할당은 이미 제출된 상태입니다. 아래 이력에서 내용을 확인해 주세요.",
+      "notSubmitted": "제출되지 않은 것을 확인했습니다. 입력 내용을 확인한 뒤 다시 제출해 주세요.",
+      "alreadyReviewed": "이 보고는 이미 처리된 상태입니다. 최신 상태를 확인해 주세요.",
+      "notReviewed": "처리되지 않은 것을 확인했습니다. 내용을 확인한 뒤 다시 시도해 주세요.",
+      "uploadUncertain": "업로드 결과를 확인하지 못했습니다. 목록에 사진이 없으면 다시 올려 주세요. 서버에 임시 파일이 남을 수 있습니다.",
+      "deleteGone": "이미 삭제된 사진을 목록에서 제거했습니다.",
+      "deleteUncertain": "삭제 결과를 확인하지 못했습니다. 다시 삭제를 시도해 주세요."
+    },
+    "errors": {
+      "RPT_STATE_CONFLICT": "보고 또는 할당 상태가 이미 변경되었습니다. 최신 상태를 확인해 주세요.",
+      "RPT_ATTACHMENT_CONFLICT": "첨부 사진이 만료되었거나 이미 보고에 연결되었습니다. 사진을 삭제하고 다시 올려 주세요.",
+      "RPT_FILE_INVALID": "사진 파일이 올바르지 않습니다.",
+      "RPT_FILE_TOO_LARGE": "사진 용량이 너무 큽니다. 5MB 이하로 올려 주세요.",
+      "RPT_FILE_TYPE_UNSUPPORTED": "JPG 또는 PNG 사진만 올릴 수 있습니다.",
+      "RPT_STORAGE_UNAVAILABLE": "파일 저장소를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+      "RPT_FORBIDDEN": "이 보고에 대한 권한이 없습니다.",
+      "RPT_NOT_FOUND": "보고 또는 첨부를 찾을 수 없습니다."
+    }
+  }
+}

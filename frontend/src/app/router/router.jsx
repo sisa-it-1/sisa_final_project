@@ -122,7 +122,6 @@ export const router = createBrowserRouter([
         element: <AppLayout navigation={navigation} homeTo="/app" />,
         children: [
           { path: "app", Component: AccountPage },
-          { path: "app/reports", Component: ReportPage },
           {
             // Match the selected authenticated company; never select a company through a task URL.
             Component: TenantRequired,
@@ -133,6 +132,11 @@ export const router = createBrowserRouter([
               { path: "assignments", Component: AssignmentListPage },
               { path: "assignments/:assignmentId", Component: AssignmentDetailPage },
             ],
+          },
+          {
+            // 業務報告は選択中の会社に紐づく。会社未選択のときは画面も API も使わない
+            Component: TenantRequired,
+            children: [{ path: "app/reports", Component: ReportPage }],
           },
           {
             // 通知は選択中の会社に紐づく。会社未選択のときは画面も API も使わない
