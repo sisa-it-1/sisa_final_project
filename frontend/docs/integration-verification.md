@@ -71,6 +71,96 @@ Docker は `NGINX_PORT=48080`、旧 URL は `FRONTEND_PORT=45173`、独立 Vite 
 | 本番用 HTTPS ビルド | ローカル TLS でログイン、Secure Cookie、Refresh、Logout を確認。配備先での検証は未実施 |
 | Google 認証 | オリジン設定と既存の自動テストを確認。実 Google アカウントでの操作は未実施 |
 
+## Google認証の実アカウント統合検証（2026年12月19日）
+
+### 検証環境
+
+- 対象Issue: #100、#115
+- 基準コミット: `1aa181b`（main）
+- 実行環境: Docker Compose / Nginx / Chrome
+- 認証オリジン: `http://localhost:28080`
+- Google Identity Servicesの実Googleアカウントを使用
+- 開発用OAuth Web Client IDを使用
+- Client ID、認証情報、Token、Cookieの実値は検証記録に含めない
+
+### ブラウザー統合検証
+
+| 確認項目 | 結果 |
+| --- | --- |
+| Google認証の有効化・画面表示 | PASS |
+| Google Identity Servicesの読み込み | PASS |
+| Challenge発行・公式ログインボタン表示 | PASS |
+| 実Googleアカウントによる新規会員登録 | PASS |
+| Google ID Token検証・アプリケーション認証 | PASS |
+| 会員情報取得（Me） | PASS |
+| Refresh API・再読み込み後の認証復元 | PASS |
+| 会社選択・再読み込み後の会社コンテキスト維持 | PASS |
+| 複数タブ間の認証状態同期 | PASS |
+| Logout・他タブへの反映 | PASS |
+| 同一Googleアカウントによる再ログイン | PASS |
+| 再ログイン時の同一会員ID維持 | PASS |
+| 既存Local会員と同一メールアドレスの場合の認証拒否 | PASS |
+
+既存Local会員と同一のメールアドレスを使用した場合、
+既存の認証方法でログインするよう案内され、
+自動的なアカウント連携が発生しないことを確認した。
+
+### データベース整合性
+
+Google認証で新規登録した検証用会員について、
+以下のデータベース状態を確認した。
+
+| 確認項目 | 結果 |
+| --- | --- |
+| 会員ステータス | ACTIVE |
+| メール認証済み | YES |
+| Google認証情報の件数 | 1 |
+| Local認証情報の件数 | 0 |
+
+個人情報および実際の認証識別子は記録対象外とする。
+
+### 自動テストおよび品質検証
+
+| 項目 | 結果 |
+| --- | --- |
+| Backend Spotless Check | PASS |
+| Backend Google認証関連テスト | 255 / 255 PASS |
+| Frontend全体Node.jsテスト | 1,013 / 1,013 PASS |
+| Frontend ESLint | PASS |
+| Frontend Production Build | PASS |
+
+Backendの結果はGoogle認証関連の集中テストであり、
+Backend全体テストの実行結果ではない。
+
+Frontendの初回テストでは、Dockerコンテナから継承した
+`DOCKER_NGINX_PORT` と独立Vite環境を前提とする
+テストの期待値が一致しなかった。
+
+テストプロセスに限って実行環境の設定を除去し、
+全1,013件の成功を確認した。
+Dockerサービスの環境設定および認証実装は変更していない。
+
+再現コマンド:
+
+```bash
+docker compose exec -T frontend sh -c '
+  env -u DOCKER_NGINX_PORT \
+      -u AUTH_PUBLIC_ORIGIN \
+      -u VITE_GOOGLE_AUTH_ENABLED \
+      -u VITE_GOOGLE_CLIENT_ID \
+      node --test test/*.test.js
+'
+```
+
+### 残存確認事項
+
+- 実際の本番配備環境でのGoogle認証は未確認。
+- 公開IPアドレスのみを使用する配備ではGoogle認証を無効とする方針。
+- Googleアカウントの手動連携・連携解除は対象外。
+- Google公式ボタンの表示領域にスクロールバーが出る軽微なUI課題を確認。
+- Production Buildの既存チャンクサイズ警告は継続課題。
+- 本検証による認証ソースコード、Migration、共通設定の変更はない。
+
 ## 実行中の成果物を確認する
 
 統合前に対象コミットと作業ツリーの差分を確認します。バックエンドは[このツリーのソースからビルドした JAR](../../backend/Dockerfile)を実行します。
