@@ -3,6 +3,7 @@ package com.sisa.domain.community.controller;
 import static com.sisa.domain.community.controller.CommunityCsrfTestSupport.csrfFromEndpoint;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -145,6 +146,56 @@ class CommunityTranslationControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"fr\"}"))
         .andExpect(jsonPath("$.code").value("TRN_LANGUAGE_UNSUPPORTED"));
+  }
+
+  @Test
+  void rejectsSixthTranslationWithTooManyRequests() throws Exception {
+    for (int i = 0; i < 5; i++) {
+      mockMvc
+          .perform(
+              post("/api/posts/{postId}/translations", postId)
+                  .with(loginAsWriter())
+                  .with(csrfFromEndpoint(mockMvc))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("{\"targetLanguage\":\"ko\"}"))
+          .andExpect(status().isOk());
+    }
+
+    mockMvc
+        .perform(
+            post("/api/posts/{postId}/translations", postId)
+                .with(loginAsWriter())
+                .with(csrfFromEndpoint(mockMvc))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"targetLanguage\":\"ko\"}"))
+        .andExpect(status().isTooManyRequests())
+        .andExpect(jsonPath("$.code").value("TRN_RATE_LIMITED"))
+        .andExpect(header().doesNotExist("Retry-After"));
+  }
+
+  @Test
+  void doesNotCountUnsupportedLanguage() throws Exception {
+    // 対応していない言語を6回送っても 400 で、その後の正しい翻訳は制限されない
+    for (int i = 0; i < 6; i++) {
+      mockMvc
+          .perform(
+              post("/api/posts/{postId}/translations", postId)
+                  .with(loginAsWriter())
+                  .with(csrfFromEndpoint(mockMvc))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("{\"targetLanguage\":\"fr\"}"))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("TRN_LANGUAGE_UNSUPPORTED"));
+    }
+
+    mockMvc
+        .perform(
+            post("/api/posts/{postId}/translations", postId)
+                .with(loginAsWriter())
+                .with(csrfFromEndpoint(mockMvc))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"targetLanguage\":\"ko\"}"))
+        .andExpect(status().isOk());
   }
 
   // ===== 準備用の道具 =====
