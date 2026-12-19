@@ -94,7 +94,7 @@ notificationsは担当4と共同で仕様および実装担当を協議する。
 
 ## 5. API設計
 
-TASK-API-01〜09 は認証済みの `TENANT` スコープを要求する。処理にはトークンの選択中テナントを使用し、パスの `tenantId` と異なる場合は `403 TASK_ACCESS_DENIED` を返す。
+TASK-API-01〜10 は認証済みの `TENANT` スコープを要求する。処理にはトークンの選択中テナントを使用し、パスの `tenantId` と異なる場合は `403 TASK_ACCESS_DENIED` を返す。
 
 | API ID | Method | Endpoint | 機能 |
 |---|---|---|---|
@@ -107,7 +107,7 @@ TASK-API-01〜09 は認証済みの `TENANT` スコープを要求する。処�
 | TASK-API-07 | PATCH | /api/tenants/{tenantId}/assignments/{assignmentId}/assignee | 担当者指定 |
 | TASK-API-08 | GET | /api/tenants/{tenantId}/assignments | 割当一覧 |
 | TASK-API-09 | GET | /api/tenants/{tenantId}/assignments/{assignmentId} | 割当詳細 |
-| TASK-API-10 | GET | /api/dashboard/tasks | 業務ダッシュボード（予定） |
+| TASK-API-10 | GET | /api/tenants/{tenantId}/dashboard | 業務ダッシュボード |
 
 ## 6. 権限・連携契約
 
