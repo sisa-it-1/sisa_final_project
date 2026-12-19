@@ -54,7 +54,7 @@ export function LoginForm({ blocked, onBusy, onNavigate }) {
   // validation resolves in that gap, without blocking the transition.
   useBlocker(() => {
     active.current?.abort()
-    onNavigate()
+    onNavigate?.()
     return false
   })
   useLayoutEffect(() => () => active.current?.abort(), [])
@@ -69,8 +69,8 @@ export function LoginForm({ blocked, onBusy, onNavigate }) {
     if (active.current || busy) return
     const controller = new AbortController()
     active.current = controller
-    onBusy(true)
     try {
+      onBusy?.(true)
       await handleSubmit(async credentials => {
         if (controller.signal.aborted) return
         try {
@@ -80,8 +80,8 @@ export function LoginForm({ blocked, onBusy, onNavigate }) {
         }
       })()
     } finally {
-      onBusy(false)
       if (active.current === controller) active.current = null
+      onBusy?.(false)
     }
   }
 
