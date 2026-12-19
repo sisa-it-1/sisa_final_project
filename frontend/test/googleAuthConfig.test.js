@@ -1,14 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import viteConfig from "../vite.config.js"
 import { getGoogleAuthConfig } from "../src/features/auth/lib/googleAuthConfig.js"
+import { configuredOrigin, development, production, publicOrigin, setPublicOrigin } from "./authOriginFixture.js"
 
-const dev = { command: "serve", mode: "development" }
-function configuredOrigin(options) {
-  return JSON.parse(viteConfig(options).define["import.meta.env.AUTH_ORIGIN"])
-}
-
-const origin = configuredOrigin(dev)
+const origin = configuredOrigin(development)
 const browser = { location: { origin } }
 const suffix = ".apps.googleusercontent.com"
 const env = {
@@ -47,17 +42,66 @@ test("client ID syntax and length follow GoogleAuthProperties without trimming",
   ]) assert.equal(accepts(value), false)
 })
 
-test("builds, Preview and other modes inherit Vite's disabled authentication policy", () => {
+test("a production build without an explicit origin leaves Google disabled", t => {
+  setPublicOrigin(t, undefined)
+  const config = { ...env, AUTH_ORIGIN: configuredOrigin(production) }
+  assert.equal(config.AUTH_ORIGIN, null)
+  assert.equal(getGoogleAuthConfig({ browser, env: config }), null)
+})
+
+test("the public origin is ignored by development, preview and other modes", t => {
+  setPublicOrigin(t, publicOrigin)
+  assert.equal(configuredOrigin(development), origin)
   for (const options of [
-    { command: "build", mode: "production" },
-    { ...dev, command: "build" },
-    { ...dev, isPreview: true },
-    { ...dev, mode: "staging" },
+    { ...development, command: "build" },
+    { ...production, mode: "staging" },
+    { ...development, mode: "staging" },
+    { ...development, mode: "production" },
+    { ...development, isPreview: true },
+    { ...development, mode: "production", isPreview: true },
   ]) {
     const config = { ...env, AUTH_ORIGIN: configuredOrigin(options) }
-    assert.ok(getGoogleAuthConfig({ browser, env: config }) === null)
+    assert.equal(config.AUTH_ORIGIN, null)
+    assert.equal(getGoogleAuthConfig({ browser, env: config }), null)
   }
 })
+
+test("a production build accepts a canonical HTTPS origin with a non-default port", t => {
+  const withPort = `${publicOrigin}:8443`
+  setPublicOrigin(t, withPort)
+  assert.equal(configuredOrigin(production), withPort)
+})
+
+test("Google configuration independently requires the exact production browser origin", t => {
+  setPublicOrigin(t, publicOrigin)
+  const config = { ...env, AUTH_ORIGIN: configuredOrigin(production) }
+  assert.deepEqual(getGoogleAuthConfig({ browser: { location: { origin: publicOrigin } }, env: config }), {
+    clientId: env.VITE_GOOGLE_CLIENT_ID,
+  })
+  for (const browserOrigin of ["http://app.example.test", "https://other.example.test", `${publicOrigin}:8443`]) {
+    assert.equal(getGoogleAuthConfig({ browser: { location: { origin: browserOrigin } }, env: config }), null)
+  }
+})
+
+for (const [name, value] of [
+  ["an empty value", ""], ["a bare host", "app.example.test"], ["HTTP", "http://app.example.test"],
+  ["a wildcard", "https://*.example.test"], ["credentials", "https://user:fixture@app.example.test"],
+  ["a path", `${publicOrigin}/login`], ["a query", `${publicOrigin}?x=1`],
+  ["a fragment", `${publicOrigin}#login`], ["a trailing slash", `${publicOrigin}/`],
+  ["comma-separated origins", `${publicOrigin},https://other.example.test`],
+  ["a comma in the hostname", "https://app,other.example.test"],
+  ["space-separated origins", `${publicOrigin} https://other.example.test`],
+  ["surrounding whitespace", ` ${publicOrigin} `], ["an uppercase hostname", "https://APP.example.test"],
+  ["an explicit default port", `${publicOrigin}:443`], ["an opaque URL", "file:///index.html"],
+  ["a non-HTTPS URL with an HTTPS origin", `blob:${publicOrigin}/test`],
+]) {
+  test(`a production build rejects ${name}`, t => {
+    setPublicOrigin(t, value)
+    assert.throws(() => configuredOrigin(production), {
+      message: "AUTH_PUBLIC_ORIGIN must be a single canonical HTTPS origin without a trailing slash",
+    })
+  })
+}
 
 test("missing, opaque or noncanonical deployment origins cannot authorize a browser", () => {
   for (const value of [undefined, null, "", "null", "invalid", origin + "/", origin + "/login"]) {

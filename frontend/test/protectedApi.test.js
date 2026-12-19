@@ -7,7 +7,7 @@ import {
 import { queryClient } from "../src/app/providers/queryClient.js"
 import { ApiError } from "../src/api/errors.js"
 
-// Synthetic endpoints only. No business controllers exist in this revision.
+// Synthetic business endpoints are served by the auth owner fixture.
 const path = "/fixtures/items-1"
 const safe = { replay: true }
 const invalid = "AUTH_ACCESS_TOKEN_INVALID"
@@ -80,6 +80,31 @@ for (const method of ["post", "put", "patch", "delete"]) {
   })
 }
 
+for (const version of [0, 7]) {
+  test(`DELETE snapshots and sends version=${version} through the bodyless CSRF transport`, async t => {
+    const env = await ready(t)
+    const csrf = pause()
+    env.replies.csrf = csrf.wait
+    env.reply = () => new Response(null, { status: 204 })
+    const params = { version, active: false, q: "a & 한글" }
+    const pending = env.api.delete(path, { params, signal: new AbortController().signal })
+    params.version = 99
+    params.extra = "late"
+    await csrf.started
+    assert.deepEqual(env.calls, ["csrf"])
+    csrf.release()
+    assert.equal(await pending, null)
+    assert.deepEqual(env.calls, ["csrf", "DELETE"])
+    assert.equal(env.locks.length, 1)
+    const [request] = env.requests
+    assert.equal(request.url, origin + "/api" + path + `?version=${version}&active=false&q=a+%26+%ED%95%9C%EA%B8%80`)
+    assert.equal(request.method, "DELETE")
+    assert.equal(request.body, null)
+    assert.equal(bearer(request), "Bearer test.access.value")
+    assert.equal(request.headers.get("X-XSRF-TOKEN"), "test")
+  })
+}
+
 test("ambiguous URLs, public routes and all auth paths are excluded before CSRF or dispatch", async t => {
   const env = await ready(t)
   for (const url of ["https://example.test", origin + path, "//host", "items", "/", "/a/", "/a//b",
@@ -89,6 +114,7 @@ test("ambiguous URLs, public routes and all auth paths are excluded before CSRF 
     "/a#b", "/a b", "/x\n", "/a\u0000b", "/a%00b", "/a%23b", null, new URL(origin)]) {
     await assert.rejects(env.api.get(url, safe), { kind: "validation" })
     await assert.rejects(env.api.post(url, {}), { dispatched: false })
+    await assert.rejects(env.api.delete(url, { params: { version: 0 } }), { kind: "validation", dispatched: false })
   }
   assert.deepEqual(env.calls, [])
 })
@@ -102,9 +128,16 @@ test("no Axios configuration, extra arguments or caller credentials enter the pr
     const options = { [key]: { Authorization: "fixture" } }
     await assert.rejects(env.api.get(path, options), { kind: "validation" })
     await assert.rejects(env.api.put(path, {}, options), { dispatched: false })
+    await assert.rejects(env.api.delete(path, options), { kind: "validation", dispatched: false })
   }
   await assert.rejects(env.api.get(path, {}, {}))
-  await assert.rejects(env.api.delete(path, safe))
+  const params = { version: 0 }
+  for (const options of [{ ...safe, params }, { replay: false, params }, { data: {}, params }]) {
+    await assert.rejects(env.api.delete(path, options), { kind: "validation", dispatched: false })
+  }
+  for (const method of ["post", "put", "patch"]) {
+    await assert.rejects(env.api[method](path, {}, { params }), { kind: "validation", dispatched: false })
+  }
   await assert.rejects(env.api.patch(path, {}, safe))
   await assert.rejects(env.api.get(path, { replay: 1 }))
   await assert.rejects(env.api.get(path, { signal: {} }))
@@ -116,12 +149,15 @@ test("query and body validation reject unsupported formats without invoking conv
   let invoked = false
   const getter = { get field() { invoked = true; return "unexpected" } }
   const custom = { toJSON() { invoked = true } }
+  const conversion = { [Symbol.toPrimitive]() { invoked = true; return 1 } }
   const cycle = {}
   cycle.self = cycle
   for (const params of [getter, [], new URLSearchParams(), { q: {} }, { q: [] }, { q: null },
     { q: "a.b.c" }, { q: "Bearer secret" }, { q: "\n" }, { access_token: "x" }, { csrf: "x" },
-    { "X-XSRF-TOKEN": "x" }, { password: "x" }, { Authorization: "x" }]) {
+    { "X-XSRF-TOKEN": "x" }, { password: "x" }, { Authorization: "x" }, custom,
+    { q: conversion }, { q: { toString() { invoked = true; return "unexpected" } } }]) {
     await assert.rejects(env.api.get(path, { params, replay: true }), { kind: "validation" })
+    await assert.rejects(env.api.delete(path, { params }), { kind: "validation", dispatched: false })
   }
   for (const body of [getter, custom, cycle, undefined, null, "raw", new FormData(), new Blob(),
     new ReadableStream(), new Date(), new Array(3), { n: NaN }, { b: 1n }, { fn() {} }]) {
@@ -129,6 +165,7 @@ test("query and body validation reject unsupported formats without invoking conv
   }
   assert.equal(invoked, false)
   assert.deepEqual(env.calls, [])
+  assert.deepEqual(env.locks, [])
 })
 
 test("validation errors expose field names only and never raw request or response objects", async t => {
@@ -180,6 +217,7 @@ test("pre-aborted requests cannot renew, lock or dispatch", async t => {
   const signal = AbortSignal.abort()
   await assert.rejects(env.api.get(path, { signal }), { kind: "cancelled" })
   await assert.rejects(env.api.post(path, {}, { signal }), { kind: "cancelled", dispatched: false })
+  await assert.rejects(env.api.delete(path, { params: { version: 0 }, signal }), { kind: "cancelled", dispatched: false })
   assert.deepEqual(env.locks, [])
   assert.deepEqual(env.calls, [])
 })
@@ -458,24 +496,29 @@ for (const [reason, reply, kind] of [
 }
 
 for (const phase of ["lock", "csrf"]) {
-  for (const reason of ["expiry", "abort", "login"]) {
-    test(reason + " while waiting for " + phase + " prevents mutation", async t => {
-      const env = await ready(t)
-      const gate = pause()
-      if (phase === "lock") env.beforeGrant = gate.wait
-      else env.replies.csrf = gate.wait
-      const controller = new AbortController()
-      const write = env.api.patch(path, {}, { signal: controller.signal })
-      await gate.started
-      if (reason === "abort") controller.abort()
-      if (reason === "expiry") t.mock.timers.setTime(now + 121000)
-      if (reason === "login") env.change("login")
-      assert.equal(env.held, phase === "csrf")
-      gate.release()
-      await assert.rejects(write, { kind: reason === "expiry" ? "authentication" : "cancelled", dispatched: false })
-      assert.equal(env.held, false)
-      assert.deepEqual(env.calls, phase === "lock" ? [] : ["csrf"])
-    })
+  for (const method of ["PATCH", "DELETE"]) {
+    for (const reason of ["expiry", "abort", "login"]) {
+      test(`${reason} while waiting for ${phase} prevents ${method}`, async t => {
+        const env = await ready(t)
+        const gate = pause()
+        if (phase === "lock") env.beforeGrant = gate.wait
+        else env.replies.csrf = gate.wait
+        const controller = new AbortController()
+        const { signal } = controller
+        const write = method === "PATCH"
+          ? env.api.patch(path, {}, { signal })
+          : env.api.delete(path, { params: { version: 0 }, signal })
+        await gate.started
+        if (reason === "abort") controller.abort()
+        if (reason === "expiry") t.mock.timers.setTime(now + 121000)
+        if (reason === "login") env.change("login")
+        assert.equal(env.held, phase === "csrf")
+        gate.release()
+        await assert.rejects(write, { kind: reason === "expiry" ? "authentication" : "cancelled", dispatched: false })
+        assert.equal(env.held, false)
+        assert.deepEqual(env.calls, phase === "lock" ? [] : ["csrf"])
+      })
+    }
   }
 }
 
@@ -485,7 +528,7 @@ test("timer due during a mutation renews once after settlement and before the ne
   const gate = pause()
   env.reply = async () => { if (env.requests.length === 1) await gate.wait(); return ok() }
   const first = env.api.post(path, {})
-  const second = env.api.delete(path)
+  const second = env.api.delete(path, { params: { version: 0 } })
   await gate.started
   t.mock.timers.tick(1000)
   env.resume()
@@ -497,6 +540,7 @@ test("timer due during a mutation renews once after settlement and before the ne
   assert.deepEqual(env.calls, ["csrf", "POST", ...rotation, "csrf", "DELETE"])
   assert.equal(env.locks.length, 3)
   assert.deepEqual(env.requests.map(bearer), ["Bearer test.access.value", "Bearer new.access.value"])
+  assert.equal(env.requests[1].url, origin + "/api" + path + "?version=0")
   assert.equal(env.owner.getSnapshot().status, "authenticated")
 })
 
@@ -523,22 +567,37 @@ test("an eligible 401 waits outside a mutation lock and shares the queued renewa
   assert.equal(env.locks.length, 2)
 })
 
-for (const [reason, reply, kind] of [
-  ["401", () => failure(), "authentication"], ["403", () => failure(403, "SECURITY_ACCESS_DENIED"), "forbidden"],
-  ["network failure", () => { throw new TypeError("Failed to fetch") }, "network"],
-]) {
-  test("mutation " + reason + " is never recovered, replayed or retried by Query", async t => {
-    const env = await ready(t)
-    env.reply = reply
-    const mutation = env.client.getMutationCache().build(env.client, { mutationFn: () => env.api.put(path, {}) })
-    await assert.rejects(mutation.execute(), { kind, dispatched: true })
-    assert.deepEqual(env.calls, ["csrf", "PUT"])
-    assert.equal(env.held, false)
-    assert.equal(env.owner.getSnapshot().status, "authenticated")
-  })
+const mutationFailures = [
+  ["401", () => failure(), { kind: "authentication", status: 401, code: invalid }],
+  ["403", () => failure(403, "SECURITY_ACCESS_DENIED"), { kind: "forbidden", status: 403 }],
+  ["network failure", () => { throw new TypeError("Failed to fetch") }, { kind: "network" }],
+]
+const conflict = ["409", () => failure(409, "COM_STATE_CONFLICT"), {
+  kind: "http", status: 409, code: "COM_STATE_CONFLICT",
+}]
+
+for (const method of ["PUT", "DELETE"]) {
+  const cases = method === "DELETE" ? [...mutationFailures, conflict] : mutationFailures
+  for (const [reason, reply, expected] of cases) {
+    test(`${method} after ${reason} is never recovered, replayed or retried by Query`, async t => {
+      const env = await ready(t)
+      env.reply = reply
+      const mutation = env.client.getMutationCache().build(env.client, {
+        mutationFn: () => method === "DELETE"
+          ? env.api.delete(path, { params: { version: 7 } })
+          : env.api.put(path, {}),
+      })
+      await assert.rejects(mutation.execute(), { ...expected, dispatched: true })
+      assert.deepEqual(env.calls, ["csrf", method])
+      const query = method === "DELETE" ? "?version=7" : ""
+      assert.equal(env.requests[0].url, origin + "/api" + path + query)
+      assert.equal(env.held, false)
+      assert.equal(env.owner.getSnapshot().status, "authenticated")
+    })
+  }
 }
 
-for (const phase of ["GET", "csrf", "POST"]) {
+for (const phase of ["GET", "csrf", "POST", "DELETE"]) {
   test(phase + " timeout settles once after ten seconds without retry", async t => {
     const env = await ready(t)
     const sent = Promise.withResolvers()
@@ -546,11 +605,13 @@ for (const phase of ["GET", "csrf", "POST"]) {
     if (phase === "csrf") env.replies.csrf = stall
     else env.reply = stall
     const read = phase === "GET"
-    const result = read ? env.api.get(path, safe) : env.api.post(path, {})
+    const result = phase === "DELETE"
+      ? env.api.delete(path, { params: { version: 0 } })
+      : read ? env.api.get(path, safe) : env.api.post(path, {})
     await sent.promise
     t.mock.timers.tick(10000)
-    await assert.rejects(result, read ? { kind: "timeout" } : { kind: "timeout", dispatched: phase === "POST" })
-    assert.deepEqual(env.calls, read ? ["GET"] : phase === "csrf" ? ["csrf"] : ["csrf", "POST"])
+    await assert.rejects(result, read ? { kind: "timeout" } : { kind: "timeout", dispatched: phase !== "csrf" })
+    assert.deepEqual(env.calls, read ? ["GET"] : phase === "csrf" ? ["csrf"] : ["csrf", phase])
     assert.equal(env.held, false)
   })
 }
@@ -560,7 +621,7 @@ test("cancellation after mutation dispatch has an unknown server outcome", async
   const sent = Promise.withResolvers()
   const controller = new AbortController()
   env.reply = request => { sent.resolve(); return pendingFetch(request) }
-  const write = env.api.delete(path, { signal: controller.signal })
+  const write = env.api.delete(path, { params: { version: 0 }, signal: controller.signal })
   await sent.promise
   controller.abort()
   await assert.rejects(write, { kind: "cancelled", dispatched: true })
@@ -573,7 +634,7 @@ test("late mutation success and queued work cannot cross an owner replacement", 
   const gate = pause()
   env.reply = async () => { await gate.wait(); return ok() }
   const first = env.api.post(path, {})
-  const next = env.api.delete(path)
+  const next = env.api.delete(path, { params: { version: 0 } })
   await gate.started
   const replacement = env.open()
   const init = replacement.initialize(env.owner.dispose())
@@ -582,6 +643,38 @@ test("late mutation success and queued work cannot cross an owner replacement", 
     assert.rejects(next, { kind: "cancelled", dispatched: false }), init])
   assert.deepEqual(env.calls, ["csrf", "POST", ...rotation])
   assert.equal(replacement.getSnapshot().status, "authenticated")
+})
+
+test("queued DELETE with params cannot cross a Tenant Context change", async t => {
+  const env = await ready(t)
+  const tenant = tenantId => Response.json({
+    accessToken: "tenant.access." + tenantId, tokenType: "Bearer", expiresIn: 120,
+    user, scope: "TENANT", tenantId,
+  })
+  env.replies["tenant-context"] = () => tenant("101")
+  await env.owner.actions.selectTenant("101")
+  assert.equal(env.owner.getSnapshot().tenantId, "101")
+  env.calls.length = 0
+
+  const refresh = pause()
+  env.replies.refresh = async () => {
+    await refresh.wait()
+    return tenant("102")
+  }
+  t.mock.timers.tick(90000)
+  await refresh.started
+  const oldDelete = assert.rejects(env.api.delete(path, { params: { version: 0 } }), {
+    kind: "cancelled", dispatched: false,
+  })
+  refresh.release()
+  await Promise.all([env.owner.whenSettled(), oldDelete])
+  assert.equal(env.owner.getSnapshot().tenantId, "102")
+  assert.deepEqual(env.calls, rotation)
+  assert.deepEqual(env.requests, [])
+
+  await env.api.delete(path, { params: { version: 1 } })
+  assert.deepEqual(env.calls, [...rotation, "csrf", "DELETE"])
+  assert.equal(bearer(env.requests[0]), "Bearer tenant.access.102")
 })
 
 test("another tab's pending rotation blocks business dispatch until ready", async t => {

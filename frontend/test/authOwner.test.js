@@ -3,8 +3,8 @@ import { getEventListeners } from "node:events"
 import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { QueryClient } from "@tanstack/react-query"
-import config from "../vite.config.js"
 import { requestLogout } from "../src/features/auth/lib/logoutPresentation.js"
+import { configuredOrigin, development, production, setPublicOrigin } from "./authOriginFixture.js"
 import {
   createAuthOwner, credentials, login, now, origin, pause, record, rotation, setup, tokens, user,
 } from "./authOwnerFixture.js"
@@ -644,15 +644,14 @@ test("an explicit login cancellation before dispatch cannot submit credentials",
   assert.deepEqual(env.calls, ["csrf"])
 })
 
-test("production builds, preview and other modes cannot enable authentication", async t => {
-  const configured = options => JSON.parse(config(options).define["import.meta.env.AUTH_ORIGIN"])
-  const dev = { command: "serve", mode: "development" }
-  assert.equal(configured(dev), origin)
-  assert.equal(configured({ ...dev, isPreview: true }), null)
-  assert.equal(configured({ ...dev, command: "build" }), null)
-  assert.equal(configured({ ...dev, mode: "production" }), null)
+test("production builds without an explicit origin, preview and other modes cannot enable authentication", async t => {
+  setPublicOrigin(t, undefined)
+  assert.equal(configuredOrigin(development), origin)
+  assert.equal(configuredOrigin({ ...development, isPreview: true }), null)
+  assert.equal(configuredOrigin({ ...development, command: "build" }), null)
+  assert.equal(configuredOrigin({ ...development, mode: "production" }), null)
   const env = setup(t)
-  const owner = env.open({ origin: configured({ command: "build", mode: "production" }) })
+  const owner = env.open({ origin: configuredOrigin(production) })
   await owner.initialize()
   await assert.rejects(owner.actions.signIn(credentials))
   assert.equal(owner.getSnapshot().notice, "auth.disabled")

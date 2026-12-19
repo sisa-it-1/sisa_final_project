@@ -9,6 +9,8 @@ const codeKeys = {
   TRN_LANGUAGE_UNSUPPORTED: "community.errors.languageUnsupported",
   TRN_RATE_LIMITED: "community.errors.translationLimited",
   TRN_PROVIDER_UNAVAILABLE: "community.errors.translationUnavailable",
+  // 呼び出し回数を確認できないとき（Redis の障害）。利用者には翻訳サービスを使えない案内を出す
+  TRN_RATE_LIMIT_UNAVAILABLE: "community.errors.translationUnavailable",
 }
 
 export function getCommunityErrorKey(error) {

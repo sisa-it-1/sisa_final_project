@@ -4,12 +4,24 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-export default defineConfig(({ command, mode, isPreview }) => ({
-  // Only the designated development server participates until production verification.
+function resolveAuthOrigin({ command, mode, isPreview }) {
+  if (isPreview) return null
+  if (command === 'serve' && mode === 'development') return 'http://127.0.0.1:5174'
+  if (command !== 'build' || mode !== 'production') return null
+
+  const origin = env.AUTH_PUBLIC_ORIGIN
+  if (origin === undefined) return null
+
+  const url = URL.parse(origin)
+  if (url?.protocol !== 'https:' || url.origin !== origin || origin.includes('*') || origin.includes(',')) {
+    throw new Error('AUTH_PUBLIC_ORIGIN must be a single canonical HTTPS origin without a trailing slash')
+  }
+  return origin
+}
+
+export default defineConfig(options => ({
   define: {
-    'import.meta.env.AUTH_ORIGIN': JSON.stringify(
-      command === 'serve' && mode === 'development' && !isPreview ? 'http://127.0.0.1:5174' : null,
-    ),
+    'import.meta.env.AUTH_ORIGIN': JSON.stringify(resolveAuthOrigin(options)),
   },
   plugins: [react(), tailwindcss()],
   server: {

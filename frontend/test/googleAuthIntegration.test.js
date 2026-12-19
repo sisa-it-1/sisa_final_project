@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { QueryClient } from "@tanstack/react-query"
-import config from "../vite.config.js"
+import { configuredOrigin, development, production, publicOrigin, setPublicOrigin } from "./authOriginFixture.js"
 import {
   createAuthOwner, credentials, login, now, origin, pause, record, rotation, tokens, user,
 } from "./authOwnerFixture.js"
@@ -147,21 +147,69 @@ for (const [name, overrides] of [
 }
 
 for (const [name, options] of [
-  ["production", { command: "build", mode: "production" }],
-  ["Preview", { command: "serve", mode: "development", isPreview: true }],
+  ["production without an explicit origin", production],
+  ["Preview", { ...development, isPreview: true }],
   ["missing locks"], ["wrong browser origin"],
 ]) {
   test(name + " leaves Google unavailable even with an enabled flag", async t => {
     const env = fixture(t)
     if (name === "missing locks") delete env.browser.navigator.locks
     if (name === "wrong browser origin") env.browser.location.origin = "http://localhost:5174"
-    const trusted = options ? JSON.parse(config(options).define["import.meta.env.AUTH_ORIGIN"]) : origin
-    const owner = env.open({ env: enabled, origin: trusted })
+    if (options) setPublicOrigin(t, options.isPreview ? publicOrigin : undefined)
+    const trusted = options ? configuredOrigin(options) : origin
+    const owner = env.open({ env: { ...enabled, AUTH_ORIGIN: trusted }, origin: trusted })
     await owner.initialize()
     assert.equal(owner.getSnapshot().status, "unavailable")
     assert.equal(owner.actions.google, null)
     assert.equal(env.raw, null)
     assert.deepEqual(env.calls, [])
+  })
+}
+
+for (const method of ["Local", "Google"]) {
+  test(`${method} login uses the configured HTTPS production origin`, async t => {
+    setPublicOrigin(t, publicOrigin)
+    const trusted = configuredOrigin(production)
+    assert.equal(trusted, publicOrigin)
+    const env = fixture(t, blocked)
+    env.browser.location.origin = publicOrigin
+    const owner = env.open({ origin: trusted, env: { ...enabled, AUTH_ORIGIN: trusted } })
+    await owner.initialize()
+    assert.equal(owner.actions.google.getSnapshot().enabled, true)
+
+    if (method === "Google") {
+      const callback = await prepare(env, owner.actions.google)
+      await callback(input)
+    } else {
+      await owner.actions.signIn(credentials)
+    }
+    assert.equal(owner.getSnapshot().status, "authenticated")
+    assert.deepEqual(env.calls, method === "Google" ? confirmed : login)
+  })
+}
+
+for (const [name, browserOrigin, capabilities, notice] of [
+  ["a different scheme", "http://app.example.test", {}, "auth.origin"],
+  ["a different host", "https://other.example.test", {}, "auth.origin"],
+  ["a different port", `${publicOrigin}:8443`, {}, "auth.origin"],
+  ["an insecure context", publicOrigin, { isSecureContext: false }, "auth.unavailable"],
+  ["missing Web Locks", publicOrigin, { navigator: {} }, "auth.unavailable"],
+  ["missing storage", publicOrigin, { localStorage: undefined }, "auth.unavailable"],
+]) {
+  test(`production rejects ${name} for both login methods without API requests`, async t => {
+    setPublicOrigin(t, publicOrigin)
+    const trusted = configuredOrigin(production)
+    const env = fixture(t, record)
+    env.browser.location.origin = browserOrigin
+    Object.assign(env.browser, capabilities)
+    const owner = env.open({ origin: trusted, env: { ...enabled, AUTH_ORIGIN: trusted } })
+    await owner.initialize()
+    assert.equal(owner.getSnapshot().notice, notice)
+    await rejects(owner.actions.signIn(credentials), "authentication")
+    assert.equal(owner.actions.google, null)
+    assert.deepEqual(env.gis.configs, [])
+    assert.deepEqual(env.calls, [])
+    assert.deepEqual(env.locks, [])
   })
 }
 
