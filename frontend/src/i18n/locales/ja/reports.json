@@ -1,0 +1,34 @@
+{
+  "reportFlow": {
+    "noAssignment": "業務報告は割り当てられた業務から作成します。割当一覧から業務を選択してください。",
+    "toAssignments": "割当一覧へ",
+    "toAssignmentDetail": "割当詳細を見る",
+    "yes": "はい",
+    "no": "いいえ",
+    "assignment": {
+      "heading": "報告対象の業務",
+      "branch": "店舗ID",
+      "status": "割当状態",
+      "dueAt": "期限",
+      "noDueAt": "未定",
+      "canSubmit": "提出可能"
+    },
+    "assignmentStatus": {
+      "ASSIGNED": "割当済み",
+      "IN_REVIEW": "確認中",
+      "APPROVED": "承認済み",
+      "REJECTED": "差し戻し",
+      "CANCELLED": "取消"
+    },
+    "mode": {
+      "submitTitle": "報告の作成",
+      "resubmitTitle": "報告の再提出",
+      "resubmitButton": "再提出",
+      "resubmitNotice": "差し戻された報告です。下の履歴で差し戻し理由を確認してから、もう一度提出してください。",
+      "inReview": "この業務の報告は確認中です。確認が終わるまで新しく提出できません。",
+      "approved": "この業務の報告は承認されました。",
+      "cancelled": "取り消された業務のため、報告を提出できません。",
+      "notAllowed": "この業務に報告を提出する権限がないか、現在は提出できない状態です。"
+    }
+  }
+}

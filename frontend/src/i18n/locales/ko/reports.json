@@ -1,0 +1,34 @@
+{
+  "reportFlow": {
+    "noAssignment": "업무 보고는 할당된 업무에서 작성합니다. 할당 목록에서 업무를 선택해 주세요.",
+    "toAssignments": "할당 목록으로",
+    "toAssignmentDetail": "할당 상세 보기",
+    "yes": "예",
+    "no": "아니요",
+    "assignment": {
+      "heading": "보고 대상 업무",
+      "branch": "지점 ID",
+      "status": "할당 상태",
+      "dueAt": "마감",
+      "noDueAt": "미정",
+      "canSubmit": "제출 가능"
+    },
+    "assignmentStatus": {
+      "ASSIGNED": "할당됨",
+      "IN_REVIEW": "검토 중",
+      "APPROVED": "승인됨",
+      "REJECTED": "반려됨",
+      "CANCELLED": "취소됨"
+    },
+    "mode": {
+      "submitTitle": "보고 작성",
+      "resubmitTitle": "보고 재제출",
+      "resubmitButton": "재제출",
+      "resubmitNotice": "반려된 보고입니다. 아래 이력에서 반려 사유를 확인한 뒤 다시 제출해 주세요.",
+      "inReview": "이 업무의 보고는 검토 중입니다. 검토가 끝날 때까지 새로 제출할 수 없습니다.",
+      "approved": "이 업무의 보고는 승인되었습니다.",
+      "cancelled": "취소된 업무이므로 보고를 제출할 수 없습니다.",
+      "notAllowed": "이 업무에 보고를 제출할 권한이 없거나 지금은 제출할 수 없는 상태입니다."
+    }
+  }
+}

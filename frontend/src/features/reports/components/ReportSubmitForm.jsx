@@ -11,6 +11,12 @@ import {
   deleteAttachment,
   submitReport,
 } from "../api/reportApi"
+import {
+  assignmentVersionNumber,
+  buildSubmitRequest,
+  invalidateRelated,
+  reportRelatedKeys,
+} from "../lib/reportAssignmentFlow"
 
 
 // Long 타입 ID의 정밀도 손실을 방지하기 위해 문자열로 검증
@@ -50,15 +56,19 @@ function PhotoPreview({ file }) {
 
 export default function ReportSubmitForm({
   scope,
-  initialAssignmentId = "",
-  initialVersion = "",
+  context,
+  assignment,
+  refreshing = false,
+  resubmit = false,
+  onSubmitted,
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
+  // 보고 대상 할당 ID는 서버에서 받은 최신 할당 상세의 값만 사용한다
+  const assignmentId = assignment.id
+
   // 입력값과 사진 목록 관리
-  const [assignmentId, setAssignmentId] = useState(initialAssignmentId)
-  const [version, setVersion] = useState(initialVersion)
   const [memo, setMemo] = useState("")
   const [photos, setPhotos] = useState([])
   const [message, setMessage] = useState("")
@@ -134,11 +144,11 @@ export default function ReportSubmitForm({
     )
   }
 
-  // 보고서 제출 가능 여부
+  // 보고서 제출 가능 여부 (할당 상세를 다시 조회하는 중에는 제출하지 않는다)
   const canSubmit =
+    !refreshing &&
     validId(assignmentId) &&
-    /^(0|[1-9]\d*)$/.test(version) &&
-    Number.isSafeInteger(Number(version)) &&
+    assignmentVersionNumber(assignment) !== null &&
     memo.trim().length > 0 &&
     memo.length <= 10000 &&
     photos.length >= 1 &&
@@ -153,12 +163,10 @@ export default function ReportSubmitForm({
 
     // 클릭 시점의 사용자·회사 캐시만 갱신 대상으로 고정한다
     const reportsKey = scope.baseKey
+    const relatedKeys = reportRelatedKeys(context)
 
-    const request = {
-      memo: memo.trim(),
-      attachmentIds: photos.map(photo => photo.id),
-      assignmentVersion: Number(version),
-    }
+    // version은 URL이 아니라 최신 할당 상세의 값을 사용한다
+    const request = buildSubmitRequest({ memo, photos, assignment })
 
     run(
       () => submitReport(assignmentId, request),
@@ -168,10 +176,12 @@ export default function ReportSubmitForm({
         // 성공한 보고서의 입력값 초기화
         setMemo("")
         setPhotos([])
-        setVersion("")
         queryClient.invalidateQueries({
           queryKey: reportsKey,
         })
+        // 할당 상세·목록과 대시보드도 최신 상태로 갱신한다
+        invalidateRelated(queryClient, relatedKeys)
+        onSubmitted?.()
       },
       true
     )
@@ -185,27 +195,9 @@ export default function ReportSubmitForm({
             disabled={busy || uncertain}
             className="space-y-5"
           >
-            <label className="block space-y-2">
-              <span>{t("reports.assignmentId")}</span>
-              <Input
-                value={assignmentId}
-                inputMode="numeric"
-                maxLength={19}
-                disabled={photos.length > 0}
-                onChange={e => setAssignmentId(e.target.value)}
-                required
-              />
-            </label>
-
-            <label className="block space-y-2">
-              <span>{t("reports.version")}</span>
-              <Input
-                value={version}
-                inputMode="numeric"
-                onChange={e => setVersion(e.target.value)}
-                required
-              />
-            </label>
+            <h2 className="text-lg font-semibold">
+              {t(resubmit ? "reportFlow.mode.resubmitTitle" : "reportFlow.mode.submitTitle")}
+            </h2>
 
             <label className="block space-y-2">
               <span>{t("reports.memo")}</span>
@@ -253,7 +245,7 @@ export default function ReportSubmitForm({
               type="submit"
               disabled={!canSubmit || busy}
             >
-              {t("reports.submit")}
+              {t(resubmit ? "reportFlow.mode.resubmitButton" : "reports.submit")}
             </Button>
           </fieldset>
 

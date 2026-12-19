@@ -12,7 +12,7 @@ import { getReviewQueue } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
 import ReportReviewActions from "./ReportReviewActions"
 
-export default function ReportReviewQueue({ scope }) {
+export default function ReportReviewQueue({ scope, context }) {
   const { t } = useTranslation()
 
   const [inputBranchId, setInputBranchId] = useState("")
@@ -191,6 +191,7 @@ export default function ReportReviewQueue({ scope }) {
           renderActions={report => (
             <ReportReviewActions
               scope={scope}
+              context={context}
               report={report}
               onReviewed={handleReviewed}
             />

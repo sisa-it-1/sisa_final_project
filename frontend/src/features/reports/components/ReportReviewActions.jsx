@@ -5,9 +5,14 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorKey } from "@/api/errorMessages"
 import { approveReport, rejectReport } from "../api/reportApi"
+import {
+  invalidateRelated,
+  reportRelatedKeys,
+} from "../lib/reportAssignmentFlow"
 
 export default function ReportReviewActions({
   scope,
+  context,
   report,
   onReviewed,
 }) {
@@ -54,6 +59,7 @@ export default function ReportReviewActions({
 
     // 클릭 시점의 사용자·회사 캐시만 갱신 대상으로 고정한다
     const reportsKey = scope.baseKey
+    const relatedKeys = reportRelatedKeys(context)
 
     setMessage("")
     // 호출 단위 콜백은 화면이 사라진 뒤(회사 전환 등)에는 실행되지 않는다
@@ -65,6 +71,8 @@ export default function ReportReviewActions({
           queryClient.invalidateQueries({
             queryKey: reportsKey,
           })
+          // 해당 할당 상세·목록과 대시보드도 최신 상태로 갱신한다
+          invalidateRelated(queryClient, relatedKeys)
 
           onReviewed?.()
         },

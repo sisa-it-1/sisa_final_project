@@ -2,7 +2,10 @@ import { useTranslation } from "react-i18next"
 import { useOutletContext, useSearchParams } from "react-router"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { reportQueryScope } from "@/features/reports/lib/reportQueryScope"
-import ReportSubmitForm from "@/features/reports/components/ReportSubmitForm"
+import { parseAssignmentParam } from "@/features/reports/lib/reportAssignmentFlow"
+import ReportAssignmentPanel, {
+  ReportAssignmentGuide,
+} from "@/features/reports/components/ReportAssignmentPanel"
 import ReportHistory from "@/features/reports/components/ReportHistory"
 import ReportReviewQueue from "@/features/reports/components/ReportReviewQueue"
 
@@ -15,29 +18,38 @@ export default function ReportPage() {
 
   if (!scope.ready) return null
 
-  // 업무 배정 화면에서 전달받을 ID와 버전
-  const assignmentId = params.get("assignmentId") ?? ""
-  const version = params.get("assignmentVersion") ?? ""
+  // 업무 배정 화면에서 전달받은 할당 ID만 사용한다.
+  // assignmentVersion은 무시하고 최신 할당 상세의 version을 사용한다
+  const assignmentId = parseAssignmentParam(params.get("assignmentId"))
 
   // 회사가 바뀌면 입력과 선택 상태를 모두 새로 만든다
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader title={t("reports.title")} />
 
-      <ReportSubmitForm
-        key={JSON.stringify([scope.userId, scope.tenantId, assignmentId, version])}
-        scope={scope}
-        initialAssignmentId={assignmentId}
-        initialVersion={version}
-      />
-      <ReportHistory
-        key={JSON.stringify([scope.userId, scope.tenantId, assignmentId])}
-        scope={scope}
-        initialAssignmentId={assignmentId}
-      />
+      {assignmentId ? (
+        <>
+          <ReportAssignmentPanel
+            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId])}
+            scope={scope}
+            context={context}
+            assignmentId={assignmentId}
+          />
+          <ReportHistory
+            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId])}
+            scope={scope}
+            assignmentId={assignmentId}
+          />
+        </>
+      ) : (
+        <ReportAssignmentGuide />
+      )}
+
+      {/* 승인 대기열은 할당 ID와 관계없이 기존과 같은 조건으로 표시한다 */}
       <ReportReviewQueue
         key={JSON.stringify([scope.userId, scope.tenantId])}
         scope={scope}
+        context={context}
       />
     </div>
   )

@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { EmptyState } from "@/components/common/EmptyState"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
@@ -13,15 +12,11 @@ import ReportDetail from "./ReportDetail"
 
 export default function ReportHistory({
   scope,
-  initialAssignmentId = "",
+  assignmentId = "",
 }) {
   const { t } = useTranslation()
 
-  // 검색창 입력값 관리
-  const [inputId, setInputId] = useState(initialAssignmentId)
-
-  // 실제 조회할 배정 ID와 페이지 번호 관리
-  const [assignmentId, setAssignmentId] = useState(initialAssignmentId)
+  // 조회할 배정 ID는 URL의 값으로 고정하고 페이지 번호만 관리한다
   const [page, setPage] = useState(0)
 
   // 상세 조회할 보고서 ID
@@ -39,23 +34,6 @@ export default function ReportHistory({
     gcTime: 0,
   })
 
-  // 배정 ID를 입력하고 조회 버튼을 누를 때 검색
-  function handleSearch(event) {
-    event.preventDefault()
-
-    if (!/^[1-9]\d{0,18}$/.test(inputId)) return
-    if (BigInt(inputId) > 9223372036854775807n) return
-
-    setAssignmentId(inputId)
-    setPage(0)
-    setSelectedId(null)
-
-    // 기존과 동일한 조건인 경우에도 새로 조회
-    if (inputId === assignmentId && page === 0) {
-      query.refetch()
-    }
-  }
-
   // 페이지 이동 시 선택된 상세 보고서 초기화
   function movePage(nextPage) {
     setPage(nextPage)
@@ -69,24 +47,6 @@ export default function ReportHistory({
           <h2 className="text-lg font-semibold">
             {t("reports.history")}
           </h2>
-
-          <form
-            onSubmit={handleSearch}
-            className="flex gap-2"
-          >
-            <Input
-              value={inputId}
-              aria-label={t("reports.assignmentId")}
-              placeholder={t("reports.assignmentId")}
-              inputMode="numeric"
-              maxLength={19}
-              onChange={e => setInputId(e.target.value)}
-            />
-
-            <Button type="submit">
-              {t("reports.search")}
-            </Button>
-          </form>
 
           {assignmentId && (
             <>
