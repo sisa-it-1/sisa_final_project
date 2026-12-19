@@ -5,12 +5,26 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent } from "@/components/ui/card"
-import { getApiErrorKey } from "@/api/errorMessages"
 import {
   uploadAttachment,
   deleteAttachment,
   submitReport,
 } from "../api/reportApi"
+import {
+  assignmentDetailKey,
+  assignmentVersionNumber,
+  buildSubmitRequest,
+  invalidateRelated,
+  recheckQuery,
+  refreshActive,
+  reportRelatedKeys,
+} from "../lib/reportAssignmentFlow"
+import {
+  classifyReportFailure,
+  createActionGate,
+  decideSubmitRecheck,
+  getReportErrorKey,
+} from "../lib/reportMutationOutcome"
 
 
 // Long 타입 ID의 정밀도 손실을 방지하기 위해 문자열로 검증
@@ -49,19 +63,39 @@ function PhotoPreview({ file }) {
 }
 
 export default function ReportSubmitForm({
-  initialAssignmentId = "",
-  initialVersion = "",
+  scope,
+  context,
+  assignment,
+  refreshing = false,
+  resubmit = false,
+  onSubmitted,
+  onOutcome,
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
+  // 보고 대상 할당 ID는 서버에서 받은 최신 할당 상세의 값만 사용한다
+  const assignmentId = assignment.id
+
   // 입력값과 사진 목록 관리
-  const [assignmentId, setAssignmentId] = useState(initialAssignmentId)
-  const [version, setVersion] = useState(initialVersion)
   const [memo, setMemo] = useState("")
   const [photos, setPhotos] = useState([])
   const [message, setMessage] = useState("")
-  const [uncertain, setUncertain] = useState(false)
+
+  // 제출 결과 확인 단계: idle(조작 가능) / checking(재조회 중) / unknown(확인 실패)
+  const [phase, setPhase] = useState("idle")
+
+  // 렌더링을 기다리지 않고 동기적으로 중복 실행을 막는다
+  const [gate] = useState(() => createActionGate())
+
+  // 화면이 사라진 뒤(회사 전환 등)에 늦게 끝난 재조회가 화면이나 캐시를 바꾸지 않게 한다
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   // 서버의 데이터를 변경하는 요청 관리
   const mutation = useMutation({
@@ -70,35 +104,29 @@ export default function ReportSubmitForm({
     gcTime: 0,
   })
 
-  const busy = mutation.isPending
+  const busy = mutation.isPending || phase === "checking"
+  const locked = phase !== "idle"
 
-  // 중복 요청 방지 및 오류 처리
-  function run(action, onSuccess, isSubmit = false) {
-    if (busy || uncertain) return
+  // 중복 요청 방지. 실패해도 자동으로 다시 보내지 않는다
+  function run(action, onSuccess, onFailure) {
+    if (locked || !scope.ready) return
+    if (!gate.enter()) return
 
     setMessage("")
 
     mutation.mutate(action, {
-      onSuccess,
+      onSuccess(data) {
+        gate.leave()
+        onSuccess(data)
+      },
       onError(error) {
-        const unknown = error.dispatched &&
-          (!error.status || error.status >= 500)
-
-        // 제출 결과가 불분명할 경우 중복 제출 방지
-        if (unknown && isSubmit) {
-          setUncertain(true)
-        }
-
-        setMessage(
-          unknown
-            ? "reports.unknown"
-            : getApiErrorKey(error)
-        )
+        gate.leave()
+        onFailure(error, classifyReportFailure(error))
       },
     })
   }
 
-  // 사진 업로드
+  // 사진 업로드. 실패하면 목록은 그대로 두고 안내만 한다
   function handleUpload(event) {
     const file = event.target.files[0]
     event.target.value = ""
@@ -117,27 +145,53 @@ export default function ReportSubmitForm({
           ...previous,
           { id: response.id, file },
         ])
+      },
+      (error, outcome) => {
+        if (outcome === "cancelled") return
+        // 서버에 임시 첨부가 생겼는지 알 수 없다. 목록에는 추가하지 않는다
+        if (outcome === "uncertain" || outcome === "recheck") {
+          setMessage("reportFlow.outcome.uploadUncertain")
+          return
+        }
+        setMessage(getReportErrorKey(error))
       }
     )
   }
 
   // 서버에서 임시 첨부파일 삭제
   function handleDelete(id) {
+    const remove = () =>
+      setPhotos(previous =>
+        previous.filter(photo => photo.id !== id)
+      )
+
     run(
       () => deleteAttachment(id),
-      () => {
-        setPhotos(previous =>
-          previous.filter(photo => photo.id !== id)
-        )
+      remove,
+      (error, outcome) => {
+        if (outcome === "cancelled") return
+        // 이미 없는 첨부는 목록에서도 제거한다
+        if (error.status === 404) {
+          remove()
+          setMessage("reportFlow.outcome.deleteGone")
+          return
+        }
+        // 409(이미 연결됨 등)와 불확실한 결과는 목록을 유지한다
+        if (outcome === "uncertain" || outcome === "recheck") {
+          setMessage("reportFlow.outcome.deleteUncertain")
+          return
+        }
+        setMessage(getReportErrorKey(error))
       }
     )
   }
 
-  // 보고서 제출 가능 여부
+  // 보고서 제출 가능 여부 (할당 상세를 다시 조회하는 중에는 제출하지 않는다)
   const canSubmit =
+    !refreshing &&
+    !locked &&
     validId(assignmentId) &&
-    /^(0|[1-9]\d*)$/.test(version) &&
-    Number.isSafeInteger(Number(version)) &&
+    assignmentVersionNumber(assignment) !== null &&
     memo.trim().length > 0 &&
     memo.length <= 10000 &&
     photos.length >= 1 &&
@@ -148,13 +202,18 @@ export default function ReportSubmitForm({
   function handleSubmit(event) {
     event.preventDefault()
 
-    if (!canSubmit) return
+    if (!canSubmit || busy) return
 
-    const request = {
-      memo: memo.trim(),
-      attachmentIds: photos.map(photo => photo.id),
-      assignmentVersion: Number(version),
-    }
+    // 클릭 시점의 사용자·회사 캐시만 갱신 대상으로 고정한다
+    const reportsKey = scope.baseKey
+    const relatedKeys = reportRelatedKeys(context)
+    const detailKey = assignmentDetailKey(context, assignmentId)
+    const before = { status: assignment.status, version: assignment.version }
+
+    // version은 URL이 아니라 최신 할당 상세의 값을 사용한다
+    const request = buildSubmitRequest({ memo, photos, assignment })
+
+    onOutcome?.("")
 
     run(
       () => submitReport(assignmentId, request),
@@ -164,13 +223,85 @@ export default function ReportSubmitForm({
         // 성공한 보고서의 입력값 초기화
         setMemo("")
         setPhotos([])
-        setVersion("")
         queryClient.invalidateQueries({
-          queryKey: ["reports"],
+          queryKey: reportsKey,
         })
+        // 할당 상세·목록과 대시보드도 최신 상태로 갱신한다
+        invalidateRelated(queryClient, relatedKeys)
+        onSubmitted?.()
       },
-      true
+      (error, outcome) => {
+        if (outcome === "cancelled") return
+
+        // 409: 최신 상태를 다시 불러오고, 입력은 유지한 채 사용자가 다시 시도하게 한다
+        if (outcome === "conflict" || outcome === "attachmentConflict") {
+          onOutcome?.(
+            outcome === "conflict"
+              ? "reportFlow.outcome.conflict"
+              : "reportFlow.errors.RPT_ATTACHMENT_CONFLICT"
+          )
+          recheckQuery(queryClient, detailKey)
+          refreshActive(queryClient, [reportsKey])
+          return
+        }
+
+        // 결과가 불확실하면 다시 보내지 않고 재조회로 제출 여부를 확인한다
+        if (outcome === "uncertain" || outcome === "recheck") {
+          confirmSubmission({ detailKey, before, reportsKey, relatedKeys })
+          return
+        }
+
+        setMessage(getReportErrorKey(error))
+      }
     )
+  }
+
+  // 재조회만 한다. 어떤 결과여도 자동으로 다시 제출하지 않는다
+  async function confirmSubmission(target) {
+    if (!gate.enter()) return
+
+    setPhase("checking")
+    onOutcome?.("reportFlow.outcome.checking")
+
+    const latest = await recheckQuery(queryClient, target.detailKey)
+    gate.leave()
+    if (!alive.current) return
+
+    refreshActive(queryClient, [target.reportsKey])
+    const decision = decideSubmitRecheck(target.before, latest)
+
+    if (decision === "unknown") {
+      setPhase("unknown")
+      onOutcome?.("reportFlow.outcome.recheckFailed")
+      return
+    }
+
+    setPhase("idle")
+
+    if (decision === "submitted") {
+      // 공통 할당일 수 있으므로 누가 제출했는지는 단정하지 않는다
+      invalidateRelated(queryClient, target.relatedKeys)
+      onOutcome?.("reportFlow.outcome.alreadySubmitted")
+      return
+    }
+
+    onOutcome?.(
+      decision === "notSubmitted"
+        ? "reportFlow.outcome.notSubmitted"
+        : "reportFlow.outcome.conflict"
+    )
+  }
+
+  // "다시 확인"은 재조회만 한다
+  function handleRecheck() {
+    if (phase !== "unknown") return
+
+    confirmSubmission({
+      detailKey: assignmentDetailKey(context, assignmentId),
+      before: { status: assignment.status, version: assignment.version },
+      reportsKey: scope.baseKey,
+      relatedKeys: reportRelatedKeys(context),
+    })
   }
 
   return (
@@ -178,30 +309,12 @@ export default function ReportSubmitForm({
       <CardContent>
         <form onSubmit={handleSubmit}>
           <fieldset
-            disabled={busy || uncertain}
+            disabled={busy || locked}
             className="space-y-5"
           >
-            <label className="block space-y-2">
-              <span>{t("reports.assignmentId")}</span>
-              <Input
-                value={assignmentId}
-                inputMode="numeric"
-                maxLength={19}
-                disabled={photos.length > 0}
-                onChange={e => setAssignmentId(e.target.value)}
-                required
-              />
-            </label>
-
-            <label className="block space-y-2">
-              <span>{t("reports.version")}</span>
-              <Input
-                value={version}
-                inputMode="numeric"
-                onChange={e => setVersion(e.target.value)}
-                required
-              />
-            </label>
+            <h2 className="text-lg font-semibold">
+              {t(resubmit ? "reportFlow.mode.resubmitTitle" : "reportFlow.mode.submitTitle")}
+            </h2>
 
             <label className="block space-y-2">
               <span>{t("reports.memo")}</span>
@@ -249,9 +362,21 @@ export default function ReportSubmitForm({
               type="submit"
               disabled={!canSubmit || busy}
             >
-              {t("reports.submit")}
+              {t(resubmit ? "reportFlow.mode.resubmitButton" : "reports.submit")}
             </Button>
           </fieldset>
+
+          {/* 결과를 확인하지 못했을 때는 재조회만 할 수 있다 */}
+          {phase === "unknown" && (
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-4"
+              onClick={handleRecheck}
+            >
+              {t("reportFlow.outcome.recheck")}
+            </Button>
+          )}
 
           {busy && (
             <p role="status" className="mt-4">
