@@ -1,0 +1,35 @@
+{
+  "dashboard": {
+    "menu": "ダッシュボード",
+    "title": "業務進捗ダッシュボード",
+    "description": "選択中の会社で、閲覧できる支店ごとの業務の進み具合です。",
+    "actions": {
+      "refresh": "最新の情報に更新"
+    },
+    "branchList": {
+      "label": "支店別の業務進捗"
+    },
+    "completionRate": "完了率",
+    "completionRateHelp": "完了率 = 承認件数 ÷ (全件数 − 取消件数)。すべて取消の場合は 0% です。",
+    "total": "全件数",
+    "status": {
+      "assignedCount": "割当",
+      "inReviewCount": "確認中",
+      "approvedCount": "承認",
+      "rejectedCount": "差し戻し",
+      "cancelledCount": "取消"
+    },
+    "empty": {
+      "title": "表示できる業務がありません",
+      "description": "閲覧できる支店に業務が割り当てられると、ここに進捗が表示されます。"
+    },
+    "access": {
+      "revokedTitle": "この会社のダッシュボードを表示できません",
+      "revokedDescription": "権限が変更された可能性があります。会社を選び直してください。",
+      "selectTenant": "会社を選択"
+    },
+    "errors": {
+      "invalidResponse": "ダッシュボードの情報を正しく読み込めませんでした。"
+    }
+  }
+}
