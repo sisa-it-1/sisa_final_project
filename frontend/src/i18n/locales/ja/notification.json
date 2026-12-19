@@ -1,0 +1,65 @@
+{
+  "notification": {
+    "menu": "通知",
+    "title": "通知",
+    "description": "選択中の会社に届いた通知です。",
+    "filter": {
+      "label": "表示する通知",
+      "all": "すべて",
+      "unread": "未読のみ"
+    },
+    "eventTypes": {
+      "TASK_ASSIGNED": "業務の割り当て",
+      "REPORT_SUBMITTED": "報告の提出",
+      "REPORT_APPROVED": "報告の承認",
+      "REPORT_REJECTED": "報告の差し戻し"
+    },
+    "status": {
+      "unread": "未読",
+      "read": "既読"
+    },
+    "createdAt": "受信日時",
+    "readAt": "既読日時",
+    "list": {
+      "label": "通知一覧"
+    },
+    "empty": {
+      "allTitle": "通知はありません",
+      "allDescription": "新しい通知が届くとここに表示されます。",
+      "unreadTitle": "未読の通知はありません",
+      "unreadDescription": "すべての通知を確認済みです。"
+    },
+    "actions": {
+      "markRead": "既読にする",
+      "marking": "既読にしています…",
+      "reload": "一覧を再取得する"
+    },
+    "pagination": {
+      "label": "通知一覧のページ移動",
+      "count": "全{{count}}件",
+      "outOfRange": "このページには表示できる通知がありません。",
+      "recover": "最後の有効なページへ移動"
+    },
+    "feedback": {
+      "read": "既読にしました。",
+      "reloaded": "最新の一覧を確認しました。",
+      "reloading": "最新の一覧を確認しています…",
+      "committed": "既読にしましたが、一覧を更新できませんでした。再取得してください。",
+      "uncertain": "既読にできたか確認できません。一覧を再取得して確認してください。",
+      "notFound": "通知が見つかりません。一覧を再取得してください。",
+      "conflict": "通知の状態が変わった可能性があります。一覧を再取得してください。",
+      "stale": "既読にしましたが、最新の一覧にまだ反映されていません。再取得してください。"
+    },
+    "access": {
+      "revokedTitle": "通知を表示できません",
+      "revokedDescription": "この会社の通知を表示する権限がありません。会社を選び直してください。",
+      "selectTenant": "会社を選択する"
+    },
+    "errors": {
+      "notFound": "通知が見つかりません。",
+      "invalidPage": "ページの指定が正しくありません。",
+      "stillUnread": "最新の一覧ではまだ未読です。もう一度再取得してください。",
+      "pageMismatch": "表示するページのデータを確認できませんでした。"
+    }
+  }
+}

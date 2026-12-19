@@ -1,0 +1,65 @@
+{
+  "notification": {
+    "menu": "알림",
+    "title": "알림",
+    "description": "선택한 회사에 도착한 알림입니다.",
+    "filter": {
+      "label": "표시할 알림",
+      "all": "전체",
+      "unread": "읽지 않음만"
+    },
+    "eventTypes": {
+      "TASK_ASSIGNED": "업무 할당",
+      "REPORT_SUBMITTED": "보고서 제출",
+      "REPORT_APPROVED": "보고서 승인",
+      "REPORT_REJECTED": "보고서 반려"
+    },
+    "status": {
+      "unread": "읽지 않음",
+      "read": "읽음"
+    },
+    "createdAt": "수신 일시",
+    "readAt": "읽은 일시",
+    "list": {
+      "label": "알림 목록"
+    },
+    "empty": {
+      "allTitle": "알림이 없습니다",
+      "allDescription": "새 알림이 도착하면 여기에 표시됩니다.",
+      "unreadTitle": "읽지 않은 알림이 없습니다",
+      "unreadDescription": "모든 알림을 확인했습니다."
+    },
+    "actions": {
+      "markRead": "읽음으로 표시",
+      "marking": "읽음 처리 중…",
+      "reload": "목록 다시 불러오기"
+    },
+    "pagination": {
+      "label": "알림 목록 페이지 이동",
+      "count": "총 {{count}}건",
+      "outOfRange": "이 페이지에는 표시할 알림이 없습니다.",
+      "recover": "마지막 유효 페이지로 이동"
+    },
+    "feedback": {
+      "read": "읽음으로 표시했습니다.",
+      "reloaded": "최신 목록을 확인했습니다.",
+      "reloading": "최신 목록을 확인하는 중입니다…",
+      "committed": "읽음으로 표시했지만 목록을 갱신하지 못했습니다. 다시 불러와 주세요.",
+      "uncertain": "읽음 처리 여부를 확인할 수 없습니다. 목록을 다시 불러와 확인해 주세요.",
+      "notFound": "알림을 찾을 수 없습니다. 목록을 다시 불러와 주세요.",
+      "conflict": "알림 상태가 변경되었을 수 있습니다. 목록을 다시 불러와 주세요.",
+      "stale": "읽음으로 표시했지만 최신 목록에 아직 반영되지 않았습니다. 다시 불러와 주세요."
+    },
+    "access": {
+      "revokedTitle": "알림을 표시할 수 없습니다",
+      "revokedDescription": "이 회사의 알림을 볼 권한이 없습니다. 회사를 다시 선택해 주세요.",
+      "selectTenant": "회사 선택"
+    },
+    "errors": {
+      "notFound": "알림을 찾을 수 없습니다.",
+      "invalidPage": "페이지 지정이 올바르지 않습니다.",
+      "stillUnread": "최신 목록에서는 아직 읽지 않음 상태입니다. 다시 불러와 주세요.",
+      "pageMismatch": "표시할 페이지의 데이터를 확인하지 못했습니다."
+    }
+  }
+}
