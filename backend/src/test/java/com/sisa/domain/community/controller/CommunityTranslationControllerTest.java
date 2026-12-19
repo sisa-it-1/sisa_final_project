@@ -155,7 +155,7 @@ class CommunityTranslationControllerTest {
           .perform(
               post("/api/posts/{postId}/translations", postId)
                   .with(loginAsWriter())
-                  .with(csrf())
+                  .with(csrfFromEndpoint(mockMvc))
                   .contentType(MediaType.APPLICATION_JSON)
                   .content("{\"targetLanguage\":\"ko\"}"))
           .andExpect(status().isOk());
@@ -165,7 +165,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/posts/{postId}/translations", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"ko\"}"))
         .andExpect(status().isTooManyRequests())
@@ -181,7 +181,7 @@ class CommunityTranslationControllerTest {
           .perform(
               post("/api/posts/{postId}/translations", postId)
                   .with(loginAsWriter())
-                  .with(csrf())
+                  .with(csrfFromEndpoint(mockMvc))
                   .contentType(MediaType.APPLICATION_JSON)
                   .content("{\"targetLanguage\":\"fr\"}"))
           .andExpect(status().isBadRequest())
@@ -192,7 +192,7 @@ class CommunityTranslationControllerTest {
         .perform(
             post("/api/posts/{postId}/translations", postId)
                 .with(loginAsWriter())
-                .with(csrf())
+                .with(csrfFromEndpoint(mockMvc))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"targetLanguage\":\"ko\"}"))
         .andExpect(status().isOk());
