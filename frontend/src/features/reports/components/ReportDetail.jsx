@@ -8,6 +8,7 @@ import {
   getAttachmentContent,
 } from "../api/reportApi"
 import ReportQueryFallback from "./ReportQueryFallback"
+import ReportTranslation from "./ReportTranslation"
 
 // 서버에 저장된 사진 조회
 function ReportPhoto({ scope, attachment }) {
@@ -109,6 +110,15 @@ export default function ReportDetail({
             </p>
           </div>
         )}
+
+        {/* 메모와 반려 사유 번역. 보고서가 바뀌면 이전 번역을 지운다 */}
+        <ReportTranslation
+          key={report.id}
+          scope={scope}
+          report={report}
+          reloading={query.isFetching}
+          onReload={() => query.refetch({ cancelRefetch: false })}
+        />
 
         {/* 보고서에 연결된 첨부 사진 표시 */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

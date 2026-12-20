@@ -60,6 +60,15 @@ export function approveReport(reportId, version, signal) {
   )
 }
 
+// 보고서 메모와 반려 사유 번역 (TRN-API-03)
+export function translateReport(reportId, targetLanguage, signal) {
+  return protectedApi.post(
+    `/reports/${reportId}/translations`,
+    { targetLanguage },
+    { signal }
+  )
+}
+
 // 보고서 반려
 export function rejectReport(reportId, reason, version, signal) {
   return protectedApi.post(
