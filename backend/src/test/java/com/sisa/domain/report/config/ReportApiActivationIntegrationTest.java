@@ -6,6 +6,7 @@ import com.sisa.domain.report.controller.AttachmentController;
 import com.sisa.domain.report.controller.ReportQueryController;
 import com.sisa.domain.report.controller.ReportReviewController;
 import com.sisa.domain.report.controller.ReportSubmitController;
+import com.sisa.domain.report.controller.ReportTranslationController;
 import com.sisa.domain.report.service.AttachmentCleanupJob;
 import com.sisa.domain.report.service.AttachmentContentService;
 import com.sisa.domain.report.service.AttachmentDeleteAccess;
@@ -19,6 +20,7 @@ import com.sisa.domain.report.service.ReportReviewAccess;
 import com.sisa.domain.report.service.ReportReviewService;
 import com.sisa.domain.report.service.ReportService;
 import com.sisa.domain.report.service.ReportSubmissionAccess;
+import com.sisa.domain.report.service.ReportTranslationService;
 import com.sisa.domain.report.storage.FileStorage;
 import com.sisa.domain.report.storage.StorageProperties;
 import com.sisa.support.container.TestcontainersConfiguration;
@@ -102,6 +104,8 @@ class ReportApiActivationIntegrationTest {
 
     assertThat(context.getBeansOfType(ReportQueryService.class)).hasSize(1);
 
+    assertThat(context.getBeansOfType(ReportTranslationService.class)).hasSize(1);
+
     assertThat(context.getBeansOfType(AttachmentService.class)).hasSize(1);
 
     assertThat(context.getBeansOfType(AttachmentContentService.class)).hasSize(1);
@@ -113,6 +117,8 @@ class ReportApiActivationIntegrationTest {
     assertThat(context.getBeansOfType(ReportReviewController.class)).hasSize(1);
 
     assertThat(context.getBeansOfType(ReportQueryController.class)).hasSize(1);
+
+    assertThat(context.getBeansOfType(ReportTranslationController.class)).hasSize(1);
 
     assertThat(context.getBeansOfType(AttachmentController.class)).hasSize(1);
 
@@ -169,7 +175,8 @@ class ReportApiActivationIntegrationTest {
             "GET /api/reports/{reportId}",
             "GET /api/reports/review-queue",
             "POST /api/reports/{reportId}/approve",
-            "POST /api/reports/{reportId}/reject");
+            "POST /api/reports/{reportId}/reject",
+            "POST /api/reports/{reportId}/translations");
   }
 
   @Test
