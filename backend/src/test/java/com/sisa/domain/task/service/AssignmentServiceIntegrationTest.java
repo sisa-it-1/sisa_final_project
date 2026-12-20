@@ -297,6 +297,13 @@ class AssignmentServiceIntegrationTest {
     assertThat(response.content()).isEqualTo("T06 통합 테스트");
     assertThat(response.status()).isEqualTo(TaskAssignmentStatus.ASSIGNED);
     assertThat(response.canSubmit()).isFalse();
+
+    // version은 배정의 버전, taskVersion은 제목·본문의 원본인 업무의 버전이다.
+    assertThat(response.version())
+        .isEqualTo(
+            taskAssignmentRepository.findById(savedAssignment.getId()).orElseThrow().getVersion());
+    assertThat(response.taskVersion())
+        .isEqualTo(taskRepository.findById(savedTask.getId()).orElseThrow().getVersion());
   }
 
   @Test
