@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,13 +15,17 @@ import com.sisa.domain.report.dto.response.ReportTranslationResponse;
 import com.sisa.domain.report.entity.ReportStatus;
 import com.sisa.domain.report.error.ReportErrorCode;
 import com.sisa.domain.report.service.ReportQueryAccess.QueryContext;
+import com.sisa.domain.translation.Language;
+import com.sisa.domain.translation.TranslationResult;
 import com.sisa.domain.translation.client.FakeTranslationClient;
+import com.sisa.domain.translation.client.TranslationClient;
 import com.sisa.domain.translation.error.TranslationErrorCode;
 import com.sisa.domain.translation.ratelimit.TranslationRateLimiter;
 import com.sisa.domain.translation.service.TranslationService;
 import com.sisa.global.error.BusinessException;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -167,6 +172,56 @@ class ReportTranslationServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(TranslationErrorCode.PROVIDER_UNAVAILABLE);
+  }
+
+  @Test
+  @DisplayName("호출 횟수를 확인할 수 없으면(Redis 장애) 503이고 번역 API를 호출하지 않는다")
+  void doesNotTranslateWhenRateLimitIsUnavailable() {
+
+    when(queryService.getDetail(REPORT_ID))
+        .thenReturn(detail(ReportStatus.REJECTED, "作業が完了しました", "写真を追加してください", 1L));
+    doThrow(new BusinessException(TranslationErrorCode.RATE_LIMIT_UNAVAILABLE))
+        .when(rateLimiter)
+        .acquire(any());
+
+    assertThatThrownBy(() -> translationService.translate(REPORT_ID, "ko"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(TranslationErrorCode.RATE_LIMIT_UNAVAILABLE);
+
+    assertThat(fakeClient.getCallCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("메모 번역 후 반려 사유 번역이 실패하면 일부 결과를 반환하지 않고 503을 전달한다")
+  void failsWholeRequestWhenSecondTranslationFails() {
+
+    // 첫 번째 호출(메모)은 성공하고, 두 번째 호출(반려 사유)은 실패하는 번역 클라이언트
+    AtomicInteger calls = new AtomicInteger();
+    TranslationClient secondCallFails =
+        (String text, Language language) -> {
+          if (calls.incrementAndGet() == 2) {
+            throw new BusinessException(TranslationErrorCode.PROVIDER_UNAVAILABLE);
+          }
+          return new TranslationResult("[" + language.getCode() + "] " + text, language);
+        };
+    ReportTranslationService service =
+        new ReportTranslationService(
+            queryService, queryAccess, new TranslationService(secondCallFails), rateLimiter);
+
+    when(queryService.getDetail(REPORT_ID))
+        .thenReturn(detail(ReportStatus.REJECTED, "作業が完了しました", "写真を追加してください", 1L));
+
+    // 예외가 발생하므로 메모만 번역된 응답은 반환되지 않는다.
+    assertThatThrownBy(() -> service.translate(REPORT_ID, "ko"))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(TranslationErrorCode.PROVIDER_UNAVAILABLE);
+
+    assertThat(calls.get()).isEqualTo(2);
+
+    // 두 번째 번역이 실패해도 호출 횟수는 1회만 센다.
+    verify(rateLimiter, times(1)).acquire(USER_ID);
   }
 
   /** 테스트용 보고서 상세 응답을 만든다. */
