@@ -4,6 +4,7 @@ import { useTaskWriteFlow } from "../hooks/useTaskWriteFlow.js"
 import { TaskWriteFeedback } from "../components/TaskWriteFeedback"
 import { isTaskAccessDenied } from "../lib/taskWriteFlow.js"
 import { TaskQueryState } from "../components/TaskQueryState"
+import TaskTranslation from "../components/TaskTranslation"
 import { taskLongId } from "../lib/taskApiContract.js"
 import { canChangeAssignment } from "../lib/taskActionPolicy.js"
 import { reportSubmitPath, reportHistoryPath } from "../lib/taskActionPolicy.js"
@@ -34,6 +35,9 @@ function AssignmentDetailSession({ query, context, assignmentId }) {
       <TaskWriteFeedback state={state} query={query} onReload={() => flow.reload(query.refetch)} />
       {!hidden && <AssignmentEditor key={state.revision} assignment={state.detail} context={context}
         assignmentId={assignmentId} blocked={blocked} submit={write => flow.submit(write, query.refetch)} />}
+      {/* 翻訳は保存済みの原文（state.detail）が対象。再読み込みで version が一致すれば結果を引き継ぐ */}
+      {!hidden && <TaskTranslation kind="assignment" context={context} detail={state.detail}
+        onReload={() => flow.reload(query.refetch)} reloading={state.phase === "reloading" || query.isFetching} />}
       {hidden && <Link className="underline" to="/assignments">할당 업무 목록으로</Link>}
     </div>
   )

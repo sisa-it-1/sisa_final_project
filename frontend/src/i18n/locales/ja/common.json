@@ -410,6 +410,28 @@
       "uncertain": "作成結果を確認できません。重複作成を避けるため、先に一覧で確認してください。",
       "denied": "作成権限がないか、アクセスできません。一覧へ戻ってください。",
       "created": "業務を作成しました。自動遷移しない場合は一覧で確認してください。"
+    },
+    "translation": {
+      "language": "翻訳する言語",
+      "translate": "翻訳",
+      "translating": "翻訳中…",
+      "machine": "機械翻訳",
+      "showOriginal": "原文を表示",
+      "failed": "翻訳できませんでした。原文をそのまま表示します。",
+      "title": "タイトル",
+      "content": "本文",
+      "sourceUpdated": "翻訳中にこの業務が更新されました。最新の業務を読み込んでから内容を確認してください。",
+      "reload": "最新の業務を読み込む",
+      "languages": {
+        "ko": "韓国語",
+        "ja": "日本語",
+        "en": "英語"
+      },
+      "errors": {
+        "TRN_LANGUAGE_UNSUPPORTED": "この言語には翻訳できません。",
+        "TRN_RATE_LIMITED": "翻訳の回数が上限に達しました。しばらくしてから再度お試しください。",
+        "TRN_PROVIDER_UNAVAILABLE": "現在、翻訳サービスを利用できません。"
+      }
     }
   }
 }

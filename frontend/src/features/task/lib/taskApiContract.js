@@ -3,6 +3,8 @@ const LONG_MAX = 9223372036854775807n
 
 export const TASK_STATUSES = Object.freeze(["DRAFT", "PUBLISHED", "CANCELLED"])
 export const ASSIGNMENT_STATUSES = Object.freeze(["ASSIGNED", "IN_REVIEW", "APPROVED", "REJECTED", "CANCELLED"])
+// 業務指示の翻訳（TRN-API-04/05）で選べる言語
+export const TASK_TRANSLATION_LANGUAGES = Object.freeze(["ko", "ja", "en"])
 
 function invalid(field) {
   throw new TypeError(`Invalid task API field: ${field}`)
@@ -104,7 +106,32 @@ function assignmentDetail(value) {
   return {
     ...result,
     assigneeMembershipId: nullableMembershipId(result.assigneeMembershipId),
+    // version is the assignment's own version; taskVersion is the version of the
+    // task title/content and is the only version used for task translations.
     version: version(result.version),
+    taskVersion: version(result.taskVersion),
+  }
+}
+
+function translationLanguage(value) {
+  if (!TASK_TRANSLATION_LANGUAGES.includes(value)) invalid("targetLanguage")
+  return value
+}
+
+// 翻訳の応答（TRN-API-04/05）。業務の原文の version を sourceVersion として返す。
+// 割当の応答は assignmentId を持ち、業務の応答は assignmentId を null にそろえる
+function taskTranslation(value, withAssignment) {
+  const row = record(value, "translation")
+  if (typeof row.translatedTitle !== "string" || !row.translatedTitle.trim()) invalid("translatedTitle")
+  const content = row.translatedContent ?? null
+  if (content !== null && typeof content !== "string") invalid("translatedContent")
+  return {
+    taskId: taskLongId(row.taskId, "taskId"),
+    assignmentId: withAssignment ? taskLongId(row.assignmentId, "assignmentId") : null,
+    sourceVersion: version(row.sourceVersion),
+    targetLanguage: translationLanguage(row.targetLanguage),
+    translatedTitle: row.translatedTitle,
+    translatedContent: content,
   }
 }
 
@@ -194,6 +221,14 @@ export function createTaskApi(client) {
     },
     async getAssignment(tenantId, assignmentId, signal) {
       return assignmentDetail(await client.get(resourcePath(tenantId, "assignments", assignmentId), { signal }))
+    },
+    async translateTask(tenantId, taskId, targetLanguage, signal) {
+      const path = `${resourcePath(tenantId, "tasks", taskId)}/translations`
+      return taskTranslation(await client.post(path, { targetLanguage: translationLanguage(targetLanguage) }, { signal }), false)
+    },
+    async translateAssignment(tenantId, assignmentId, targetLanguage, signal) {
+      const path = `${resourcePath(tenantId, "assignments", assignmentId)}/translations`
+      return taskTranslation(await client.post(path, { targetLanguage: translationLanguage(targetLanguage) }, { signal }), true)
     },
     updateAssignee(tenantId, assignmentId, data, signal) {
       return client.patch(`${resourcePath(tenantId, "assignments", assignmentId)}/assignee`, assigneePayload(data), { signal })

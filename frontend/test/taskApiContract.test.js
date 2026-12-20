@@ -5,7 +5,7 @@ import { ASSIGNMENT_STATUSES, TASK_STATUSES, createTaskApi, normalizeAssignmentP
 const dueAt = "2027-12-31T23:59:00"
 const task = { id: 1, title: "Task", content: null, dueAt, status: "DRAFT", version: 0 }
 const assignment = { id: 2, taskId: 1, branchId: 3, title: "Task", dueAt, status: "ASSIGNED", overdue: false }
-const detail = { ...assignment, content: "Work", assigneeMembershipId: null, canSubmit: true, version: 0 }
+const detail = { ...assignment, content: "Work", assigneeMembershipId: null, canSubmit: true, version: 0, taskVersion: 3 }
 const metadata = { size: 20, totalElements: 1, totalPages: 1 }
 const taskPage = { content: [task], number: 0, ...metadata }
 const assignmentPage = { items: [assignment], page: 0, ...metadata }
@@ -122,6 +122,16 @@ test("assignment detail retains display and capability fields; partial responses
   assert.deepEqual(await api.getAssignment(1, 2), { ...detail, id: "2", taskId: "1", branchId: "3" })
   const partial = fixture({ id: 2, taskId: 1, branchId: 3, assigneeMembershipId: null, version: 1, status: "ASSIGNED" })
   await assert.rejects(partial.api.getAssignment(1, 2), TypeError)
+})
+
+test("assignment detail keeps its own version and the task version separately", async () => {
+  const { api } = fixture({ ...detail, version: 7, taskVersion: "9007199254740993" })
+  const result = await api.getAssignment(1, 2)
+  assert.equal(result.version, 7)
+  assert.equal(result.taskVersion, "9007199254740993")
+  for (const taskVersion of [undefined, null, -1, 1.5, "01"]) {
+    await assert.rejects(fixture({ ...detail, taskVersion }).api.getAssignment(1, 2), TypeError)
+  }
 })
 
 test("invalid tenant and route IDs never reach the protected transport", async () => {
