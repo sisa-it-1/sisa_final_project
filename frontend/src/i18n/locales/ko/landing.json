@@ -1,0 +1,87 @@
+{
+  "landing": {
+    "nav": {
+      "features": "기능 소개",
+      "workflow": "이용 흐름",
+      "enter": "서비스 열기",
+      "create": "계정 만들기",
+      "footer": "하단 메뉴"
+    },
+    "hero": {
+      "category": "다국어 업무 관리",
+      "lineOne": "현장과 본사를,",
+      "lineTwo": "더 가깝게.",
+      "description": "업무 지시, 보고, 커뮤니케이션을 하나로. 언어의 차이를 넘어 현장의 업무를 원활하게 진행할 수 있도록 지원하는 업무 관리 플랫폼입니다."
+    },
+    "features": {
+      "translation": {
+        "titleLead": "언어의 차이가 ",
+        "titleEnd": "업무의 장벽이 되지 않도록.",
+        "description": "업무 지시와 보고, 게시판 글과 댓글을 번역할 수 있습니다. 원문과 번역을 확인하며 각자 익숙한 언어로 업무를 진행할 수 있습니다."
+      },
+      "progress": {
+        "title": "업무 진행 상황을 한눈에.",
+        "description": "업무 작성과 게시부터 배정, 보고, 승인까지 하나의 흐름으로 이어집니다. 대시보드에서 진행 상황을 파악하고 보고나 승인 소식은 알림으로 확인할 수 있습니다."
+      },
+      "organization": {
+        "title": "조직에 맞는 업무 관리.",
+        "description": "회사별로 지점과 직원을 관리합니다. 직원을 초대하고 역할에 따라 업무 배정과 보고 확인에 필요한 권한을 설정할 수 있습니다.",
+        "structure": "조직과 역할 예시",
+        "headquarters": { "name": "본사", "role": "회사·지점 관리" },
+        "branch": { "name": "지점", "role": "업무 배정·보고 확인" },
+        "employees": { "name": "직원", "role": "담당 업무 확인·보고" }
+      }
+    },
+    "preview": {
+      "sample": "예시 화면",
+      "taskDetail": "업무 지시 상세",
+      "reportTranslation": "업무 보고 번역",
+      "task": "업무",
+      "status": "상태",
+      "progress": "업무 진행 상황",
+      "original": { "ja": "원문 · 일본어", "ko": "원문 · 한국어" },
+      "translated": { "ja": "번역 · 일본어", "ko": "번역 · 한국어" },
+      "instruction": "작업 완료 후 사진을 첨부해 주세요.",
+      "reportExample": "매장 바닥과 계산대 주변 청소를 완료했습니다.",
+      "inspection": "개점 전 매장 점검",
+      "inventory": "재고 확인",
+      "display": "매장 진열 변경",
+      "branch": { "label": "지점", "east": "동문점", "west": "서문점", "central": "중앙점" },
+      "dueDate": "12월 21일 10:00",
+      "assignee": { "label": "담당자", "name": "다나카 미사키" },
+      "published": "게시됨",
+      "publishNote": "개점 전에 매장 바닥과 계산대 주변을 점검해 주세요. 작업을 마치면 점검 사진을 첨부해 주세요.",
+      "reportNote": "매장 점검을 마쳤습니다. 점검 후 사진을 첨부했습니다.",
+      "photo": "매장 사진.jpg"
+    },
+    "workflow": {
+      "title": "업무 지시부터 승인까지, 끊김 없이.",
+      "publish": {
+        "title": "업무 지시 작성 및 게시",
+        "description": "본사에서 업무 내용과 기한을 입력하고 대상 지점에 게시합니다.",
+        "screen": "게시된 업무 지시",
+        "field": "지시 내용"
+      },
+      "assign": {
+        "title": "담당 직원에게 업무 배정",
+        "description": "지점 관리자가 담당 직원을 지정하면, 직원은 자신이 쓰는 언어로 지시를 확인합니다.",
+        "screen": "담당 직원의 업무 지시"
+      },
+      "report": {
+        "title": "사진을 첨부해 보고",
+        "description": "담당 직원이 업무를 마치면 보고 내용을 작성하고 사진을 첨부해 제출합니다.",
+        "screen": "제출된 업무 보고",
+        "field": "보고 내용"
+      },
+      "review": {
+        "title": "보고 확인 및 승인",
+        "description": "관리자가 보고를 확인하고 승인합니다. 수정이 필요하면 사유를 적어 반려합니다.",
+        "screen": "업무 보고 확인 결과",
+        "field": "승인된 보고 내용"
+      }
+    },
+    "closing": {
+      "title": "더 가까워지는 업무, 여기서부터."
+    }
+  }
+}

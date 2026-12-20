@@ -14,6 +14,10 @@ import ja from "../src/i18n/locales/ja/common.json" with { type: "json" }
 import ko from "../src/i18n/locales/ko/common.json" with { type: "json" }
 import jaErrors from "../src/i18n/locales/ja/errors.json" with { type: "json" }
 import koErrors from "../src/i18n/locales/ko/errors.json" with { type: "json" }
+import jaLanding from "../src/i18n/locales/ja/landing.json" with { type: "json" }
+import koLanding from "../src/i18n/locales/ko/landing.json" with { type: "json" }
+import jaReports from "../src/i18n/locales/ja/reports.json" with { type: "json" }
+import koReports from "../src/i18n/locales/ko/reports.json" with { type: "json" }
 
 // Compile only the JSX used in this isolated server-rendering test. No Vite server.
 const src = new URL("../src/", import.meta.url)
@@ -28,6 +32,8 @@ for (const path of [
   "components/layout/MobileNavigation.jsx", "components/layout/AppNavigation.jsx",
   "components/layout/AuthLayout.jsx", "pages/LoginPage.jsx", "components/common/FieldError.jsx",
   "components/common/FormField.jsx", "components/ui/card.jsx", "components/ui/input.jsx", "components/ui/label.jsx",
+  "pages/HomePage.jsx", "features/landing/LandingPreviews.jsx", "components/layout/PublicLayout.jsx",
+  "components/layout/BrandLogo.jsx", "components/common/LanguageSwitcher.jsx",
 ]) {
   const url = new URL(path, src)
   const { code } = await transformWithOxc(readFileSync(url, "utf8"), path, { jsx: { runtime: "automatic" } })
@@ -39,8 +45,12 @@ const hooks = registerHooks({
     if (context.parentURL === new URL("lib/formErrors.js", src).href && specifier === "../i18n/index.js") {
       return next("i18next", context)
     }
+    if (context.parentURL === new URL("components/common/LanguageSwitcher.jsx", src).href && specifier === "@/i18n") {
+      return { shortCircuit: true, url: 'data:text/javascript,export const languages = ["ja", "ko"]' }
+    }
     if (context.parentURL?.startsWith(src.href) && (specifier.startsWith("@/") || specifier.startsWith("."))) {
       const url = specifier.startsWith("@/") ? new URL(specifier.slice(2), src) : new URL(specifier, context.parentURL)
+      if (url.pathname.endsWith(".css")) return { shortCircuit: true, url: url.href }
       for (const ext of [".jsx", ".js"]) {
         if (existsSync(new URL(url.href + ext))) return { shortCircuit: true, url: url.href + ext }
       }
@@ -48,6 +58,9 @@ const hooks = registerHooks({
     return next(specifier, context)
   },
   load(url, context, next) {
+    if (url === new URL("features/landing/landing.css", src).href) {
+      return { shortCircuit: true, format: "module", source: "" }
+    }
     if (compiled.has(url)) return { shortCircuit: true, format: "module", source: compiled.get(url) }
     return next(url, context)
   },
@@ -61,12 +74,15 @@ const { MobileNavigation } = await import("../src/components/layout/MobileNaviga
 const { default: LoginPage } = await import("../src/pages/LoginPage.jsx")
 const { default: SignupPage } = await import("../src/pages/SignupPage.jsx")
 const { default: VerifyEmailPage } = await import("../src/pages/VerifyEmailPage.jsx")
+const { default: HomePage } = await import("../src/pages/HomePage.jsx")
+const { PublicLayout } = await import("../src/components/layout/PublicLayout.jsx")
 const { useGoogleAuth } = await import("../src/features/auth/hooks/useGoogleAuth.js")
 hooks.deregister()
 
 const i18n = createInstance()
 await i18n.init({ lng: "ko", resources: {
-  ko: { translation: { ...ko, errors: koErrors } }, ja: { translation: { ...ja, errors: jaErrors } },
+  ko: { translation: { ...ko, ...koLanding, ...koReports, errors: koErrors } },
+  ja: { translation: { ...ja, ...jaLanding, ...jaReports, errors: jaErrors } },
 } })
 
 function render(guard, snapshot) {
@@ -134,10 +150,10 @@ for (const guard of [ProtectedRoute, GuestRoute]) {
   })
 }
 
-function renderPage(element, snapshot, language = "ko", state = null) {
+function renderPage(element, snapshot, language = "ko", state = null, pathname = "/login") {
   const owner = { getSnapshot: () => snapshot, subscribe: () => () => {} }
   const router = createMemoryRouter([{ path: "*", element }], {
-    initialEntries: [{ pathname: "/login", state }],
+    initialEntries: [{ pathname, state }],
   })
   try {
     return renderToStaticMarkup(h(I18nextProvider, { i18n: i18n.cloneInstance({ lng: language }) },
@@ -296,4 +312,74 @@ test("leaving signup entry disconnects the Google view even with a ready snapsho
   const snapshot = { status: "anonymous", google: { getSnapshot: () => ({ status: "ready", enabled: true }) } }
   assert.equal(renderPage(h(SignupStage, { delivery: null }), snapshot), "ready")
   assert.equal(renderPage(h(SignupStage, { delivery: "SENT" }), snapshot), "hidden")
+})
+
+function renderHome(snapshot, language = "ja") {
+  const routes = h(Routes, null, h(Route, { element: h(PublicLayout) },
+    h(Route, { index: true, element: h(HomePage) })))
+  return renderPage(routes, snapshot, language, null, "/")
+}
+
+for (const [language, { landing }] of [["ja", jaLanding], ["ko", koLanding]]) {
+  test(`${language} landing page offers all guest routes and reaches its localized sections`, () => {
+    const html = renderHome({ status: "anonymous" }, language)
+    assert.equal(html.match(/<main\b/g)?.length, 1)
+    for (const path of ["/login", "/signup", "/verify-email"]) {
+      assert.ok(html.includes(`href="${path}"`), path)
+    }
+    assert.doesNotMatch(html, /href="\/app"/)
+    for (const section of ["features", "workflow", "main-content"]) {
+      assert.ok(html.includes(`href="#${section}"`))
+      assert.ok(html.includes(`id="${section}"`))
+    }
+    for (const text of [landing.hero.lineOne, landing.hero.lineTwo, landing.nav.create,
+      landing.features.translation.titleLead, landing.features.translation.titleEnd,
+      landing.workflow.review.title, landing.closing.title]) {
+      assert.ok(html.includes(text), text)
+    }
+    for (const [lang, source] of [["ja", jaLanding], ["ko", koLanding]]) {
+      assert.ok(html.includes(`lang="${lang}">${source.landing.preview.instruction}</p>`))
+    }
+    const reportPreview = html.match(/<figure class="landing-translation-figure">([\s\S]*?)<\/figure>/)?.[1]
+    assert.ok(reportPreview?.includes(landing.preview.reportTranslation))
+    assert.ok(reportPreview.includes(`lang="ko">${koLanding.landing.preview.reportExample}</p>`))
+    assert.ok(reportPreview.includes(`lang="ja">${jaLanding.landing.preview.reportExample}</p>`))
+    assert.ok(reportPreview.indexOf('lang="ko"') < reportPreview.indexOf('lang="ja"'))
+    assert.doesNotMatch(html, />health\.|>landing\./)
+  })
+}
+
+test("landing page uses the service link for an active user, including during valid renewal", t => {
+  const candidate = tokens.createAccessToken({
+    accessToken: "test.access.value", tokenType: "Bearer", expiresIn: 60,
+  }, Date.now())
+  tokens.setAccessToken(candidate)
+  t.after(tokens.clearAccessToken)
+  for (const status of ["authenticated", "refreshing"]) {
+    const html = renderHome({ status, user: { status: "ACTIVE" }, expiresAt: candidate.expiresAt })
+    assert.equal(html.match(/href="\/app"/g)?.length, 3)
+    assert.doesNotMatch(html, /href="\/(?:login|signup|verify-email)"|role="status"/)
+  }
+})
+
+test("landing page preserves session restoration, renewal and unavailable notices", () => {
+  for (const [snapshot, role, message] of [
+    [{ status: "initializing" }, "status", ja.auth.restoring],
+    [{ status: "refreshing" }, "status", ja.auth.renewing],
+    [{ status: "authenticated", user: { status: "ACTIVE" }, expiresAt: 1 }, "status", ja.auth.renewing],
+    [{ status: "loggingOut" }, "status", ja.auth.loggingOut],
+    [{ status: "unavailable", notice: "auth.uncertain" }, "alert", ja.auth.uncertain],
+  ]) {
+    const html = renderHome(snapshot)
+    assert.ok(html.includes(message), snapshot.status)
+    assert.ok(html.includes(`role="${role}"`))
+    assert.doesNotMatch(html, /href="\/(?:app|login|signup|verify-email)"/)
+  }
+})
+
+test("public landing examples are isolated from business requests and health checks", () => {
+  for (const path of ["pages/HomePage.jsx", "features/landing/LandingPreviews.jsx"]) {
+    const source = readFileSync(new URL(path, src), "utf8")
+    assert.doesNotMatch(source, /protectedApi|\/api\/|fetch\(|@tanstack\/react-query|HealthCheckCard/, path)
+  }
 })
