@@ -54,6 +54,26 @@
       "RPT_STORAGE_UNAVAILABLE": "ファイル保存先を一時的に利用できません。しばらくしてからお試しください。",
       "RPT_FORBIDDEN": "この報告に対する権限がありません。",
       "RPT_NOT_FOUND": "報告または添付が見つかりません。"
+    },
+    "translation": {
+      "language": "翻訳する言語",
+      "translate": "翻訳",
+      "translating": "翻訳中…",
+      "machine": "機械翻訳",
+      "showOriginal": "原文を表示",
+      "failed": "翻訳できませんでした。原文はそのまま表示しています。",
+      "memo": "メモ",
+      "rejectionReason": "差し戻し理由",
+      "languages": {
+        "ko": "韓国語",
+        "ja": "日本語",
+        "en": "英語"
+      },
+      "errors": {
+        "TRN_LANGUAGE_UNSUPPORTED": "この言語には翻訳できません。",
+        "TRN_RATE_LIMITED": "翻訳の回数が上限に達しました。しばらくしてからお試しください。",
+        "TRN_PROVIDER_UNAVAILABLE": "現在、翻訳サービスを利用できません。"
+      }
     }
   }
 }
