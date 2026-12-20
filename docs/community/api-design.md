@@ -1,7 +1,7 @@
 # 커뮤니티·번역 API 설계
 
 - 담당: 안진형 (담당자 5)
-- 상태: 확정 (2026-12-18). 13개 API와 번역 호출 제한(9장)은 구현했고 main에 반영했다 (#166, #173, 12/19).
+- 상태: 확정 (2026-12-18). 13개 API와 번역 호출 제한(9장)은 구현했고 main에 반영했다 (#166, #173, 12/19). 12/20 업무 보고 번역 API(TRN-API-03, 11장)를 추가했다 (#198, #199).
 - 기준 문서: 담당 5 개발 지시서 v0.1, 화면 설계서 v0.1, 시스템 아키텍처 설계서 v0.1
 
 > 개발 지시서의 API, 응답, 오류 코드를 따르고, 12/15·12/17·12/18 팀 결정과 실제 구현(Issue #125·#128, PR #127·#131)에 맞췄다.
@@ -23,6 +23,7 @@
 | COM-API-11 | DELETE | /api/comments/{commentId} | 댓글 삭제 | 204 | 작성자 + WRITE_BOARD |
 | TRN-API-01 | POST | /api/posts/{postId}/translations | 글 번역 | 200 | READ_BOARD |
 | TRN-API-02 | POST | /api/comments/{commentId}/translations | 댓글 번역 | 200 | READ_BOARD |
+| TRN-API-03 | POST | /api/reports/{reportId}/translations | 업무 보고 번역 (메모·반려 사유) | 200 | 보고 상세 조회와 같음 (11장) |
 
 ## 2. 공통 규칙
 
@@ -33,7 +34,7 @@
 - page는 0부터 시작하고 size는 1~100, 기본값은 20이다.
 - 수정과 삭제는 version을 함께 보내 동시 수정을 확인한다. version이 없으면 400이다.
 - 수정과 삭제는 작성자 본인만 할 수 있다. 관리자도 다른 사람의 글·댓글은 삭제할 수 없다 (12/18 결정).
-- 번역 API는 사용자당 분당 5회(글·댓글 번역 합산)로 제한한다 (12/18 결정, #173 구현. 9장).
+- 번역 API는 사용자당 분당 5회(글·댓글·업무 보고 번역 합산)로 제한한다 (12/18 결정, #173 구현. 업무 보고 합산은 #198. 9장).
 
 ## 3. 요청·응답 예시
 
@@ -190,7 +191,7 @@
 
 ## 6. 공통 번역 서비스
 
-업무·보고 담당자는 Java에서 아래 기능을 호출한다.
+업무·보고 담당자는 Java에서 아래 기능을 호출한다. 업무 보고 번역(TRN-API-03)이 이 서비스를 쓰는 예다 (11장).
 
 ```java
 public interface TranslationService {
@@ -232,7 +233,7 @@ public interface TranslationService {
 | 항목 | 내용 |
 |---|---|
 | 기준 | 로그인한 사용자 1명 |
-| 횟수 | 분당 5회 (글 번역과 댓글 번역 합산) |
+| 횟수 | 분당 5회 (글·댓글·업무 보고 번역 합산. 업무 보고는 메모와 반려 사유를 함께 번역해도 1회) |
 | 위치 | 서버. 화면에서만 막지 않는다 |
 | 순서 | 로그인 → 읽기 권한 확인 → 번역할 언어 확인 → 호출 제한 확인 → 번역 |
 | 초과 시 | 429 `TRN_RATE_LIMITED`. 원문은 그대로 보인다 |
@@ -247,3 +248,57 @@ public interface TranslationService {
 ## 10. 게시판 자동 생성 (Issue #157, PR #159)
 
 게시판을 만드는 공개 API는 없다. 회사·지점을 만들면 게시판이 자동으로 생기고, `GET /api/boards`에 나온다. 자세한 내용은 database-design.md 8장을 본다.
+
+## 11. 업무 보고 번역 (Issue #197, PR #198·#199, 12/20)
+
+업무 보고 상세의 메모와 반려 사유를 번역한다. 공통 번역 서비스(6장)와 번역 호출 제한(9장)을 그대로 쓴다.
+
+`POST /api/reports/701/translations`
+
+요청:
+
+```json
+{
+  "targetLanguage": "ko"
+}
+```
+
+응답:
+
+```json
+{
+  "reportId": "701",
+  "sourceVersion": 1,
+  "targetLanguage": "ko",
+  "translatedMemo": "작업을 마쳤습니다",
+  "translatedRejectionReason": "사진을 추가해 주세요"
+}
+```
+
+- `translatedRejectionReason`은 반려 사유가 없으면(제출·승인 상태) `null`이다.
+- `sourceVersion`은 번역한 원문의 보고 version이다. 화면은 지금 보고 있는 보고의 version과 같을 때만 번역문을 보여 준다.
+- 번역문은 저장하지 않는다. 번역에 실패해도 보고는 바뀌지 않는다.
+
+| 항목 | 내용 |
+|---|---|
+| 권한 | 보고 상세 조회(RPT-API-06)와 같다. 본인이 제출한 보고 또는 검토 권한이 있는 지점의 보고만 번역할 수 있다 |
+| 순서 | 보고 상세 조회 권한 확인 → 번역할 언어 확인 → 호출 제한 확인 → 메모 번역 → 반려 사유 번역 |
+| 호출 횟수 | 메모와 반려 사유를 함께 번역해도 1회로 센다. 권한이 없는 요청과 지원하지 않는 언어는 세지 않는다 |
+| 일부 실패 | 메모 번역 뒤 반려 사유 번역이 실패하면 전체를 실패(503)로 돌려준다. 일부만 번역된 응답은 보내지 않는다 |
+| 트랜잭션 | 원문은 보고 상세 조회의 읽기 트랜잭션에서 가져오고, 번역은 트랜잭션 밖에서 호출한다 |
+| 켜지는 조건 | `app.report.query.enabled=true`일 때만 등록된다 (보고 조회와 같은 조건) |
+
+| HTTP | code | 상황 |
+|---|---|---|
+| 400 | COMMON_VALIDATION_FAILED | targetLanguage가 비어 있음, 보고 ID가 잘못됨 |
+| 400 | TRN_LANGUAGE_UNSUPPORTED | 지원하지 않는 언어 |
+| 401 | (공통 인증 오류) | 로그인하지 않음 |
+| 403 | (공통 보안 오류) | 회사를 선택하지 않음 (ACCOUNT Scope), CSRF 토큰 없음 |
+| 403 | RPT_FORBIDDEN, TASK_ACCESS_DENIED | 같은 회사지만 보고를 볼 권한이 없음 |
+| 404 | RPT_NOT_FOUND | 없는 보고, 다른 회사의 보고 |
+| 429 | TRN_RATE_LIMITED | 호출 횟수 초과 |
+| 503 | TRN_PROVIDER_UNAVAILABLE | 번역 서비스 장애 |
+| 503 | TRN_RATE_LIMIT_UNAVAILABLE | 호출 제한을 확인할 수 없음 (Redis 장애). 번역하지 않는다 |
+
+- 테스트: `ReportTranslationServiceTest`, `ReportTranslationControllerTest`, `ReportTranslationApiIntegrationTest` (실제 로그인·회사 선택·CSRF·DB·Redis. 번역만 FakeTranslationClient).
+- 화면 연결은 screen-design.md 8장을 본다.
