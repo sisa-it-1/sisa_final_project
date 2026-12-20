@@ -34,3 +34,16 @@ export function currentReportTranslation(result, { reportId, sourceVersion, targ
   if (typeof result.translatedMemo !== "string") return null
   return result
 }
+
+// 翻訳の応答が、画面に表示している報告より新しい version の原文を翻訳したものか。
+// 画面を開いている間に別の利用者が承認・却下した場合で、利用者に最新の報告を読み込むよう案内する
+export function hasNewerReportSource(result, { reportId, sourceVersion, targetLanguage }) {
+  if (!result) return false
+  if (!sameValue(result.reportId, reportId)) return false
+  if (result.targetLanguage !== targetLanguage) return false
+  if (result.sourceVersion == null || sourceVersion == null) return false
+  const translated = Number(result.sourceVersion)
+  const shown = Number(sourceVersion)
+  if (!Number.isSafeInteger(translated) || !Number.isSafeInteger(shown)) return false
+  return translated > shown
+}

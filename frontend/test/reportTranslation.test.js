@@ -5,6 +5,7 @@ import {
   REPORT_TRANSLATION_LANGUAGES,
   currentReportTranslation,
   getReportTranslationErrorKey,
+  hasNewerReportSource,
   initialTranslationLanguage,
 } from "../src/features/reports/lib/reportTranslation.js"
 import jaReports from "../src/i18n/locales/ja/reports.json" with { type: "json" }
@@ -56,6 +57,28 @@ describe("業務報告の翻訳（TRN-API-03）", () => {
     assert.match(getReportTranslationErrorKey({ code: "TASK_ACCESS_DENIED", status: 403 }), /^errors\./)
   })
 
+  test("翻訳中に報告が更新され、応答の version が表示より新しいときだけ再読み込みを案内する", () => {
+    // 画面は version 0、別の利用者の却下で version 1 になった原文が翻訳された
+    const newer = { ...response, sourceVersion: 1 }
+    const stale = { ...shown, sourceVersion: 0 }
+    assert.equal(hasNewerReportSource(newer, stale), true)
+    // 古い翻訳は表示しない
+    assert.equal(currentReportTranslation(newer, stale), null)
+    // 最新の報告を読み込んで version がそろえば、そのまま翻訳を表示できる（再翻訳しない）
+    assert.equal(hasNewerReportSource(newer, shown), false)
+    assert.equal(currentReportTranslation(newer, shown), newer)
+  })
+
+  test("同じ・古い version、別の報告・言語、値がないときは再読み込みを案内しない", () => {
+    assert.equal(hasNewerReportSource(response, shown), false)
+    assert.equal(hasNewerReportSource({ ...response, sourceVersion: 0 }, shown), false)
+    assert.equal(hasNewerReportSource({ ...response, sourceVersion: 2 }, { ...shown, reportId: "702" }), false)
+    assert.equal(hasNewerReportSource({ ...response, sourceVersion: 2 }, { ...shown, targetLanguage: "en" }), false)
+    assert.equal(hasNewerReportSource({ ...response, sourceVersion: null }, shown), false)
+    assert.equal(hasNewerReportSource({ ...response, sourceVersion: 2 }, { ...shown, sourceVersion: null }), false)
+    assert.equal(hasNewerReportSource(null, shown), false)
+  })
+
   test("最初の言語は画面が韓国語なら韓国語、それ以外は日本語", () => {
     assert.equal(initialTranslationLanguage("ko"), "ko")
     assert.equal(initialTranslationLanguage("ja"), "ja")
@@ -63,7 +86,7 @@ describe("業務報告の翻訳（TRN-API-03）", () => {
   })
 
   test("翻訳の文言が日本語・韓国語の両方にある", () => {
-    const keys = ["language", "translate", "translating", "machine", "showOriginal", "failed", "memo", "rejectionReason"]
+    const keys = ["language", "translate", "translating", "machine", "showOriginal", "failed", "memo", "rejectionReason", "sourceUpdated"]
       .map(key => `reportFlow.translation.${key}`)
     for (const code of REPORT_TRANSLATION_LANGUAGES) keys.push(`reportFlow.translation.languages.${code}`)
     for (const code of ["TRN_LANGUAGE_UNSUPPORTED", "TRN_RATE_LIMITED", "TRN_PROVIDER_UNAVAILABLE"]) {
@@ -89,9 +112,31 @@ describe("業務報告の翻訳（TRN-API-03）", () => {
     const component = read("features/reports/components/ReportTranslation.jsx")
     // 自動で再送しない・会社が選ばれていなければ送らない・言語を変えたら前の結果を消す
     assert.match(component, /retry: false/)
-    assert.match(component, /if \(!scope\.ready \|\| translate\.isPending\) return/)
     assert.match(component, /setLanguage\(event\.target\.value\)\s*\n\s*translate\.reset\(\)/)
     assert.match(component, /sourceVersion: report\.version/)
     assert.doesNotMatch(component, /<ErrorState/)
+  })
+
+  test("連続クリックや翻訳中の言語変更で翻訳を重複して送らない", () => {
+    const component = read("features/reports/components/ReportTranslation.jsx")
+    // 同期ゲートを通ったときだけ送り、完了（成功・失敗）で必ず解除する
+    assert.match(component, /useState\(\(\) => createActionGate\(\)\)/)
+    assert.match(component, /if \(!scope\.ready \|\| !gate\.enter\(\)\) return\s*\n\s*translate\.mutate\(language\)/)
+    assert.match(component, /onSettled: \(\) => gate\.leave\(\)/)
+    assert.equal(component.match(/translate\.mutate\(/g).length, 1)
+    // 翻訳中は言語の選択を無効にし、変更の処理でも受け付けない
+    assert.match(component, /onChange=\{changeLanguage\}\s*\n\s*disabled=\{translate\.isPending\}/)
+    assert.match(component, /function changeLanguage\(event\) \{[\s\S]*?if \(gate\.busy\) return[\s\S]*?setLanguage/)
+  })
+
+  test("報告が更新されたときは案内と再読み込みボタンだけを出し、自動で再翻訳しない", () => {
+    const component = read("features/reports/components/ReportTranslation.jsx")
+    assert.match(component, /const sourceUpdated = hasNewerReportSource\(translate\.data, shown\)/)
+    assert.match(component, /t\("reportFlow\.translation\.sourceUpdated"\)/)
+    assert.match(component, /onClick=\{onReload\}/)
+    const detail = read("features/reports/components/ReportDetail.jsx")
+    // 再読み込みは報告詳細を取り直すだけ。翻訳 API は呼ばない
+    assert.match(detail, /onReload=\{\(\) => query\.refetch\(\{ cancelRefetch: false \}\)\}/)
+    assert.match(detail, /reloading=\{query\.isFetching\}/)
   })
 })

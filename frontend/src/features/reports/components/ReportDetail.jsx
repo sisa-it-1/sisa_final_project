@@ -116,6 +116,8 @@ export default function ReportDetail({
           key={report.id}
           scope={scope}
           report={report}
+          reloading={query.isFetching}
+          onReload={() => query.refetch({ cancelRefetch: false })}
         />
 
         {/* 보고서에 연결된 첨부 사진 표시 */}
