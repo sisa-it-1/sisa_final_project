@@ -4,6 +4,7 @@ import { useTaskWriteFlow } from "../hooks/useTaskWriteFlow.js"
 import { TaskWriteFeedback } from "../components/TaskWriteFeedback"
 import { isTaskAccessDenied } from "../lib/taskWriteFlow.js"
 import { TaskQueryState } from "../components/TaskQueryState"
+import TaskTranslation from "../components/TaskTranslation"
 import { taskLongId } from "../lib/taskApiContract.js"
 import { canMutateDraft } from "../lib/taskActionPolicy.js"
 import {
@@ -41,6 +42,9 @@ function TaskDetailSession({ query, context, taskId }) {
       <TaskWriteFeedback state={state} query={query} onReload={() => flow.reload(query.refetch)} />
       {!hidden && <TaskDetailEditor key={state.revision} task={state.detail} context={context} taskId={taskId}
         blocked={blocked} submit={write => flow.submit(write, query.refetch)} />}
+      {/* 翻訳は保存済みの原文（state.detail）が対象。再読み込みで version が一致すれば結果を引き継ぐ */}
+      {!hidden && <TaskTranslation kind="task" context={context} detail={state.detail}
+        onReload={() => flow.reload(query.refetch)} reloading={state.phase === "reloading" || query.isFetching} />}
       {hidden && <Link className="underline" to="/tasks">작업 목록으로</Link>}
     </div>
   )

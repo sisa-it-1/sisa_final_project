@@ -210,7 +210,8 @@ class AssignmentControllerTest {
             TaskAssignmentStatus.ASSIGNED,
             false,
             false,
-            0L);
+            0L,
+            3L);
 
     given(assignmentService.getDetail(actor, 301L)).willReturn(response);
 
@@ -224,7 +225,8 @@ class AssignmentControllerTest {
         .andExpect(jsonPath("$.content").value("업무 내용"))
         .andExpect(jsonPath("$.status").value("ASSIGNED"))
         .andExpect(jsonPath("$.canSubmit").value(false))
-        .andExpect(jsonPath("$.version").value(0));
+        .andExpect(jsonPath("$.version").value(0))
+        .andExpect(jsonPath("$.taskVersion").value(3));
 
     verify(membershipAccess).requireTenant(1L, 10L);
     verify(assignmentService).getDetail(actor, 301L);

@@ -108,6 +108,8 @@ TASK-API-01〜10 は認証済みの `TENANT` スコープを要求する。処�
 | TASK-API-08 | GET | /api/tenants/{tenantId}/assignments | 割当一覧 |
 | TASK-API-09 | GET | /api/tenants/{tenantId}/assignments/{assignmentId} | 割当詳細 |
 | TASK-API-10 | GET | /api/tenants/{tenantId}/dashboard | 業務ダッシュボード |
+| TRN-API-04 | POST | /api/tenants/{tenantId}/tasks/{taskId}/translations | 業務指示の翻訳（本社管理者、8.8） |
+| TRN-API-05 | POST | /api/tenants/{tenantId}/assignments/{assignmentId}/translations | 割当業務の業務指示の翻訳（8.8） |
 
 ## 6. 権限・連携契約
 
@@ -424,6 +426,104 @@ ReportWorkflowApiIntegrationTestは17件が成功した。
 複数インスタンス運用および通知連携は残課題とする。
 
 詳細は[報告API設計](../report/api-design.md)を参照する。
+
+### 8.8 業務指示の翻訳（TRN-API-04 / TRN-API-05、#206）
+
+業務指示のタイトル・本文を、共通翻訳サービスで韓国語・日本語・英語に翻訳する。翻訳文は保存せず、業務・割当も変更しない。DB Migration はない。
+
+#### API
+
+| API ID | 画面 | 認可（既存の詳細取得と同じ） |
+|---|---|---|
+| TRN-API-04 | 業務詳細（本社管理者） | `TaskActorResolver` + `TaskService.getDetail`（HQ_ADMIN、選択中テナント） |
+| TRN-API-05 | 割当業務詳細 | `AssignmentActorResolver` + `AssignmentService.getDetail`（本社管理者、管理店舗の店長、本人担当または店舗共通の STAFF、`VIEW_TASK`） |
+
+- Request：`{"targetLanguage":"ko"}`（`ko` / `ja` / `en`、`@NotBlank`）
+- Response（TRN-API-04）：`taskId`, `sourceVersion`, `targetLanguage`, `translatedTitle`, `translatedContent`
+- Response（TRN-API-05）：上記に `assignmentId` を加える
+- `sourceVersion` は常に業務（Task）の version。割当の version は使わない
+- 本文が null・空・空白のみの場合は外部 API を呼ばず、`translatedContent` は `null`
+- ID は業務 API と同じく JSON の数値（Long）。`Cache-Control: no-store`
+- 新しい権限モデル・エラーコードは作らない。両 API は `TENANT` Scope・CSRF・パスの `tenantId` 一致を既存の業務 API と同じく要求する
+
+#### 処理順序とトランザクション
+
+1. Actor の確認（既存の Resolver）
+2. 既存の詳細取得（読み取り専用トランザクション内で権限確認・原文・version を取得し、終了する）
+3. 言語の確認（`TRN_LANGUAGE_UNSUPPORTED`）
+4. `TranslationRateLimiter.acquire` を1回（投稿・コメント・業務報告と合算で分あたり5回）
+5. タイトルを翻訳し、本文があれば本文を翻訳
+
+`TaskTranslationService` はトランザクションを開かないため、外部 API の待ち時間中に DB トランザクションを保持しない。権限エラー・存在しない業務・未対応言語では回数を数えず、翻訳 API も呼ばない。タイトルまたは本文の翻訳に失敗した場合は例外をそのまま返し、一部だけ翻訳した結果は返さない。Redis で回数を確認できない場合は既存どおり Fail-Closed（`TRN_RATE_LIMIT_UNAVAILABLE`）。
+
+| 状況 | HTTP | code |
+|---|---|---|
+| パスと選択中テナントの不一致、権限なし | 403 | `TASK_ACCESS_DENIED` |
+| 他社・存在しない業務または割当 | 404 | `TASK_NOT_FOUND` |
+| 未対応言語 / 言語が空・不正な JSON | 400 | `TRN_LANGUAGE_UNSUPPORTED` / `COMMON_VALIDATION_FAILED`・`COMMON_MALFORMED_JSON` |
+| 回数超過 | 429 | `TRN_RATE_LIMITED` |
+| Redis 障害 / 翻訳提供者の障害 | 503 | `TRN_RATE_LIMIT_UNAVAILABLE` / `TRN_PROVIDER_UNAVAILABLE` |
+
+#### 割当詳細の taskVersion
+
+`AssignmentDetailResponse` の末尾に `taskVersion`（業務の version）を追加した。既存の `version` は割当の version のままで、担当者変更の楽観ロックに使い続ける。割当画面の翻訳は `taskVersion` と応答の `sourceVersion` を比較する。
+
+#### 画面
+
+- 業務詳細・割当業務詳細の下部に翻訳欄（言語選択、翻訳ボタン、翻訳中表示、「機械翻訳」ラベル、原文を表示、エラー案内）を置く。業務報告の翻訳（TRN-API-03）と同じ操作にそろえる
+- 自動では翻訳しない。`retry: false`、同期ゲート（`createActionGate`）で連続クリックを1件にまとめ、翻訳中は言語を変更できない
+- 表示中の会社（要求時の `tenantId` を結果に記録して照合）・業務 ID・割当 ID・業務の version・言語がすべて一致する結果だけを表示する
+- 翻訳した原文が表示中より新しい場合は、翻訳を出さずに再読み込みを案内する（自動で再翻訳しない）。再読み込み後に version が一致すれば同じ結果を表示する
+- 会社・利用者・業務・割当が変わると既存の詳細画面の key により画面ごと作り直されるため、前の翻訳は残らない
+- 翻訳対象は保存済みの原文。下書きの未保存の入力は翻訳しない
+
+#### 検証結果（2026-12-20、ローカル macOS）
+
+| 項目 | Baseline（f810538） | #206 |
+|---|---|---|
+| Backend テスト（`clean build`） | 4149（失敗 0、エラー 0、スキップ 1） | 4188（失敗 0、エラー 0、スキップ 1） |
+| Line / Branch カバレッジ | 96.96% / 87.57% | 96.98% / 87.71% |
+| Instruction / Method / Class | 96.32% / 96.95% / 99.71% | 96.36% / 96.97% / 99.71% |
+| Frontend テスト | 1072 | 1090（失敗 0） |
+| Spotless / ESLint / Vite build | 成功 | 成功 |
+
+- 追加した Backend テスト：Service 単体 15、Controller（`@WebMvcTest` + 実 SecurityConfig）7、統合（実 Security・MySQL・Redis、Testcontainers）17。新規クラスの行・分岐カバレッジは 100%
+- スキップ 1 件は `AzureTranslationClientIntegrationTest`（環境変数 `AZURE_TRANSLATOR_KEY` がない場合はスキップする既存のテスト）
+- Redis の回数カウントは既存の Lua（`INCR` 後に上限と比較）のため、拒否された 6 回目もカウンターは 6 になる（既存の仕様どおり）
+- 開発環境（Docker）で backend を再ビルドし、Nginx 経由で未認証 401・CSRF なし 403 を確認した
+
+##### 自動テストで検証した範囲
+
+| 観点 | 検証したテスト |
+|---|---|
+| スタッフ・店長・本社管理者の権限（他スタッフ担当・他店舗・本社用 API・非アクティブ所属） | 統合テスト（実 Security・MySQL・Redis） |
+| テナント分離（パスのテナント不一致、他社の業務・割当） | 統合テスト、Controller テスト |
+| 認証・CSRF・ACCOUNT Scope | 統合テスト、Controller テスト |
+| 呼び出し回数（1 リクエスト 1 回、業務・割当で共有、6 回目 429、権限・言語エラーでは数えない、Redis 障害） | 統合テスト、Service 単体テスト |
+| 原文の version（業務の version、割当の version と区別） | 統合テスト、Service 単体テスト、Frontend テスト |
+| 提供者障害・一部失敗で結果を返さない、業務・割当の不変 | 統合テスト、Service 単体テスト |
+| 会社・業務・割当・言語・version が一致する結果だけ表示、再読み込み案内、重複要求の防止、自動再翻訳なし | Frontend テスト（純粋関数とソース検証） |
+
+##### 手動 E2E（実 Azure、ローカル開発環境、2026-12-20）
+
+実施した範囲：本社管理者の業務詳細画面のみ。
+
+- 日本語の業務指示（タイトル・本文）を韓国語に翻訳し、画面に表示できた
+- 原文はそのまま表示され、「機械翻訳」ラベルと言語選択が表示された
+- 実際の Azure Translator を呼び出し、画面と連携できた
+- 日本語と他言語が混在したタイトルでは、機械翻訳の品質がやや下がる場合があった（API・画面の連携は正常）
+
+スクリーンショットは添付していない。
+
+##### 未実施（後続の運用 E2E で確認する）
+
+以下は手動 E2E を実施していない。自動テストでは検証済みだが、実画面・実 Azure での確認は後続の運用 E2E とする。
+
+- 割当業務詳細での翻訳（担当スタッフ）と、報告作成画面への遷移
+- 割当されていないスタッフ・他店舗・他社の利用者による画面からのアクセス
+- 回数超過・提供者障害時の画面の案内
+- 連続クリック、翻訳中の言語変更・会社切替・業務の変更、原文の version 不一致時の再読み込み案内
+- 英語への翻訳
 
 ## 9. 今後の協議事項
 

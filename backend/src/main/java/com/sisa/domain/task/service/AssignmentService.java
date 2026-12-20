@@ -211,7 +211,8 @@ public class AssignmentService {
         assignment.getStatus(),
         overdue,
         canSubmit,
-        assignment.getVersion());
+        assignment.getVersion(),
+        task.getVersion());
   }
 
   /** 배정 상세 조회 권한 검증 */

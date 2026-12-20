@@ -14,7 +14,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * 翻訳の呼び出し回数を、ログインした利用者ごとに制限する（分あたり5回、投稿・コメント・業務報告の翻訳の合計）。
+ * 翻訳の呼び出し回数を、ログインした利用者ごとに制限する（分あたり5回、投稿・コメント・業務報告・業務指示の翻訳の合計）。
  *
  * <p>Redis と Lua で数える。認証用の Rate Limiter とは別に、翻訳だけで使う。上限を超えたら 429（TRN_RATE_LIMITED）。 Redis
  * で回数を確認できない場合は翻訳しない（Fail-Closed、503 TRN_RATE_LIMIT_UNAVAILABLE）。
