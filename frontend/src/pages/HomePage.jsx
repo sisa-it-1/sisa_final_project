@@ -21,7 +21,7 @@ const organizationLevels = [
 
 export default function HomePage() {
   const { t } = useTranslation()
-  const { status, user, notice, logoutNotice } = useAuth()
+  const { status, user, notice, logoutNotice, recoverable } = useAuth()
   const waiting = status === "initializing" || status === "loggingOut" || (status === "refreshing" && !user)
   const canEnter = !waiting && status !== "unavailable"
   const primaryTo = user ? "/app" : "/signup"
@@ -60,7 +60,10 @@ export default function HomePage() {
             </h1>
             <p className="landing-intro">{t("landing.hero.description")}</p>
             <div className="landing-actions">
-              {status === "unavailable" && <p role="alert">{t(notice)}</p>}
+              {status === "unavailable" && <p role="alert">{t(recoverable ? "auth.recovery.cause" : notice)}</p>}
+              {status === "unavailable" && recoverable && (
+                <Link className="landing-button landing-button-secondary" to="/login">{t("auth.recovery.open")}</Link>
+              )}
               {waiting && (
                 <LoadingState
                   className="landing-auth-loading"

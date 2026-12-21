@@ -1776,3 +1776,106 @@ for (const phase of ["queue", "read", "write check"]) {
     assert.deepEqual(env.calls, [])
   })
 }
+
+// --- Explicit recovery from a recoverable uncertainty ---
+
+const uncertainRefresh = { ...record, kind: "refresh", state: "uncertain", revision: 60 }
+
+test("rehearsal record exposes a recovery that ends in a guest login with a confirmed notice", async t => {
+  const env = setup(t, uncertainRefresh)
+  const owner = env.open()
+  await owner.initialize()
+  assert.deepEqual(owner.getSnapshot(), {
+    status: "unavailable", user: null, expired: false, notice: "auth.uncertain", recoverable: true,
+  })
+  await assert.rejects(owner.actions.signIn(credentials))
+  assert.equal(owner.actions.canStartGuestAction(), false)
+  const gate = pause()
+  env.replies.logout = gate.wait
+  const first = owner.actions.recoverSession()
+  assert.equal(owner.actions.recoverSession(), first)
+  assert.equal(owner.getSnapshot().recovering, true)
+  await gate.started
+  assert.equal(owner.getSnapshot().status, "unavailable")
+  gate.release()
+  await first
+  assert.deepEqual(owner.getSnapshot(), {
+    status: "anonymous", user: null, expired: false, logoutNotice: "auth.recovered",
+  })
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  assert.equal(owner.actions.canStartGuestAction(), true)
+  await owner.actions.signIn(credentials)
+  assert.equal(owner.getSnapshot().status, "authenticated")
+  assert.deepEqual(env.calls, ["csrf", "logout", ...login])
+})
+
+test("a failed recovery stays blocked with its reason and is never retried automatically", async t => {
+  const env = setup(t, uncertainRefresh)
+  const owner = env.open()
+  await owner.initialize()
+  env.replies.logout = () => Response.json({ code: "AUTH_RATE_LIMIT_EXCEEDED" }, {
+    status: 429, headers: { "Retry-After": "42" },
+  })
+  await assert.rejects(owner.actions.recoverSession(), { status: 429 })
+  const snapshot = owner.getSnapshot()
+  assert.equal(snapshot.status, "unavailable")
+  assert.equal(snapshot.notice, "auth.uncertain")
+  assert.equal(snapshot.recoverable, true)
+  assert.equal(snapshot.recovering, undefined)
+  assert.equal(snapshot.logoutNotice, undefined)
+  assert.equal(typeof snapshot.recoveryError, "string")
+  assert.equal(snapshot.seconds, 42)
+  t.mock.timers.tick(600000)
+  env.resume()
+  await owner.whenSettled()
+  await assert.rejects(owner.actions.signIn(credentials))
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  assert.equal(env.read().state, "uncertain")
+})
+
+for (const kind of ["login", "logout-blocked"]) {
+  test(`${kind} state offers no recovery action`, async t => {
+    const initial = kind === "login"
+      ? { ...record, state: "uncertain" }
+      : { ...record, kind: "logout", state: "blocked" }
+    const env = setup(t, initial)
+    const owner = env.open()
+    await owner.initialize()
+    assert.equal(owner.getSnapshot().recoverable, undefined)
+    await assert.rejects(owner.actions.recoverSession(), { kind: "authentication" })
+    assert.deepEqual(env.calls, [])
+  })
+}
+
+test("a renewal lost after dispatch becomes recoverable and recovery clears prior caches", async t => {
+  const env = setup(t)
+  const owner = env.open()
+  await owner.initialize()
+  env.client.setQueryData(["user", 1, "fixture"], { secret: true })
+  env.replies.refresh = () => { throw new TypeError("Failed to fetch") }
+  t.mock.timers.tick(90000)
+  env.resume()
+  await owner.whenSettled()
+  assert.equal(owner.getSnapshot().notice, "auth.uncertain")
+  assert.equal(owner.getSnapshot().recoverable, true)
+  assert.equal(env.client.getQueryCache().getAll().length, 0)
+  assert.equal(tokens.getAccessToken(), null)
+  await owner.actions.recoverSession()
+  assert.equal(owner.getSnapshot().logoutNotice, "auth.recovered")
+  assert.deepEqual(env.calls, [...rotation, "csrf", "refresh", "csrf", "logout"])
+})
+
+test("another tab learns that recovery ended the session without a success claim of its own", async t => {
+  const env = setup(t, uncertainRefresh)
+  const owner = env.open()
+  const other = env.open()
+  await owner.initialize()
+  await other.initialize()
+  assert.equal(other.getSnapshot().recoverable, true)
+  await owner.actions.recoverSession()
+  env.notify()
+  assert.equal(other.getSnapshot().status, "anonymous")
+  assert.equal(other.getSnapshot().logoutNotice, "auth.sessionEndedElsewhere")
+  await assert.rejects(other.actions.recoverSession(), { kind: "authentication" })
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+})

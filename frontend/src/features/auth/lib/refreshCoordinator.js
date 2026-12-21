@@ -41,6 +41,7 @@ function createCoordinator(owner, api, tokens, options) {
   let csrf = null
   let ending = null
   let logoutAttempt = null
+  let recoveredOperation = null
   let disposed = false
 
   function check(expected) {
@@ -261,10 +262,12 @@ function createCoordinator(owner, api, tokens, options) {
     get csrfActive() { return csrf !== null },
     get contextActive() { return Boolean(active?.tenant) },
     get controlStatus() { return control?.status },
+    get recoverable() { return Boolean(control?.recoverable) && !ending && !active && !csrf },
     // Only the initiating tab can distinguish a rejection from a pre-dispatch failure.
     get logoutPhase() {
       const record = control?.capture()
-      if (record?.kind !== "logout" || record.operation === logoutAttempt?.targetOperation) return null
+      if (record?.kind !== "logout" || record.operation === logoutAttempt?.targetOperation ||
+        record.operation === recoveredOperation) return null
       return record.operation === logoutAttempt?.operation ? logoutAttempt.phase : "remote"
     },
     get logoutReplaced() {
@@ -357,6 +360,33 @@ function createCoordinator(owner, api, tokens, options) {
     return ending
   }
 
+  // Explicit recovery from a recoverable uncertainty. It shares the logout barrier
+  // with every other mutation and retires all local state before the lock is held.
+  function recover() {
+    if (ending) return Promise.reject(new ApiError("busy"))
+    if (disposed) return Promise.reject(new ApiError("cancelled"))
+    if (active || csrf) return Promise.reject(new ApiError("busy"))
+    control.reconcile()
+    if (!control.recoverable) return Promise.reject(new ApiError("authentication"))
+    const expected = control.capture()
+    const controller = new AbortController()
+    logoutAttempt = null
+    ending = Promise.resolve().then(() => control.recover(controller.signal, expected, async transaction => {
+      await api.logout(undefined, () => {
+        if (disposed) throw new ApiError("cancelled")
+        transaction.beforePost()
+        recoveredOperation = control.capture().operation
+      })
+      transaction.received()
+    }, invalidateLocal)).then(() => {}).finally(() => {
+      ending = null
+      if (disposed) control.dispose()
+    })
+    // No session can exist here, but never let a prior generation outlive the intent.
+    clearLocal()
+    return ending
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
@@ -390,7 +420,7 @@ function createCoordinator(owner, api, tokens, options) {
   })
 
   return Object.assign(coordinator, {
-    google, logout, selectTenant, dispose, reconcile: control.reconcile,
+    google, logout, recover, selectTenant, dispose, reconcile: control.reconcile,
     async login(credentials, signal, method = "local") {
       if (method !== "local") throw new ApiError("validation")
       return login(credentials, signal)

@@ -17,7 +17,7 @@ export default function LoginPage() {
   const { state } = useLocation()
   const notice = useRef(null)
   const message = logoutNotice ?? reason ?? (state?.loginRequired ? "auth.required" : null)
-  const success = logoutNotice === "auth.loggedOut"
+  const success = logoutNotice === "auth.loggedOut" || logoutNotice === "auth.recovered"
   const warning = logoutNotice && !success && logoutNotice !== "auth.sessionEndedElsewhere"
   const Icon = success ? CircleCheck : warning ? CircleAlert : Info
   // Generic rate limit and server errors may suggest retrying a logout.
