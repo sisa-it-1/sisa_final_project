@@ -1,15 +1,15 @@
-﻿import { useState } from "react"
-import { useTranslation } from "react-i18next"
+﻿import { useTranslation } from "react-i18next"
 import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Link, useOutletContext } from "react-router"
 import { useAssignments } from "../hooks/useAssignmentQueries"
+import { useAssignmentListState } from "../hooks/useAssignmentListState.js"
 import { TaskPagination } from "../components/TaskPagination"
 import { TaskQueryState } from "../components/TaskQueryState"
-import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
+import { selectTaskBranch, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
 import { ASSIGNMENT_STATUSES } from "../lib/taskApiContract.js"
 import { taskQueryScope } from "../lib/taskQueryScope.js"
 import { useBranchNames } from "../hooks/useBranchNames.js"
-import { Building2, CalendarClock } from "lucide-react"
+import { Building2, CalendarClock, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/common/EmptyState"
 import { DeadlineBadge, StatusBadge } from "@/components/common/StatusBadge"
@@ -24,17 +24,24 @@ export default function AssignmentListPage() {
 function AssignmentListSession({ context }) {
   const { t, i18n } = useTranslation()
   const { ready } = taskQueryScope(context)
-  const [list, setList] = useState(INITIAL_TASK_LIST)
-  const assignmentsQuery = useAssignments(context, taskListParams(list))
+  // 店舗・ステータスの絞り込みは URL（ダッシュボードからの遷移・再読み込み・戻る/進む）、ページは画面内で保持する
+  const { list, setList, invalidFilters, resetFilters } = useAssignmentListState()
+  const invalidFilter = invalidFilters.length > 0
+  // 不正な URL 条件は全件表示に広げず、リクエストもしない（会社の文脈を渡さないとクエリは無効のまま）
+  const assignmentsQuery = useAssignments(invalidFilter ? null : context, taskListParams(list))
   const visible = ready && assignmentsQuery.isSuccess && !assignmentsQuery.isFetching && !assignmentsQuery.isError
   const navigation = visible ? taskPageNavigation(assignmentsQuery.data, list.page) : null
   const showItems = navigation && !navigation.outOfRange
 
   const items = showItems ? sortAssignmentsForPage(assignmentsQuery.data?.items) : []
   const branchName = useBranchNames(context)
+  const filtered = Boolean(list.status || list.branchId)
+  const selectedBranchName = list.branchId ? branchName(list.branchId) : null
   // 期限間近は一覧の取得時刻で判定する（サーバーの overdue も取得時点の判定）
   const now = assignmentsQuery.dataUpdatedAt || 0
-  const clearFilter = () => setList(current => selectTaskStatus(current, ""))
+  // 「絞り込みを解除」は店舗・ステータスの両方を解除する
+  const clearFilter = () => setList(current => selectTaskStatus(selectTaskBranch(current, ""), ""))
+  const clearBranch = () => setList(current => selectTaskBranch(current, ""))
 
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6 p-4 sm:p-6">
@@ -46,7 +53,7 @@ function AssignmentListSession({ context }) {
       <div className="flex flex-wrap items-end gap-3">
         <label className="space-y-1">
           <span className="block text-sm font-medium">{t("task.statusLabel")}</span>
-          <select className="h-10 rounded-md border bg-background px-3 text-sm" value={list.status}
+          <select className="h-10 rounded-md border bg-background px-3 text-sm" value={list.status} disabled={invalidFilter}
             onChange={event => setList(current => selectTaskStatus(current, event.target.value))}>
             <option value="">{t("task.allStatuses")}</option>
             {ASSIGNMENT_STATUSES.map(status => (
@@ -54,7 +61,21 @@ function AssignmentListSession({ context }) {
             ))}
           </select>
         </label>
-        {list.status && (
+        {list.branchId && !invalidFilter && (
+          <div className="flex min-w-0 max-w-full items-center gap-1 rounded-md border bg-muted/40 py-1 pr-1 pl-3 text-sm">
+            <Building2 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 wrap-anywhere">
+              {t("task.assignment.branchFilter", {
+                branch: selectedBranchName ?? t("task.assignment.branchFallback", { id: list.branchId }),
+              })}
+            </span>
+            <Button type="button" variant="ghost" size="sm" onClick={clearBranch}>
+              <X aria-hidden="true" className="size-4" />
+              {t("task.assignment.clearBranchFilter")}
+            </Button>
+          </div>
+        )}
+        {filtered && !invalidFilter && (
           <Button type="button" variant="outline" onClick={clearFilter}>{t("task.assignment.clearFilter")}</Button>
         )}
         {navigation && (
@@ -70,12 +91,21 @@ function AssignmentListSession({ context }) {
       </div>
 
       {!ready && <p>{t("task.noCompany")}</p>}
-      {ready && <TaskQueryState query={assignmentsQuery} pageMismatch={visible && navigation === null} />}
+      {ready && invalidFilter && (
+        <div role="alert" className="rounded-lg border border-destructive/40">
+          <EmptyState title={t("task.assignment.invalidFilterTitle")}
+            description={t("task.assignment.invalidFilterDescription")}
+            action={<Button type="button" variant="outline" onClick={resetFilters}>{t("task.assignment.showAll")}</Button>} />
+        </div>
+      )}
+      {ready && !invalidFilter && (
+        <TaskQueryState query={assignmentsQuery} pageMismatch={visible && navigation === null} />
+      )}
 
       {showItems && items.length === 0 && (
         <div className="rounded-lg border">
-          <EmptyState title={t(list.status ? "task.assignment.emptyFiltered" : "task.assignment.empty")}
-            action={list.status ? <Button type="button" variant="outline" onClick={clearFilter}>
+          <EmptyState title={t(filtered ? "task.assignment.emptyFiltered" : "task.assignment.empty")}
+            action={filtered ? <Button type="button" variant="outline" onClick={clearFilter}>
               {t("task.assignment.clearFilter")}</Button> : undefined} />
         </div>
       )}

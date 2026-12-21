@@ -1,15 +1,22 @@
 import { useEffect, useState } from "react"
 import { Link, useOutletContext } from "react-router"
+import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { RefreshCw } from "lucide-react"
+import { protectedApi } from "@/api/protectedApi"
 import { EmptyState } from "@/components/common/EmptyState"
 import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
+import { myTenantsQueryOptions } from "@/features/organization/api/myTenantsQuery"
+import { reviewableBranchMode } from "@/lib/workStatus.js"
+import { DashboardBranchCard, DashboardSummary } from "../components/DashboardProgress.jsx"
 import { useDashboard, useDiscardDashboardCache } from "../hooks/useDashboardQuery.js"
-import { DASHBOARD_STATUS_FIELDS, formatCompletionRate } from "../lib/dashboardApiContract.js"
 import { canRetryDashboard, getDashboardErrorKey, isDashboardAccessRevoked } from "../lib/dashboardErrors.js"
+import { dashboardBranchLinks } from "../lib/dashboardLinks.js"
 import { dashboardQueryScope } from "../lib/dashboardQueryScope.js"
+import { formatFetchedAt, summarizeDashboard } from "../lib/dashboardSummary.js"
 
 export default function DashboardPage() {
   const context = useOutletContext()
@@ -23,6 +30,10 @@ function DashboardSession({ context }) {
   const [denied, setDenied] = useState(false)
   const query = useDashboard(context, { blocked: denied })
   const discardCache = useDiscardDashboardCache(context)
+  // The company role (GET /tenants/me, keyed by user) only decides which shortcuts to offer.
+  // "all" = confirmed HQ_ADMIN; anything else (MEMBER, loading, failure) = "unscoped".
+  const tenants = useQuery(myTenantsQueryOptions(protectedApi, context?.userId))
+  const roleMode = tenants.isSuccess ? reviewableBranchMode(tenants.data, context?.tenantId) : null
 
   // 401/403 (or an inactive company) revokes the screen until the company is selected again.
   // State adjustment during render: once denied, the query is disabled, so this cannot loop.
@@ -42,61 +53,72 @@ function DashboardSession({ context }) {
     )
   }
 
+  if (!ready) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t("dashboard.title")} />
+        <EmptyState title={t("dashboard.noTenant.title")} description={t("dashboard.noTenant.description")}
+          action={<Button asChild><Link to="/tenants/select">{t("dashboard.access.selectTenant")}</Link></Button>} />
+      </div>
+    )
+  }
+
   const branches = query.data?.branches
   const refreshing = query.isFetching
+  const showData = Boolean(branches) && !query.isError
+  const summary = showData ? summarizeDashboard(branches) : null
+  const fetchedAt = showData ? formatFetchedAt(query.dataUpdatedAt, i18n.resolvedLanguage) : null
 
   return (
     <div className="space-y-6">
       <PageHeader title={t("dashboard.title")} description={t("dashboard.description")}
-        actions={ready && (
-          <Button type="button" variant="outline" disabled={refreshing}
+        actions={(
+          <Button type="button" variant="outline" disabled={refreshing} aria-busy={refreshing}
             onClick={() => query.refetch({ cancelRefetch: false })}>
-            {t("dashboard.actions.refresh")}
+            <RefreshCw aria-hidden="true" />
+            {t(refreshing ? "dashboard.actions.refreshing" : "dashboard.actions.refresh")}
           </Button>
         )} />
 
-      {ready && (query.isPending || (query.isError && refreshing)) && <LoadingState />}
-      {ready && query.isError && !refreshing && (
+      {/* The time the data reached this browser, not a server-side update time. */}
+      {showData && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {refreshing ? t("dashboard.refreshingNotice")
+            : fetchedAt && t("dashboard.fetchedAt", { time: fetchedAt })}
+        </p>
+      )}
+
+      {(query.isPending || (query.isError && refreshing)) && <LoadingState message={t("dashboard.loading")} />}
+      {query.isError && !refreshing && (
         <ErrorState message={t(getDashboardErrorKey(query.error))}
           onRetry={canRetryDashboard(query.error) ? () => query.refetch({ cancelRefetch: false }) : undefined} />
       )}
 
-      {branches && !query.isError && (branches.length === 0 ? (
-        <EmptyState title={t("dashboard.empty.title")} description={t("dashboard.empty.description")} />
+      {showData && (branches.length === 0 ? (
+        <div className="rounded-lg border">
+          <EmptyState title={t("dashboard.empty.title")} description={t("dashboard.empty.description")} />
+        </div>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">{t("dashboard.completionRateHelp")}</p>
-          <ul aria-label={t("dashboard.branchList.label")} aria-busy={refreshing}
-            className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {branches.map(branch => (
-              <li key={branch.branchId} className="grid gap-4 rounded-lg border bg-card p-4">
-                <h2 className="font-semibold wrap-anywhere">{branch.branchName}</h2>
-                <div className="grid gap-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm text-muted-foreground">{t("dashboard.completionRate")}</span>
-                    <span className="text-2xl font-bold tabular-nums">
-                      {formatCompletionRate(branch.completionRate, i18n.language)}
-                    </span>
-                  </div>
-                  <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${branch.completionRate}%` }} />
-                  </div>
-                </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                  <div className="col-span-2 flex justify-between gap-2 border-b pb-1 font-semibold">
-                    <dt>{t("dashboard.total")}</dt>
-                    <dd className="tabular-nums">{branch.totalCount}</dd>
-                  </div>
-                  {DASHBOARD_STATUS_FIELDS.map(field => (
-                    <div key={field} className="flex justify-between gap-2">
-                      <dt className="text-muted-foreground">{t(`dashboard.status.${field}`)}</dt>
-                      <dd className="tabular-nums">{branch[field]}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </li>
-            ))}
-          </ul>
+          {summary && <DashboardSummary summary={summary} roleMode={roleMode} />}
+
+          <section aria-labelledby="dashboard-branches-title" aria-busy={refreshing} className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 id="dashboard-branches-title" className="text-lg font-semibold">{t("dashboard.branchList.label")}</h2>
+              <p className="text-xs text-muted-foreground">{t("dashboard.branchList.linkNote")}</p>
+            </div>
+            <ul aria-label={t("dashboard.branchList.label")}
+              className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {branches.map(branch => (
+                <li key={branch.branchId} className="min-w-0">
+                  <DashboardBranchCard branch={branch} links={dashboardBranchLinks(branch, roleMode)} />
+                </li>
+              ))}
+            </ul>
+            {roleMode === "all" && (
+              <p className="text-xs text-muted-foreground">{t("dashboard.branchList.reviewQueueNote")}</p>
+            )}
+          </section>
         </>
       ))}
     </div>

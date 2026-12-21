@@ -436,7 +436,9 @@
     "branchLoadFailed": "지점 목록을 불러오지 못했습니다. 담당하는 모든 지점을 대상으로 검색할 수 있습니다.",
     "noBranches": "선택할 수 있는 지점이 없습니다.",
     "showingBranch": "조회 중인 지점:",
-    "branchScopeNotice": "지점별 승인 권한을 확인할 수 없어 담당하는 모든 지점을 대상으로 검색합니다."
+    "branchScopeNotice": "지점별 승인 권한을 확인할 수 없어 담당하는 모든 지점을 대상으로 검색합니다.",
+    "requestedBranchUnavailable": "지정한 지점의 승인 대기 목록을 표시할 수 없습니다. 지점 지정 조회는 본사 관리자가 선택한 회사의 활성 지점을 고른 경우에만 사용할 수 있습니다.",
+    "requestedBranchChecking": "지정한 지점을 확인하는 중…"
   },
   "task": {
     "menu": "업무 관리",
@@ -557,7 +559,12 @@
       "emptyFiltered": "조건에 맞는 할당 업무가 없습니다.",
       "sortNote": "현재 페이지 안에서는 기한 초과·반려·할당됨 업무를 먼저 표시합니다. 전체 페이지는 마감이 빠른 순입니다.",
       "noContent": "등록된 업무 내용이 없습니다.",
-      "noReportYet": "아직 제출된 보고가 없습니다."
+      "noReportYet": "아직 제출된 보고가 없습니다.",
+      "branchFilter": "지점: {{branch}}",
+      "clearBranchFilter": "지점 필터 해제",
+      "invalidFilterTitle": "URL의 필터 조건을 확인할 수 없습니다",
+      "invalidFilterDescription": "지점 또는 상태 지정이 올바르지 않아 목록을 표시하지 않았습니다. 조건을 해제하면 볼 수 있는 할당 업무를 모두 표시합니다.",
+      "showAll": "조건 해제 후 목록 보기"
     }
   }
 }

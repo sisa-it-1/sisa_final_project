@@ -10,6 +10,25 @@ export function parseAssignmentParam(raw) {
   return raw
 }
 
+// 承認待ち一覧を店舗指定で開くための URL パラメーター（ダッシュボードからの遷移用）。
+// assignmentId とは別の名前にし、既存の報告作成・履歴の表示と混ざらないようにする
+export const REVIEW_BRANCH_PARAM = "reviewBranchId"
+
+// 指定なし: null。指定あり: { branchId }（不正・重複なら branchId は null）。
+// 不正な指定を「すべての店舗」に広げないよう、指定があったこと自体は呼び出し側に残す
+export function parseReviewBranchParam(searchParams) {
+  const values = searchParams.getAll(REVIEW_BRANCH_PARAM)
+  if (values.length === 0) return null
+  if (values.length > 1) return { branchId: null }
+  return { branchId: parseAssignmentParam(values[0]) }
+}
+
+export function reviewQueuePath(branchId) {
+  const id = parseAssignmentParam(typeof branchId === "string" ? branchId : String(branchId))
+  if (id === null) throw new TypeError("Invalid branch id")
+  return `/app/reports?${REVIEW_BRANCH_PARAM}=${id}`
+}
+
 // 割当詳細から報告画面の表示モードを決める。
 // canSubmit は表示用の判定で、提出時にサーバーが権限・状態・version を再確認する
 export function reportAssignmentMode(assignment) {
