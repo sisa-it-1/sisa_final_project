@@ -52,11 +52,18 @@ function localDateTime(value) {
   return value.length === 16 ? `${value}:00` : value
 }
 
-function queryParams(params, allowed) {
+// branchFilter: only GET /assignments accepts branchId (AssignmentController). The task list does not,
+// so a branchId there is rejected instead of being silently dropped or sent.
+function queryParams(params, allowed, { branchFilter = false } = {}) {
   record(params, "params")
-  const { page = 0, size = 20, status: filter } = params
+  const { page = 0, size = 20, status: filter, branchId } = params
   const result = { page: integer(page, "page"), size: integer(size, "size", 1) }
   if (result.page > 2147483647 || result.size > 100) invalid("pagination")
+  if (branchId !== undefined && branchId !== "") {
+    if (!branchFilter) invalid("branchId")
+    // Keep the Long as a decimal string: Number conversion could round it to another branch.
+    result.branchId = taskLongId(branchId, "branchId")
+  }
   if (filter !== undefined && filter !== "") result.status = status(filter, allowed)
   return result
 }
@@ -217,7 +224,7 @@ export function createTaskApi(client) {
       return client.post(`${resourcePath(tenantId, "tasks", taskId)}/cancel`, { version: version(data.version) }, { signal })
     },
     async getAssignments(tenantId, params = {}, signal) {
-      return normalizeAssignmentPage(await client.get(tenantPath(tenantId, "assignments"), { params: queryParams(params, ASSIGNMENT_STATUSES), signal }))
+      return normalizeAssignmentPage(await client.get(tenantPath(tenantId, "assignments"), { params: queryParams(params, ASSIGNMENT_STATUSES, { branchFilter: true }), signal }))
     },
     async getAssignment(tenantId, assignmentId, signal) {
       return assignmentDetail(await client.get(resourcePath(tenantId, "assignments", assignmentId), { signal }))

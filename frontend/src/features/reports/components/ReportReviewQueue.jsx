@@ -15,7 +15,7 @@ import ReportDetail from "./ReportDetail"
 import ReportReviewActions from "./ReportReviewActions"
 import ReportQueryFallback from "./ReportQueryFallback"
 
-export default function ReportReviewQueue({ scope, context }) {
+export default function ReportReviewQueue({ scope, context, reviewRequest = null }) {
   const { t, i18n } = useTranslation()
 
   // null은 미선택. 담당 지점이 1개뿐이면 그 지점을 초기 선택으로 사용한다
@@ -35,8 +35,24 @@ export default function ReportReviewQueue({ scope, context }) {
   const branchOptions = activeBranchOptions(protectedApi, context)
   const branches = useQuery({ ...branchOptions, enabled: branchOptions.enabled && reviewAllBranches })
   const branchList = reviewAllBranches ? branches.data ?? [] : []
-  const inputBranchId = pickedBranchId ?? (branchList.length === 1 ? branchList[0].id : "")
   const branchName = id => branchList.find(branch => branch.id === id)?.name ?? null
+
+  // URL(reviewBranchId)로 지정된 지점은 HQ_ADMIN이고 현재 회사의 활성 지점 목록에 있을 때만 사용한다.
+  // 그 외(MEMBER, 목록에 없음, 형식 오류, 확인 실패)에는 전체 지점으로 넓히지 않고 안내만 표시한다
+  const requestedBranchId = reviewRequest?.branchId ?? null
+  const requestedUsable = requestedBranchId !== null && reviewAllBranches && branchName(requestedBranchId) !== null
+  const requestSettled = requestedBranchId === null ||
+    ((tenants.isSuccess || tenants.isError) && (!reviewAllBranches || branches.isSuccess || branches.isError))
+  const requestChecking = Boolean(reviewRequest) && !requestedUsable && !requestSettled
+  const requestUnavailable = Boolean(reviewRequest) && !requestedUsable && requestSettled
+  const inputBranchId = pickedBranchId ??
+    (requestedUsable ? requestedBranchId : branchList.length === 1 ? branchList[0].id : "")
+
+  // 확인된 지정 지점은 한 번만 자동으로 조회한다. 조회가 시작된 뒤(opened)에는 사용자의 선택을 따른다
+  if (requestedUsable && !opened) {
+    setOpened(true)
+    setBranchId(requestedBranchId)
+  }
 
   // 현재 사용자가 검토할 수 있는 보고서 목록
   const query = useQuery({
@@ -126,6 +142,15 @@ export default function ReportReviewQueue({ scope, context }) {
               {t("reports.search")}
             </Button>
           </form>
+
+          {requestChecking && (
+            <p role="status" className="text-sm text-muted-foreground">{t("reports.requestedBranchChecking")}</p>
+          )}
+          {requestUnavailable && (
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {t("reports.requestedBranchUnavailable")}
+            </p>
+          )}
 
           {/* 지점별 검토 권한을 확인할 수 없는 사용자에게는 담당 지점 전체 조회만 안내한다 */}
           {tenants.isSuccess && !reviewAllBranches && (

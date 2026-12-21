@@ -2,12 +2,19 @@
   "dashboard": {
     "menu": "ダッシュボード",
     "title": "業務進捗ダッシュボード",
-    "description": "選択中の会社で、閲覧できる支店ごとの業務の進み具合です。",
+    "description": "選択中の会社で閲覧できる店舗ごとの業務の進み具合を確認し、対応が必要な業務へ移動できます。",
     "actions": {
-      "refresh": "最新の情報に更新"
+      "refresh": "最新の情報に更新",
+      "refreshing": "更新中…",
+      "viewAssignments": "割当業務を確認",
+      "viewRejected": "差し戻し業務を確認（{{n}}件）",
+      "viewInReview": "確認中の業務を確認（{{n}}件）",
+      "viewReviewQueue": "この店舗の承認待ち報告を確認"
     },
     "branchList": {
-      "label": "支店別の業務進捗"
+      "label": "店舗別の業務進捗",
+      "linkNote": "移動先の一覧は最新の状態を表示するため、件数がこの画面と異なる場合があります。",
+      "reviewQueueNote": "承認待ち報告の一覧には、ご自身が提出した報告は含まれません。"
     },
     "completionRate": "完了率",
     "completionRateHelp": "完了率 = 承認件数 ÷ (全件数 − 取消件数)。すべて取消の場合は 0% です。",
@@ -21,7 +28,7 @@
     },
     "empty": {
       "title": "表示できる業務がありません",
-      "description": "閲覧できる支店に業務が割り当てられると、ここに進捗が表示されます。"
+      "description": "閲覧できる店舗に業務が割り当てられると、ここに進捗が表示されます。"
     },
     "access": {
       "revokedTitle": "この会社のダッシュボードを表示できません",
@@ -30,6 +37,25 @@
     },
     "errors": {
       "invalidResponse": "ダッシュボードの情報を正しく読み込めませんでした。"
+    },
+    "loading": "業務進捗を読み込み中…",
+    "fetchedAt": "最終取得日時：{{time}}",
+    "refreshingNotice": "最新の情報を取得しています…",
+    "summary": {
+      "title": "閲覧可能な店舗の業務進捗",
+      "completionRate": "全体の完了率",
+      "scopeHq": "本部管理者として、業務が割り当てられている有効な店舗すべて（{{branches}}店舗）を合計しています。",
+      "scopeMember": "あなたが閲覧できる範囲の{{branches}}店舗を合計しています。会社全体の件数ではありません。",
+      "scopeUnknown": "閲覧できる{{branches}}店舗を合計しています。",
+      "rateNote": "全体の完了率は各店舗の件数を合計して計算しており、店舗ごとの完了率の平均ではありません。"
+    },
+    "branchCard": {
+      "completionRateOf": "{{branch}}の完了率",
+      "actionNeeded": "対応が必要な業務"
+    },
+    "noTenant": {
+      "title": "会社が選択されていません",
+      "description": "業務進捗を表示するには、会社を選択してください。"
     }
   }
 }

@@ -436,7 +436,9 @@
     "branchLoadFailed": "店舗一覧を取得できませんでした。担当するすべての店舗を対象に検索できます。",
     "noBranches": "選択できる店舗がありません。",
     "showingBranch": "表示中の店舗：",
-    "branchScopeNotice": "店舗ごとの承認権限を確認できないため、担当するすべての店舗を対象に検索します。"
+    "branchScopeNotice": "店舗ごとの承認権限を確認できないため、担当するすべての店舗を対象に検索します。",
+    "requestedBranchUnavailable": "指定された店舗の承認待ちは表示できません。店舗を指定した表示は、本部管理者が選択中の会社の有効な店舗を選んだ場合のみ利用できます。",
+    "requestedBranchChecking": "指定された店舗を確認しています…"
   },
   "task": {
     "menu": "業務管理",
@@ -557,7 +559,12 @@
       "emptyFiltered": "条件に一致する割当業務がありません。",
       "sortNote": "表示中のページ内では、期限超過・差し戻し・割当済みの業務を先に表示しています。ページ全体は期限の早い順です。",
       "noContent": "業務内容は登録されていません。",
-      "noReportYet": "まだ報告は提出されていません。"
+      "noReportYet": "まだ報告は提出されていません。",
+      "branchFilter": "店舗：{{branch}}",
+      "clearBranchFilter": "店舗の絞り込みを解除",
+      "invalidFilterTitle": "URLの絞り込み条件を確認できません",
+      "invalidFilterDescription": "店舗またはステータスの指定が正しくないため、一覧を表示していません。条件を解除すると、閲覧できる割当業務をすべて表示します。",
+      "showAll": "条件を解除して一覧を表示"
     }
   }
 }
