@@ -62,7 +62,16 @@
         "ko": "韓国語",
         "ja": "日本語",
         "en": "英語"
-      }
+      },
+      "machineLanguage": "機械翻訳（{{language}}）",
+      "actions": {
+        "translate": "翻訳",
+        "translating": "翻訳中…",
+        "showTranslation": "翻訳文を表示"
+      },
+      "translatingNotice": "翻訳しています。しばらくお待ちください。",
+      "sourceUpdated": "翻訳中に原文が更新されたため、翻訳文を表示できません。画面を再読み込みしてから、もう一度翻訳してください。",
+      "retry": "再試行"
     },
     "errors": {
       "notFound": "対象が見つかりません。削除された可能性があります。",
