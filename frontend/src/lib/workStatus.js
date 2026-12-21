@@ -1,4 +1,4 @@
-// 業務・割当・報告のステータス表示を決める純粋関数。
+// 業務・割当・報告・招待のステータス表示を決める純粋関数。
 // API の enum や状態遷移は変えず、表示上の色・文言キー・並び順だけを扱う。
 
 const STATUS_MODELS = Object.freeze({
@@ -22,12 +22,20 @@ const STATUS_MODELS = Object.freeze({
     APPROVED: "green",
     REJECTED: "red",
   },
+  // スタッフ招待（invitations）。EXPIRED は API の status ではなく、PENDING かつ expired の表示用
+  invitation: {
+    PENDING: "blue",
+    ACCEPTED: "green",
+    REVOKED: "gray",
+    EXPIRED: "red",
+  },
 })
 
 const LABEL_PREFIX = Object.freeze({
   task: "task.status.",
   assignment: "reportFlow.assignmentStatus.",
   report: "reports.",
+  invitation: "organization.invitations.status.",
 })
 
 export const UNKNOWN_STATUS_KEY = "common.unknownStatus"

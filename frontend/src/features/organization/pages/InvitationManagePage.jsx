@@ -1,29 +1,31 @@
 import { Clock, Mail } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useOutletContext } from "react-router"
 import { getApiErrorKey } from "@/api/errorMessages"
 import { protectedApi } from "@/api/protectedApi"
 import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
 import { formatDateTime } from "@/lib/formatDateTime.js"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { EmptyState } from "@/components/common/EmptyState"
+import { StatusBadge } from "@/components/common/StatusBadge"
 import { Button } from "@/components/ui/button"
 import InvitationForm from "../components/InvitationForm"
+import IssuedInvitationLink from "../components/IssuedInvitationLink"
 import { invitationListOptions, issueInvitation, revokeInvitation } from "../api/organizationQueries"
 import { OrganizationPagination, OrganizationQueryState } from "../components/OrganizationPageControls"
 import { useActiveBranches } from "../hooks/useActiveBranches"
 import { useOrganizationRole } from "../hooks/useOrganizationRole"
 import { isTenantCreationUnconfirmed as isUnconfirmed } from "../api/createTenantMutation"
+import {
+  copyToClipboard,
+  invitationBranchChoice,
+  invitationDisplayStatus,
+  issuedInvitationFor,
+} from "../lib/invitationView"
 
 const statuses = ["PENDING", "ACCEPTED", "REVOKED"]
-
-const statusClassNames = {
-  PENDING: "bg-primary/10 text-primary",
-  ACCEPTED: "bg-green-100 text-green-700",
-  REVOKED: "bg-muted text-muted-foreground",
-  EXPIRED: "bg-destructive/10 text-destructive",
-}
 
 export default function InvitationManagePage() {
   const { t, i18n } = useTranslation()
@@ -36,17 +38,42 @@ export default function InvitationManagePage() {
   const [selectedBranchId, setSelectedBranchId] = useState("")
   const [page, setPage] = useState(0)
   const [showForm, setShowForm] = useState(false)
-  const [inviteUrl, setInviteUrl] = useState(null)
+  // 発行直後の招待リンク。発行した利用者・会社と一緒に持ち、別の会社では表示しない。保存はしない
+  const [issued, setIssued] = useState(null)
   const [revokeTargetId, setRevokeTargetId] = useState(null)
   const [revokeFeedback, setRevokeFeedback] = useState(null)
   const [working, setWorking] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const inFlight = useRef(false)
+  const linkInput = useRef(null)
+  const contextKey = `${context.userId}:${context.tenantId}`
+  const [shownContextKey, setShownContextKey] = useState(contextKey)
+
+  // 会社・利用者が変わったら、前の会社の招待リンク・入力・絞り込みを残さない（前回の描画の値と比べる React の書き方）
+  if (shownContextKey !== contextKey) {
+    setShownContextKey(contextKey)
+    setIssued(null)
+    setShowForm(false)
+    setSelectedStatus("")
+    setSelectedBranchId("")
+    setPage(0)
+    setRevokeTargetId(null)
+    setRevokeFeedback(null)
+    setUncertain(false)
+  }
+
+  const visibleIssued = issuedInvitationFor(issued, context)
+  // コピーが終わった時点で同じ招待リンクを表示しているかを確かめるため、最新の表示を覚えておく
+  const latestIssued = useRef(visibleIssued)
+  useEffect(() => {
+    latestIssued.current = visibleIssued
+  }, [visibleIssued])
   const list = useQuery(invitationListOptions(protectedApi, context, {
     branchId: selectedBranchId, status: selectedStatus, page,
   }))
   const visibleInvitations = list.data?.items ?? []
   const inviteAllowed = list.isSuccess && role.isSuccess && branches.isSuccess
+  const branchChoice = invitationBranchChoice({ inviterRole: role.role, branches: branches.data })
 
   async function change(operation) {
     if (inFlight.current || uncertain) return { ok: false }
@@ -67,14 +94,38 @@ export default function InvitationManagePage() {
   }
 
   async function handleCreateInvitation(values) {
+    // 発行を始めた利用者・会社。応答が届く前に会社を切り替えた場合、そのリンクは表示しない
+    const origin = { userId: context.userId, tenantId: context.tenantId }
     const result = await change(() => issueInvitation(protectedApi, values))
     if (result.ok) {
-      setInviteUrl(new URL(result.result.inviteUrl, window.location.origin).href)
+      setIssued({
+        ...origin,
+        url: new URL(result.result.inviteUrl, window.location.origin).href,
+        expiresAt: result.result.expiresAt,
+        email: values.email,
+      })
       setShowForm(false)
       setPage(0)
       setRevokeFeedback(null)
     }
     return result
+  }
+
+  // コピーは招待を発行し直さない。書き込みに成功したときだけ成功と表示し、通知にはリンクを含めない
+  async function handleCopy() {
+    const target = visibleIssued
+    if (!target) return
+    const outcome = await copyToClipboard(target.url)
+    // コピー中に会社を切り替えた・リンクを閉じた場合は、何も表示しない
+    if (latestIssued.current !== target) return
+    if (outcome === "copied") {
+      toast.success(t("organization.invitations.issued.copied"))
+      return
+    }
+    toast.error(t("organization.invitations.issued.copyFailed"))
+    // 手動でコピーできるよう、リンクを選択しておく
+    linkInput.current?.focus()
+    linkInput.current?.select()
   }
 
   function handleRequestRevoke(invitationId) {
@@ -105,14 +156,14 @@ export default function InvitationManagePage() {
       <OrganizationQueryState query={branches} />
       <OrganizationQueryState query={list} />
       {uncertain && <p role="alert">{t("organization.mutationUnconfirmed")}</p>}
-      {inviteUrl && <section className="space-y-2 rounded-xl border p-4">
-        <label className="grid gap-2">
-          <span>{t("organization.invitations.issuedLink")}</span>
-          <input className="rounded-md border bg-background p-2" readOnly value={inviteUrl}
-            onFocus={event => event.target.select()} />
-        </label>
-        <Button type="button" variant="outline" onClick={() => setInviteUrl(null)}>{t("organization.invitations.form.cancel")}</Button>
-      </section>}
+      {visibleIssued && (
+        <IssuedInvitationLink
+          issued={visibleIssued}
+          linkInputRef={linkInput}
+          onCopy={handleCopy}
+          onClose={() => setIssued(null)}
+        />
+      )}
 
       {inviteAllowed && (showForm ? (
         <section className="space-y-5 rounded-xl border bg-card p-4 sm:p-6">
@@ -121,7 +172,10 @@ export default function InvitationManagePage() {
           </h2>
 
           <InvitationForm
-            branches={branches.data}
+            key={contextKey}
+            branches={branchChoice.branches}
+            defaultBranchId={branchChoice.defaultBranchId}
+            branchNotice={branchChoice.notice}
             staffOnly={role.role !== "HQ_ADMIN"}
             disabled={uncertain || working}
             onSubmit={handleCreateInvitation}
@@ -129,7 +183,7 @@ export default function InvitationManagePage() {
           />
         </section>
       ) : (
-        <Button disabled={uncertain} onClick={() => { setInviteUrl(null); setShowForm(true) }}>
+        <Button disabled={uncertain} onClick={() => { setIssued(null); setShowForm(true) }}>
           {t("organization.invitations.form.title")}
         </Button>
       ))}
@@ -214,7 +268,7 @@ export default function InvitationManagePage() {
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {visibleInvitations.map(invitation => {
             const expiry = formatDateTime(invitation.expiresAt, i18n.resolvedLanguage, "UTC")
-            const displayStatus = invitation.status === "PENDING" && invitation.expired ? "EXPIRED" : invitation.status
+            const displayStatus = invitationDisplayStatus(invitation)
             const canRevoke = invitation.status === "PENDING"
             const isConfirming = revokeTargetId === invitation.id
 
@@ -235,13 +289,7 @@ export default function InvitationManagePage() {
 
                   </div>
 
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-                      statusClassNames[displayStatus]
-                    }`}
-                  >
-                    {t(`organization.invitations.status.${displayStatus}`)}
-                  </span>
+                  <StatusBadge domain="invitation" status={displayStatus} />
                 </div>
 
                 <div className="space-y-3 border-t pt-4">

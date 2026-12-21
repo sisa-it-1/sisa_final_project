@@ -13,7 +13,18 @@ const invitationErrorKeys = {
   BRANCH_NOT_FOUND: "organization.invitations.form.errors.branchNotFound",
 }
 
-export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly = false, disabled = false }) {
+// 招待の入力。招待できる権限・店舗の最終的な判定はサーバーが行う
+// branches は招待先として選べる店舗（有効な店舗）。defaultBranchId は最初から選んでおく店舗（なければ ""）
+// branchNotice は店舗の案内（"single" | "none" | "managerOnly" | null）
+export default function InvitationForm({
+  branches,
+  onSubmit,
+  onCancel,
+  staffOnly = false,
+  disabled = false,
+  defaultBranchId = "",
+  branchNotice = null,
+}) {
   const { t } = useTranslation()
   const submitting = useRef(false)
 
@@ -28,7 +39,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
     defaultValues: {
       email: "",
       tenantRole: "MEMBER",
-      branchId: "",
+      branchId: defaultBranchId,
       branchRole: staffOnly ? "STAFF" : "",
     },
   })
@@ -38,14 +49,21 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
     name: "tenantRole",
   })
 
+  const branchRole = useWatch({
+    control,
+    name: "branchRole",
+  })
+
   const activeBranches = branches.filter(branch => branch.status === "ACTIVE")
+  // 店舗に所属させる招待（MEMBER）で選べる店舗がないときは、発行できない
+  const noBranch = tenantRole === "MEMBER" && activeBranches.length === 0
 
   const fieldError = name => errors[name] && t(errors[name].message)
 
   async function submit(event) {
     event.preventDefault()
 
-    if (submitting.current || disabled) return
+    if (submitting.current || disabled || noBranch) return
 
     submitting.current = true
 
@@ -120,6 +138,10 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
         )}
       </FormField>
 
+      <p className="-mt-3 text-sm text-muted-foreground">
+        {t(`organization.invitations.form.roleHelp.tenant.${tenantRole === "HQ_ADMIN" ? "HQ_ADMIN" : "MEMBER"}`)}
+      </p>
+
       {tenantRole === "MEMBER" && (
         <>
           <FormField
@@ -147,6 +169,15 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
             )}
           </FormField>
 
+          {branchNotice && (
+            <p
+              role={branchNotice === "none" ? "alert" : undefined}
+              className={`-mt-3 text-sm ${branchNotice === "none" ? "text-destructive" : "text-muted-foreground"}`}
+            >
+              {t(`organization.invitations.form.branchNotice.${branchNotice}`)}
+            </p>
+          )}
+
           <FormField
             required
             label={t("organization.invitations.form.branchRole")}
@@ -173,6 +204,12 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
               </select>
             )}
           </FormField>
+
+          <p className="-mt-3 text-sm text-muted-foreground">
+            {staffOnly
+              ? t("organization.invitations.form.roleHelp.staffOnly")
+              : t(`organization.invitations.form.roleHelp.branch.${branchRole || "none"}`)}
+          </p>
         </>
       )}
 
@@ -185,7 +222,7 @@ export default function InvitationForm({ branches, onSubmit, onCancel, staffOnly
       )}
 
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" disabled={isSubmitting || disabled}>
+        <Button type="submit" disabled={isSubmitting || disabled || noBranch} aria-busy={isSubmitting}>
           {t(
             isSubmitting
               ? "organization.invitations.form.submitting"

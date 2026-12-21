@@ -104,8 +104,12 @@ export function CommentItem({ comment, postId }) {
         </form>
       ) : (
         <>
-          <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{comment.content}</p>
-          <CommentTranslation key={comment.version} commentId={comment.id} sourceVersion={comment.version} />
+          <CommentTranslation
+            key={comment.version}
+            commentId={comment.id}
+            sourceVersion={comment.version}
+            content={comment.content}
+          />
         </>
       )}
     </li>

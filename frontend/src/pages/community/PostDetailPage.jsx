@@ -9,7 +9,6 @@ import { ErrorState } from "@/components/common/ErrorState"
 import { LoadingState } from "@/components/common/LoadingState"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { useAuth } from "@/features/auth/hooks/useAuth"
 import { CommentSection } from "@/features/community/components/CommentSection"
 import { PostTranslation } from "@/features/community/components/PostTranslation"
@@ -72,12 +71,7 @@ export default function PostDetailPage() {
           </div>
         )}
       />
-      <Card>
-        <CardContent className="whitespace-pre-wrap wrap-anywhere max-sm:px-4">
-          {content}
-        </CardContent>
-      </Card>
-      <PostTranslation key={post.data.version} postId={postId} sourceVersion={post.data.version} />
+      <PostTranslation key={post.data.version} postId={postId} sourceVersion={post.data.version} content={content} />
       <CommentSection postId={postId} />
     </div>
   )
