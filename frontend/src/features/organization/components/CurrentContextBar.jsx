@@ -15,7 +15,7 @@ export function CurrentUserName({ name, className }) {
     <p className={cn("flex min-w-0 items-center gap-1.5 text-sm font-medium", className)}>
       <UserRound aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <span className="sr-only">{t("layout.context.user")}: </span>
-      <span className="min-w-0 truncate" title={name}>{name}</span>
+      <span className="min-w-0 wrap-anywhere sm:truncate" title={name}>{name}</span>
     </p>
   )
 }
@@ -105,7 +105,8 @@ export function CurrentContextBar({ context, className }) {
   } else if (tenant.state === "missing") {
     title = <span role="alert" className="text-destructive">{t("layout.context.tenantMissing")}</span>
   } else {
-    title = <span className="block min-w-0 truncate" title={tenant.name}>{tenant.name}</span>
+    // 狭い画面では省略せず折り返して会社名をすべて表示する。広い画面では1行に収め、title で全体を確認できる
+    title = <span className="block min-w-0 wrap-anywhere lg:truncate" title={tenant.name}>{tenant.name}</span>
     details = (
       <>
         <span className={cn(BADGE, tenant.role === "HQ_ADMIN" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>

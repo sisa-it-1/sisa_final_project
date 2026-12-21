@@ -6,6 +6,7 @@ import { z } from "zod"
 import { FieldError } from "@/components/common/FieldError"
 import { FormField } from "@/components/common/FormField"
 import { Button } from "@/components/ui/button"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 const tenantRoles = ["HQ_ADMIN", "MEMBER"]
 const branchRoles = ["MANAGER", "STAFF"]
@@ -29,8 +30,7 @@ const errorKeys = {
   BRANCH_NOT_FOUND: "organization.members.edit.errors.branchNotFound",
 }
 
-const selectClassName =
-  "h-11 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-50"
+const selectClassName = nativeSelectClassName
 
 export function MembershipRoleForm({
   scope,

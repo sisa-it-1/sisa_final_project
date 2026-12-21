@@ -13,6 +13,7 @@ import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation
 import { TASK_STATUSES } from "../lib/taskApiContract.js"
 import { taskQueryScope } from "../lib/taskQueryScope.js"
 import { StatusBadge } from "@/components/common/StatusBadge"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 export default function TaskListPage() {
   const context = useOutletContext()
@@ -45,7 +46,7 @@ function TaskListSession({ context }) {
       <div className="flex flex-wrap gap-3">
         <select
           aria-label={t("task.statusLabel")}
-          className="h-10 rounded-md border bg-background px-3 text-sm"
+          className={`${nativeSelectClassName} sm:w-auto`}
           value={list.status}
           onChange={event => setList(current => selectTaskStatus(current, event.target.value))}
         >
