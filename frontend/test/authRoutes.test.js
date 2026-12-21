@@ -34,6 +34,7 @@ for (const path of [
   "components/common/FormField.jsx", "components/ui/card.jsx", "components/ui/input.jsx", "components/ui/label.jsx",
   "pages/HomePage.jsx", "features/landing/LandingPreviews.jsx", "components/layout/PublicLayout.jsx",
   "components/layout/BrandLogo.jsx", "components/common/LanguageSwitcher.jsx",
+  "features/auth/components/AuthBlockedState.jsx",
 ]) {
   const url = new URL(path, src)
   const { code } = await transformWithOxc(readFileSync(url, "utf8"), path, { jsx: { runtime: "automatic" } })
@@ -382,4 +383,76 @@ test("public landing examples are isolated from business requests and health che
     const source = readFileSync(new URL(path, src), "utf8")
     assert.doesNotMatch(source, /protectedApi|\/api\/|fetch\(|@tanstack\/react-query|HealthCheckCard/, path)
   }
+})
+
+// --- Recovery presentation ---
+
+function flatKeys(value, prefix = "") {
+  return Object.entries(value).flatMap(([key, item]) =>
+    item && typeof item === "object" ? flatKeys(item, `${prefix}${key}.`) : [`${prefix}${key}`])
+}
+
+test("Japanese and Korean define the same nonempty recovery messages", () => {
+  assert.deepEqual(flatKeys(ja.auth).sort(), flatKeys(ko.auth).sort())
+  for (const key of ["title", "cause", "state", "explain", "action", "progress", "failed", "unavailable", "open"]) {
+    assert.ok(ja.auth.recovery[key]?.trim() && ko.auth.recovery[key]?.trim(), key)
+  }
+  for (const key of ["recovered", "blockedTitle"]) assert.ok(ja.auth[key]?.trim() && ko.auth[key]?.trim())
+  assert.equal(ja.auth.recovery.action, "セッションを安全に終了して再ログイン")
+  assert.equal(ko.auth.recovery.action, "안전하게 세션 종료 후 다시 로그인")
+})
+
+for (const [language, messages, errors] of [["ja", ja, jaErrors], ["ko", ko, koErrors]]) {
+  const { auth } = messages
+  const recoverable = { status: "unavailable", notice: "auth.uncertain", recoverable: true }
+
+  test(`${language} recoverable uncertainty explains the cause and offers one matching action`, () => {
+    const html = renderPage(h(GuestRoute), recoverable, language)
+    for (const text of [auth.recovery.title, auth.recovery.cause, auth.recovery.state, auth.recovery.explain]) {
+      assert.ok(html.includes(text), text)
+    }
+    assert.equal(html.match(/<button\b/g)?.length, 1)
+    assert.ok(html.includes(`>${auth.recovery.action}</button>`))
+    assert.doesNotMatch(html, /<form|disabled=""|role="alert"/)
+    // The administrator-only wording is reserved for states without a safe action.
+    assert.ok(!html.includes(auth.uncertain) && !html.includes(auth.recovery.unavailable))
+    assert.equal(html.match(/<h1\b/g)?.length, 1)
+  })
+
+  test(`${language} recovery progress disables the action and announces itself`, () => {
+    const html = renderPage(h(GuestRoute), { ...recoverable, recovering: true }, language)
+    assert.match(html, /<button[^>]*disabled=""/)
+    assert.ok(html.includes(`role="status" class="sr-only">${auth.recovery.progress}<`))
+    assert.ok(!html.includes(auth.recovery.failed))
+  })
+
+  test(`${language} recovery failure keeps the action with the server reason and wait time`, () => {
+    let html = renderPage(h(GuestRoute), { ...recoverable, recoveryError: "errors.network" }, language)
+    assert.match(html, /role="alert"/)
+    assert.ok(html.includes(auth.recovery.failed) && html.includes(errors.network))
+    assert.doesNotMatch(html, /disabled=""/)
+    html = renderPage(h(GuestRoute), { ...recoverable, recoveryError: "errors.auth.rateLimitExceeded", seconds: 42 }, language)
+    assert.ok(html.includes(auth.logoutWait.replace("{{seconds}}", "42")))
+  })
+
+  test(`${language} unrecoverable uncertainty shows no action and a realistic alternative`, () => {
+    const html = renderPage(h(GuestRoute), { status: "unavailable", notice: "auth.uncertain" }, language)
+    assert.ok(html.includes(auth.uncertain) && html.includes(auth.recovery.unavailable))
+    assert.ok(html.includes(auth.blockedTitle))
+    assert.doesNotMatch(html, /<button|<form/)
+  })
+
+  test(`${language} confirmed recovery leads to the login form with a success notice`, () => {
+    const html = renderPage(h(LoginPage), { status: "anonymous", logoutNotice: "auth.recovered" }, language)
+    assert.ok(html.includes(auth.recovered))
+    assert.ok(html.includes("bg-success/10"))
+    assert.match(html, /<form/)
+  })
+}
+
+test("landing page links a recoverable uncertainty to the recovery screen only", () => {
+  const html = renderHome({ status: "unavailable", notice: "auth.uncertain", recoverable: true })
+  assert.ok(html.includes(ja.auth.recovery.cause) && !html.includes(ja.auth.uncertain))
+  assert.ok(html.includes(`href="/login"`) && html.includes(ja.auth.recovery.open))
+  assert.doesNotMatch(html, /href="\/(?:app|signup|verify-email)"/)
 })

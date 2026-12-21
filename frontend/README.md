@@ -717,7 +717,7 @@ Owner は新規ログインや認証喪失、別 epoch の検出時に QueryClie
 | 操作したタブで空の 204 を受け、同じ操作の `blocked` を保存・確認 | `loggedOut`。明示ログインが可能 |
 | CSRF 取得失敗などで POST 未送信 | `logoutNotSent`。ローカル終了のみ。記録が `blocked` なら明示ログインが可能 |
 | 403 `SECURITY_ACCESS_DENIED`、429 `AUTH_RATE_LIMIT_EXCEEDED`、503 `AUTH_RATE_LIMIT_UNAVAILABLE` | `logoutFailed`。既知の拒否として `blocked`。429 の有効な待ち時間は `logoutWait` で表示 |
-| 送信後の応答消失、タイムアウト、想定外の応答、上記以外の 5xx | `logoutUnconfirmed`。`uncertain` では GuestRoute がフォームを隠し、管理者への連絡を案内 |
+| 送信後の応答消失、タイムアウト、想定外の応答、上記以外の 5xx | `logoutUnconfirmed`。`uncertain` では GuestRoute がフォームを隠し、[明示的な復旧](#結果不明からの明示的な復旧)を案内 |
 | 別タブの Logout を新たに検出 | `sessionEndedElsewhere`。`blocked` だけでサーバー成功とは判断せず、`uncertain` なら未確認の案内に切り替える |
 
 ロックや保存に失敗して安全に制御できない場合も、そのタブの認証を停止します。開始記録を書けなければ他のタブへの伝達は保証できません。
@@ -743,6 +743,7 @@ localStorage の `tsunagu-work.auth.control` に次の6項目だけを保存し�
 - `ready` は更新を試せる状態です。認証済みの証明は Me で行います。
 - `blocked` は自動復元を停止します。明示ログインは可能です。
 - `uncertain` は送信後の結果不明などを示し、通常ログインでも回避できません。
+  一部の種類だけは利用者の明示操作による[復旧](#結果不明からの明示的な復旧)で終了できます。
 - `missing` は記録なし、`unavailable` は機能不足・記録破損などのローカル状態です。どちらも保存値ではありません。
   記録なしで Cookie だけからは復元しません。
 
@@ -755,6 +756,66 @@ operation で個々の操作を区別します。起動時に残っていた `lo
 BroadcastChannel の変更通知と storage イベントは
 再読のきっかけです。通知だけでは認証しません。記録削除、ブラウザー終了、保存領域の分離、
 別オリジン、協調しないクライアントがあると処理の連続性を保証できません。記録を手動で消さないでください。
+
+### 結果不明からの明示的な復旧
+
+発表前リハーサル（2026-12）で、通常の Chrome で再読み込みとアカウント切替を繰り返した後に
+`{ kind: "refresh", state: "uncertain" }` が残り、ログイン画面に進めなくなりました。
+シークレットウィンドウやサイトデータ削除では回避できますが、製品の解決策ではありません。
+
+**原因**：アクセストークンはメモリだけに保持するため、再読み込みのたびに起動時の Refresh を行います。
+Refresh は `pending` を保存してから CSRF GET、Refresh POST、Me 確認を行い、Me 確認後に `ready` にします。
+この間に文書が破棄されると失敗処理が動かず、`pending` が残ります。次の文書は排他ロック取得後に
+前の所有者が完了しなかったと判断し、`uncertain` にします。Refresh POST が届いたか、Rotation 後の
+Set-Cookie が適用されたかは判断できないため、同じ Cookie での再送は禁止です。
+CSRF GET 中（未送信）や Me 確認中（応答受信済み）の破棄も同じ記録になり、区別できません。
+リハーサル当時の最初の分岐は記録されていません。上記はテストで再現した経路です（`authSessionControl.test.js`）。
+
+**復旧できる種類**：`uncertain` の `kind` が `refresh`・`tenant-context`・`logout` の場合だけです。
+Refresh と会社選択は同じ Family 内で Rotation し、Logout は Family を発行しません。そのため、
+このブラウザーに Refresh Cookie が残っていれば、旧 Token（ACTIVE / USED）でも新 Token でも同じ Family に属し、
+[Logout API](../docs/auth/logout-api.md) はどちらでもその Family を失効させます。失効後の Family は Rotation できません。
+`login` の結果不明は、ブラウザーの Cookie と新しく発行された可能性のある Family が一致する保証がないため対象外です。
+従来どおり停止し、別のブラウザーの利用または管理者への連絡を案内します。
+
+**手順**（[authSessionControl.js](src/features/auth/lib/authSessionControl.js) の `recover`）：
+
+1. 画面に「セッションを安全に終了して再ログイン」を表示するのは、Owner が上記の種類と確認した場合だけです。
+2. ボタン押下時に現在の記録を意図として固定し、タブ内の世代を進めて Access Token・Query Cache・Google 処理を破棄します。
+   重複押下は同じ処理を共有し、Login・Refresh・CSRF 処理は `busy` になります。
+3. Web Lock `tsunagu-work.auth` を取得して記録を再読し、epoch・operation・revision が意図と一致しなければ中止します（別タブで先に復旧した場合など）。
+4. CSRF GET の後、POST の直前に新しい epoch で `logout / pending` を保存し、Logout POST を1回だけ送ります。
+   送信前の失敗では記録を変えません。
+5. 空の 204 を受信した場合だけ `logout / blocked` を保存し、ログイン画面に `recovered` を表示します。
+   以降は通常の明示ログインが可能です。他のタブは `sessionEndedElsewhere` を表示します。
+6. 403・429・5xx・通信断・タイムアウト・想定外の応答では `logout / uncertain` を保存し、停止を続けます。
+   自動再送はしません。理由と Retry-After を表示し、利用者が再度押した場合だけ同じ手順を繰り返します。
+
+`uncertain` を観測したタブは、新しい epoch の `logout` 記録への遷移だけを受け入れます。これは終了方向の遷移だけで、
+認証状態への遷移ではありません。`ready` などそれ以外の後続記録は従来どおり破損として扱います。
+復旧の記録を見逃したまま次のログインを観測したタブは `unavailable` になり、再読み込みが必要です。
+
+**限界**：204 は Cookie が無い場合も返るため、特定の Family の失効を証明しません。
+復旧時点で以前の要求が残っていないことは、ロックの解放（文書の破棄または fetch の終了）に基づく推論です。
+実 Chrome での Set-Cookie の適用順序は自動テストでは検証していません。発行済みの Access Token は失効しませんが、
+`uncertain` を観測した時点で全タブのメモリから破棄されています。他の端末のセッションには影響しません。
+同じホストの別ポート（例 5174 と 28080）は Cookie を共有するため、復旧はそのポートで発行された Family も終了させます。
+
+**後続課題**（本対応には含まない）：
+
+- 起動時 Refresh の CSRF GET 中、または Me 確認中に再読み込みすると、記録は `blocked` となり再ログインが必要になります（実ブラウザーで `csrf 499`・`me 499` の後に再ログインを確認）。前者は未送信、後者は受信済みのため、`pending` を POST 直前に記録する、受信時点で `ready` にするなどで軽減できますが、既存テストの契約変更を伴うため別途合意が必要です。
+- `login` の結果不明は復旧できません。発行された可能性のある Family を特定できないため、サーバー側の結果照会や冪等性などの設計が必要です。
+
+Docker の Vite（バインドマウント）では、短い間隔で連続編集した認証モジュールの変更を取りこぼし、途中の版を配信し続けることがあります（例：`recoverSession is not a function`）。配信内容がディスクと異なる場合はファイルの更新時刻を変えて再読込させ、タブを強制再読み込みしてから確認します。
+
+**手動確認**（パスワード・Cookie・トークンを記録しない）：
+
+1. 通常の Chrome で http://localhost:28080/login からテストアカウントでログインし、`/app` を表示します。
+2. DevTools の Network で Throttling を「Slow 4G」にし、Cmd+R を素早く繰り返します。`/api/auth/refresh` の送信中に再読み込みされると、
+   次の画面で「ログイン状態を確認できません」と復旧ボタンが表示されます（再現しない場合は回数と条件を記録します）。
+3. Throttling を戻してボタンを押します。CSRF GET と Logout POST が各1回、204 であること、ログイン画面に終了通知が出ることを確認します。
+4. 再度ログインし、会社選択・新しいタブの `/login`（`/app` に移動）・再読み込み後の復元が通常どおりであることを確認します。
+5. 失敗時の表示は Network の「Offline」にしてボタンを押して確認します。停止が続き、自動再送されないことを確認します。
 
 ## ローカルでの認証統合確認
 

@@ -14,11 +14,29 @@ const schema = z.strictObject({
 }).refine(record => record.operation !== record.epoch &&
   (record.kind !== "logout" || record.state !== "ready"))
 
+// Uncertain kinds whose Refresh Token Cookie, if any remains in this browser,
+// belongs to the uncertain record's Family. Rotation and context changes keep the
+// Family, and logout never issues one, so a confirmed logout retires that Family
+// whatever the lost response did. A login can leave a different Family than the
+// one the browser holds, so it is never recoverable here.
+const recoverableKinds = new Set(["refresh", "tenant-context", "logout"])
+
+export function isRecoverable(record) {
+  return record?.state === "uncertain" && recoverableKinds.has(record.kind)
+}
+
+// Leaving uncertainty only moves toward termination. Observers accept a logout in a
+// new epoch, never a session record. Any later state needs a fresh reload to adopt.
+function recoveryFollows(previous, next) {
+  return isRecoverable(previous) && next.kind === "logout" &&
+    next.epoch !== previous.epoch && next.operation !== previous.operation
+}
+
 function follows(previous, next) {
   if (!previous) return true
   if (!next || next.revision < previous.revision) return false
   if (next.revision === previous.revision) return JSON.stringify(next) === JSON.stringify(previous)
-  if (previous.state === "uncertain") return false
+  if (previous.state === "uncertain") return recoveryFollows(previous, next)
   if (next.epoch !== previous.epoch) return next.operation !== previous.operation
   if (previous.state === "blocked") return false
   if (next.operation === previous.operation) {
@@ -324,7 +342,59 @@ export function createAuthSessionControl({ browser, origin }, invalidate, onRevi
     }
   }
 
-  async function run(kind, signal, work, fail, expected = seen, login) {
+  // An explicit, user-initiated logout that is the only exit from a recoverable
+  // uncertainty. It never rotates, never retries and never restores a session.
+  // Only a received 204 (Family retired or nothing to retire, Cookie deleted)
+  // ends the barrier. Every other outcome keeps the browser blocked.
+  async function performRecovery(signal, expected, work) {
+    const check = () => {
+      if (closed || signal?.aborted) throw new ApiError("cancelled")
+      if (broken) throw denied()
+    }
+    let pending
+    let received = false
+    try {
+      check()
+      const current = observe()
+      // The intent was formed against one exact record. Anything else is stale.
+      if (!isRecoverable(current) || current.epoch !== expected?.epoch ||
+        current.operation !== expected.operation || current.revision !== expected.revision) {
+        throw new ApiError("cancelled")
+      }
+      await work({
+        beforePost() {
+          check()
+          unchanged()
+          check()
+          // Nothing is recorded before dispatch, so an unsent attempt leaves the
+          // original uncertainty untouched. A lost dispatch is orphan-detected.
+          const next = {
+            version: 1, epoch: browser.crypto.randomUUID(), revision: current.revision + 1,
+            operation: browser.crypto.randomUUID(), kind: "logout", state: "pending",
+          }
+          write(next)
+          pending = next
+        },
+        received() { received = true },
+      })
+      if (!pending || !received || seen !== pending) throw denied()
+      // The confirmed result is recorded even if this owner closed meanwhile.
+      write({ ...pending, state: "blocked", revision: pending.revision + 1 })
+      return pending.operation
+    } catch (error) {
+      const failure = normalizeApiError(error)
+      if (pending && !broken && seen === pending) {
+        try {
+          write({ ...pending, state: received ? "blocked" : "uncertain", revision: pending.revision + 1 })
+        } catch {
+          // Keep the original error. The pending record remains an orphan barrier.
+        }
+      }
+      throw failure
+    }
+  }
+
+  async function exclusive(signal, fail, body) {
     if (closed || signal?.aborted) throw new ApiError("cancelled")
     if (broken) throw denied()
     if (busy) throw new ApiError("busy")
@@ -335,7 +405,7 @@ export function createAuthSessionControl({ browser, origin }, invalidate, onRevi
         acquired = true
         holding = true
         try {
-          return await perform(kind, signal, work, fail, expected, login)
+          return await body()
         } finally {
           holding = false
         }
@@ -352,6 +422,14 @@ export function createAuthSessionControl({ browser, origin }, invalidate, onRevi
     }
   }
 
+  function run(kind, signal, work, fail, expected = seen, login) {
+    return exclusive(signal, fail, () => perform(kind, signal, work, fail, expected, login))
+  }
+
+  function recover(signal, expected, work, fail) {
+    return exclusive(signal, fail, () => performRecovery(signal, expected, work))
+  }
+
   function dispose() {
     if (closed) return
     closed = true
@@ -364,9 +442,10 @@ export function createAuthSessionControl({ browser, origin }, invalidate, onRevi
   }
 
   return {
-    run, reconcile, dispose, whenInspected,
+    run, recover, reconcile, dispose, whenInspected,
     cancelInspections: () => inspectionController.abort(),
     capture: () => seen && Object.freeze({ ...seen }),
     get status() { return broken || closed ? "unavailable" : seen?.state ?? "missing" },
+    get recoverable() { return !broken && !closed && isRecoverable(seen) },
   }
 }

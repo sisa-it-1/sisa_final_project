@@ -33,6 +33,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
   let renewal
   let renewalGeneration
   let signingOut
+  let recovering = null
   let tenantSelectionAllowedAt = 0
   let retiredGeneration = -1
   let renewAt
@@ -60,6 +61,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     const status = coordinator?.controlStatus
     if (status === "uncertain") {
       const state = unavailable("auth.uncertain")
+      if (coordinator.recoverable) state.recoverable = true
       return coordinator.logoutPhase ? { ...state, logoutNotice: "auth.logoutUnconfirmed" } : state
     }
     if (status === "unavailable") return unavailable("auth.unavailable")
@@ -330,6 +332,37 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
     return signingOut
   }
 
+  // Explicit recovery from a recoverable uncertainty. Duplicate requests share one
+  // attempt. The result is derived from the durable record, never assumed.
+  function recoverSession() {
+    if (recovering) return recovering
+    if (disposed) return Promise.reject(new ApiError("cancelled"))
+    if (!coordinator || snapshot.status !== "unavailable" || !snapshot.recoverable || signingOut) {
+      return Promise.reject(new ApiError("authentication"))
+    }
+    let attempt
+    try {
+      attempt = coordinator.recover()
+    } catch (error) {
+      return Promise.reject(normalizeApiError(error))
+    }
+    publish({ ...unavailable("auth.uncertain"), recoverable: true, recovering: true })
+    recovering = attempt.then(() => {
+      if (!disposed) publish({ ...anonymous, logoutNotice: "auth.recovered" })
+    }, error => {
+      const failure = normalizeApiError(error)
+      if (!disposed) {
+        coordinator.reconcile()
+        const state = loss(null)
+        publish(state.status === "unavailable" && failure.kind !== "cancelled"
+          ? { ...state, recoveryError: getApiErrorKey(failure), seconds: failure.retryAfterSeconds }
+          : state)
+      }
+      throw failure
+    }).finally(() => { recovering = null })
+    return recovering
+  }
+
   async function selectTenant(tenantId) {
     if (signingOut || renewal || coordinator?.contextActive) throw new ApiError("busy")
     const remaining = Math.ceil((tenantSelectionAllowedAt - Date.now()) / 1000)
@@ -399,6 +432,7 @@ export function createAuthOwner(queryClient, { origin, browser = globalThis, tok
       get google() { return coordinator?.google.actions ?? null },
       signIn: (credentials, signal) => executeLogin(waiting => coordinator.login(credentials, waiting), signal),
       signOut,
+      recoverSession,
       selectTenant,
       signup: guestOperation("signup"),
       verifyEmail: guestOperation("verifyEmail"),

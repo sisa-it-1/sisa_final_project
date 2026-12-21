@@ -1039,3 +1039,254 @@ test("simultaneous logout from two owners dispatches once and retires queued log
   assert.equal(env.record().state, "blocked")
   assert.equal(second.tokens.getAccessToken(), null)
 })
+
+// --- Reload during an automatic rotation (P0 rehearsal reproduction) ---
+
+// A document that disappears cannot run its failure path. The record it last
+// persisted remains, and the lock is released. Model that with a fresh lock manager.
+for (const phase of ["csrf", "refresh", "me"]) {
+  test(`a document lost during the rotation ${phase} phase leaves an orphan that blocks the next load`, async t => {
+    const env = context(t)
+    const tab = await env.tab()
+    const pause = gate()
+    env.replies[phase] = pause.pause
+    const lost = tab.auth.request()
+    await pause.entered
+    const persisted = env.record()
+    assert.deepEqual(persisted, { ...persisted, kind: "refresh", state: "pending", epoch: ready.epoch, revision: 3 })
+    const reload = context(t, persisted)
+    const next = await reload.tab()
+    await fails(next.auth.request())
+    assert.deepEqual(reload.record(), { ...persisted, state: "uncertain", revision: 4 })
+    assert.deepEqual(reload.calls, [])
+    assert.equal(next.auth.recoverable, true)
+    // The lost document never observes its own outcome.
+    pause.release()
+    await Promise.allSettled([lost])
+  })
+}
+
+async function uncertainRefresh(t) {
+  const env = context(t)
+  env.replies.refresh = () => { throw new TypeError("Failed to fetch") }
+  const tab = await env.tab()
+  await fails(tab.auth.request(), "network")
+  assert.equal(env.record().state, "uncertain")
+  env.replies.refresh = null
+  env.calls.length = env.writes.length = 0
+  return { ...tab, env, uncertain: env.record() }
+}
+
+test("explicit recovery retires the uncertain epoch with one logout and allows a verified login", async t => {
+  const { auth, env, uncertain, tokens } = await uncertainRefresh(t)
+  assert.equal(auth.recoverable, true)
+  await auth.recover()
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  const [pending, final] = env.writes
+  assert.equal(env.writes.length, 2)
+  assert.deepEqual(pending, {
+    version: 1, epoch: pending.epoch, revision: uncertain.revision + 1, operation: pending.operation,
+    kind: "logout", state: "pending",
+  })
+  assert.notEqual(pending.epoch, uncertain.epoch)
+  assert.notEqual(pending.operation, uncertain.operation)
+  assert.deepEqual(final, { ...pending, state: "blocked", revision: pending.revision + 1 })
+  assert.equal(auth.recoverable, false)
+  assert.equal(tokens.getAccessToken(), null)
+  // Recovery never rotates. A rotation still needs a new verified login.
+  await fails(auth.request())
+  await auth.login(credentials)
+  assert.equal(env.record().state, "ready")
+  assert.deepEqual(env.calls, ["csrf", "logout", "csrf", "login", "me"])
+})
+
+test("tenant context uncertainty is recoverable through the same Family logout", async t => {
+  const env = context(t, { ...ready, kind: "tenant-context", state: "uncertain", revision: 9 })
+  const tab = await env.tab()
+  assert.equal(tab.auth.recoverable, true)
+  await tab.auth.recover()
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  assert.equal(env.record().state, "blocked")
+})
+
+for (const record of [
+  { ...ready, kind: "login", state: "uncertain" },
+  { ...ready, kind: "refresh", state: "blocked" },
+  { ...ready, kind: "refresh", state: "ready" },
+  { ...ready, kind: "refresh", state: "pending" },
+  null,
+]) {
+  test(`recovery is refused for ${record ? `${record.kind} ${record.state}` : "a missing"} record`, async t => {
+    const env = context(t, record)
+    const tab = await env.tab()
+    assert.equal(tab.auth.recoverable, false)
+    await fails(tab.auth.recover())
+    assert.deepEqual(env.calls, [])
+    assert.deepEqual(env.writes, [])
+    if (record?.kind === "login") await fails(tab.auth.login(credentials))
+  })
+}
+
+for (const [name, reply, kind] of [
+  ["CSRF rejection", () => Response.json({ code: "SECURITY_ACCESS_DENIED" }, { status: 403 }), "forbidden"],
+  ["rate limit", () => Response.json({ code: "AUTH_RATE_LIMIT_EXCEEDED" }, { status: 429, headers: { "Retry-After": "30" } }), "rateLimit"],
+  ["Redis failure", () => Response.json({ code: "AUTH_REFRESH_TOKEN_UNAVAILABLE" }, { status: 503 }), "http"],
+  ["internal failure", () => Response.json({ code: "AUTH_LOGOUT_OPERATION_FAILED" }, { status: 500 }), "http"],
+  ["network failure", () => { throw new TypeError("Failed to fetch") }, "network"],
+  ["unexpected success body", () => Response.json({ ok: true }), "invalidResponse"],
+]) {
+  test(`recovery ${name} keeps login blocked, never retries and stays explicitly recoverable`, async t => {
+    const { auth, env } = await uncertainRefresh(t)
+    env.replies.logout = reply
+    await fails(auth.recover(), kind)
+    const failed = env.record()
+    assert.equal(failed.kind, "logout")
+    assert.equal(failed.state, "uncertain")
+    assert.deepEqual(env.calls, ["csrf", "logout"])
+    await fails(auth.login(credentials))
+    await fails(auth.request())
+    assert.deepEqual(env.calls, ["csrf", "logout"])
+    // Only another explicit request may try again.
+    assert.equal(auth.recoverable, true)
+    env.replies.logout = null
+    await auth.recover()
+    assert.equal(env.record().state, "blocked")
+    assert.deepEqual(env.calls, ["csrf", "logout", "csrf", "logout"])
+  })
+}
+
+test("a recovery timeout is uncertain even when no caller is waiting", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { auth, env } = await uncertainRefresh(t)
+  env.replies.logout = request => new Promise((resolve, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true })
+    t.mock.timers.tick(10000)
+  })
+  await fails(auth.recover(), "timeout")
+  assert.equal(env.record().state, "uncertain")
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+})
+
+test("recovery that fails before dispatch leaves the original uncertainty untouched", async t => {
+  const { auth, env, uncertain } = await uncertainRefresh(t)
+  env.replies.csrf = () => { throw new TypeError("Failed to fetch") }
+  await fails(auth.recover(), "network")
+  assert.deepEqual(env.record(), uncertain)
+  assert.deepEqual(env.writes, [])
+  assert.deepEqual(env.calls, ["csrf"])
+  assert.equal(auth.recoverable, true)
+})
+
+test("a storage failure before dispatch prevents the recovery POST and fails closed", async t => {
+  const { auth, env, uncertain } = await uncertainRefresh(t)
+  env.writeFailure = "pending"
+  await fails(auth.recover())
+  assert.deepEqual(env.record(), uncertain)
+  assert.deepEqual(env.calls, ["csrf"])
+  assert.equal(auth.controlStatus, "unavailable")
+  assert.equal(auth.recoverable, false)
+})
+
+test("duplicate recovery requests share one barrier and dispatch once", async t => {
+  const { auth, env } = await uncertainRefresh(t)
+  const post = gate()
+  env.replies.logout = post.pause
+  const first = auth.recover()
+  await post.entered
+  await fails(auth.recover(), "busy")
+  await fails(auth.login(credentials), "busy")
+  await fails(auth.getCsrfToken(), "busy")
+  post.release()
+  await first
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+})
+
+test("a stale recovery intent from another tab cannot dispatch a second logout", async t => {
+  const { auth, env } = await uncertainRefresh(t)
+  const other = await env.tab()
+  assert.equal(other.auth.recoverable, true)
+  const csrfGate = gate()
+  env.replies.csrf = csrfGate.pause
+  const first = auth.recover()
+  await csrfGate.entered
+  // Both intents target the same record. Only the lock-time read can tell them apart.
+  const queued = env.locks.next()
+  const stale = fails(other.auth.recover(), "cancelled")
+  await queued
+  csrfGate.release()
+  await Promise.all([first, stale])
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+  assert.equal(env.record().state, "blocked")
+  assert.equal(other.auth.controlStatus, "blocked")
+  await other.auth.login(credentials)
+  assert.equal(env.record().state, "ready")
+})
+
+test("observers follow recovery toward termination only", async t => {
+  const { auth, env, uncertain } = await uncertainRefresh(t)
+  const observer = await env.tab()
+  await auth.recover()
+  observer.storage({ key })
+  assert.equal(observer.auth.controlStatus, "blocked")
+  assert.equal(observer.tokens.getAccessToken(), null)
+
+  // An observer that saw the uncertainty refuses any non-logout successor.
+  for (const forged of [
+    { ...uncertain, revision: uncertain.revision + 1, operation: crypto.randomUUID(), state: "ready" },
+    { ...uncertain, revision: uncertain.revision + 1, epoch: crypto.randomUUID(), operation: crypto.randomUUID(), kind: "login", state: "ready" },
+    { ...uncertain, revision: uncertain.revision + 1, operation: crypto.randomUUID(), kind: "logout", state: "pending" },
+  ]) {
+    const isolated = context(t, uncertain)
+    const tab = await isolated.tab()
+    isolated.raw = JSON.stringify(forged)
+    tab.storage({ key })
+    assert.equal(tab.auth.controlStatus, "unavailable", JSON.stringify(forged))
+    await fails(tab.auth.login(credentials))
+    assert.deepEqual(isolated.calls, [])
+  }
+})
+
+test("an abandoned recovery leaves an uncertain logout that only another explicit recovery can end", async t => {
+  const { env } = await uncertainRefresh(t)
+  const orphan = {
+    ...env.record(), revision: env.record().revision + 1, epoch: crypto.randomUUID(),
+    operation: crypto.randomUUID(), kind: "logout", state: "pending",
+  }
+  const reload = context(t, orphan)
+  const next = await reload.tab()
+  await fails(next.auth.login(credentials))
+  assert.deepEqual(reload.record(), { ...orphan, state: "uncertain", revision: orphan.revision + 1 })
+  assert.equal(next.auth.recoverable, true)
+  await next.auth.recover()
+  assert.equal(reload.record().state, "blocked")
+  assert.deepEqual(reload.calls, ["csrf", "logout"])
+})
+
+test("disposal before recovery dispatch never sends the logout", async t => {
+  const { auth, env, uncertain } = await uncertainRefresh(t)
+  const csrfGate = gate()
+  env.replies.csrf = csrfGate.pause
+  const pending = auth.recover()
+  await csrfGate.entered
+  auth.dispose()
+  csrfGate.release()
+  await fails(pending, "cancelled")
+  assert.deepEqual(env.calls, ["csrf"])
+  assert.deepEqual(env.record(), uncertain)
+})
+
+test("a received recovery is recorded even if the owner closes before settlement", async t => {
+  const { auth, env } = await uncertainRefresh(t)
+  const post = gate()
+  env.replies.logout = async () => {
+    await post.pause()
+    return new Response(null, { status: 204 })
+  }
+  const pending = auth.recover()
+  await post.entered
+  auth.dispose()
+  post.release()
+  await pending
+  assert.equal(env.record().state, "blocked")
+  assert.deepEqual(env.calls, ["csrf", "logout"])
+})
