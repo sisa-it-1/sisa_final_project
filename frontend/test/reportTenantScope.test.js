@@ -87,7 +87,10 @@ test("報告のクエリはすべてスコープのキーを使い、会社未�
       assert.match(match[1], /enabled: scope\.ready\b/, name)
     }
   }
-  assert.equal(queries, 4)
+  // 割当詳細の最新報告（AssignmentReportSection）が報告履歴 1 ページ目と同じキーを共有する 1 件を含む
+  assert.equal(queries, 5)
+  const section = read("features/reports/components/AssignmentReportSection.jsx")
+  assert.match(section, /queryKey: scope\.historyKey\(assignmentId, 0\)/)
 })
 
 test("提出・承認・却下後の無効化はクリック時点のユーザーと会社のキーだけを対象にする", () => {

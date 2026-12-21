@@ -6,6 +6,9 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/common/LoadingState"
 import { useAssignment } from "@/features/task/hooks/useAssignmentQueries"
+import { useBranchNames } from "@/features/task/hooks/useBranchNames.js"
+import { DeadlineBadge, StatusBadge } from "@/components/common/StatusBadge"
+import { assignmentDeadline } from "@/lib/workStatus.js"
 import { reportAssignmentMode } from "../lib/reportAssignmentFlow"
 import ReportSubmitForm from "./ReportSubmitForm"
 import ReportQueryFallback from "./ReportQueryFallback"
@@ -35,6 +38,7 @@ export default function ReportAssignmentPanel({
   const { t, i18n } = useTranslation()
   const query = useAssignment(context, assignmentId)
   const [message, setMessage] = useState("")
+  const branchName = useBranchNames(context)
 
   if (query.isPending) return <LoadingState />
 
@@ -63,15 +67,15 @@ export default function ReportAssignmentPanel({
             {t("reportFlow.assignment.heading")}
           </h2>
 
-          <p className="font-semibold break-words">{assignment.title}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-semibold break-words">{assignment.title}</p>
+            <StatusBadge domain="assignment" status={assignment.status} />
+            <DeadlineBadge state={assignmentDeadline(assignment, query.dataUpdatedAt)} />
+          </div>
 
           <p className="text-sm">
-            {t("reportFlow.assignment.branch")} — {assignment.branchId}
-          </p>
-
-          <p className="text-sm">
-            {t("reportFlow.assignment.status")} —{" "}
-            {t([`reportFlow.assignmentStatus.${assignment.status}`, "common.unknownStatus"])}
+            {t("task.assignment.branch")} —{" "}
+            {branchName(assignment.branchId) ?? t("task.assignment.branchFallback", { id: assignment.branchId })}
           </p>
 
           <p className="text-sm">

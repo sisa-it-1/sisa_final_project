@@ -394,7 +394,19 @@
     "next": "$t(organization.pagination.next)",
     "SUBMITTED": "提出済み",
     "APPROVED": "$t(reportFlow.assignmentStatus.APPROVED)",
-    "REJECTED": "$t(reportFlow.assignmentStatus.REJECTED)"
+    "REJECTED": "$t(reportFlow.assignmentStatus.REJECTED)",
+    "latest": "閲覧可能な最新の報告",
+    "latestBadge": "閲覧可能な最新",
+    "noReports": "まだ報告はありません。",
+    "reviewedAt": "確認日時",
+    "revisionLabel": "報告の版",
+    "photoUnavailable": "画像を表示できませんでした。",
+    "branch": "店舗",
+    "allBranches": "担当するすべての店舗",
+    "branchLoadFailed": "店舗一覧を取得できませんでした。担当するすべての店舗を対象に検索できます。",
+    "noBranches": "選択できる店舗がありません。",
+    "showingBranch": "表示中の店舗：",
+    "branchScopeNotice": "店舗ごとの承認権限を確認できないため、担当するすべての店舗を対象に検索します。"
   },
   "task": {
     "menu": "業務管理",
@@ -506,7 +518,16 @@
       "assigneeId": "担当者のメンバーシップID",
       "assigneePlaceholder": "メンバーシップIDを入力（空欄で担当者を解除）",
       "invalidAssignee": "有効なメンバーシップIDを入力してください。",
-      "historyLink": "報告履歴を見る"
+      "historyLink": "報告履歴を見る",
+      "dueSoon": "期限間近",
+      "branch": "店舗",
+      "branchFallback": "店舗ID {{id}}",
+      "clearFilter": "絞り込みを解除",
+      "filteredBy": "「{{status}}」で絞り込み中",
+      "emptyFiltered": "条件に一致する割当業務がありません。",
+      "sortNote": "表示中のページ内では、期限超過・差し戻し・割当済みの業務を先に表示しています。ページ全体は期限の早い順です。",
+      "noContent": "業務内容は登録されていません。",
+      "noReportYet": "まだ報告は提出されていません。"
     }
   }
 }
