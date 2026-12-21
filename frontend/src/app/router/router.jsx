@@ -49,6 +49,8 @@ import AssignmentDetailPage from "@/features/task/pages/AssignmentDetailPage"
 import NotificationListPage from "@/features/notification/pages/NotificationListPage"
 import DashboardPage from "@/features/dashboard/pages/DashboardPage"
 
+// 詳細・編集・作成画面でも一覧メニューを現在地として示すため、子パスを持つメニューは end を付けない。
+// /app は /app/reports と区別するため end を付ける。権限による絞り込みは AppLayout で行う
 const navigation = [
   {
     to: "/app",
@@ -76,13 +78,11 @@ const navigation = [
     to: "/organization/branches",
     labelKey: "organization.branches.title",
     icon: Store,
-    end: true,
   },
   {
     to: "/organization/members",
     labelKey: "organization.members.title",
     icon: UsersRound,
-    end: true,
   },
   {
     to: "/organization/invitations",
