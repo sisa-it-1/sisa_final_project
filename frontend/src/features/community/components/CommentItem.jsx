@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { toast } from "sonner"
 import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
 import { FormField } from "@/components/common/FormField"
@@ -13,16 +14,9 @@ import { useDeleteComment, useUpdateComment } from "../hooks/useCommunityQueries
 import { COMMENT_MAX, commentSchema } from "../schemas/commentSchema"
 import { CommentTranslation } from "./CommentTranslation"
 
-// 時刻は日本時間（JST）で表示する
-const dateFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  dateStyle: "medium",
-  timeStyle: "short",
-})
-
 // コメント1件。自分のコメントだけ編集・削除できる
 export function CommentItem({ comment, postId }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user } = useAuth()
   const [editing, setEditing] = useState(false)
   // 編集を始めたときの version。編集中に一覧が再取得されても変えない
@@ -71,7 +65,7 @@ export function CommentItem({ comment, postId }) {
     <li className="py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          {comment.author.displayName} · {dateFormat.format(new Date(comment.createdAt))}
+          {comment.author.displayName} · {formatDateTime(comment.createdAt, i18n.resolvedLanguage, "Asia/Tokyo") ?? t("common.dateUnavailable")}
         </p>
         {mine && !editing && (
           <div className="flex gap-1">

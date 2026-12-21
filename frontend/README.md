@@ -600,16 +600,22 @@ export function NameForm({ label, submitLabel, save }) {
 保存できない環境でも表示中のページでは切り替えられます。
 
 1. [日本語](src/i18n/locales/ja/)と[韓国語](src/i18n/locales/ko/)の同じファイルに同じキーを追加します。
-   画面は common.json、API エラーは errors.json、入力検証は validation.json です。
+   既存の機能別ファイルに合わせます。業務と割当の画面文言は common.json の `task`、報告の画面文言は同ファイルの
+   `reports` と reports.json の `reportFlow` にあります。API エラーと入力検証はそれぞれ errors.json と validation.json です。
 2. 既定の translation 名前空間で `const { t } = useTranslation()` を使います。
    例は `t("health.title")`、数値の埋め込みは `t("validation.minLength", { min: 2 })` です。
 3. 両言語で変数名（例 `{{min}}`）をそろえ、画面にキーが残らないことを確認します。
 
-FE-09 Phase B 時点で日韓のキー構成と埋め込み変数は同一です。各言語で common.json が 106 件、errors.json が 37 件、
-validation.json が 14 件、計 157 件です。
 共通レイアウトでは `layout.home`、`layout.navigation`、`layout.openMenu`、`layout.closeMenu`、
 `layout.menuTitle`、`layout.skipToContent` を使います。言語切り替えはレイアウトに任せ、子ページには重ねて置きません。
-対象は UI です。掲示板の投稿内容は自動翻訳しません。
+業務のタイトル・本文、報告のメモ・差し戻し理由、掲示板の投稿・コメントなどの原文は言語切替後も保持します。
+
+ステータスを表示する際は、業務・割当・報告それぞれのラベルを使います。フィルターの値と API には既存の内部値を使います。
+表示用の日時には [formatDateTime](src/lib/formatDateTime.js) を使い、`i18n.resolvedLanguage` を渡します。
+業務・割当・報告ではブラウザーのタイムゾーン、掲示板・通知では JST、招待の有効期限では UTC を維持します。
+空または無効な日時の戻り値は `null` です。画面に応じて `common.dateUnavailable` または期限未定のラベルを表示します。
+
+[i18n の回帰テスト](test/i18nResources.test.js)では、読み込まれたリソース、両言語のキー・補間変数、画面で参照するキーを確認します。
 
 ## 会員登録からログインまで
 

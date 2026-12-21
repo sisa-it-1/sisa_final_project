@@ -1,21 +1,21 @@
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
-import jaCommon from "./locales/ja/common.json"
-import jaCommunity from "./locales/ja/community.json"
-import jaDashboard from "./locales/ja/dashboard.json"
-import jaErrors from "./locales/ja/errors.json"
-import jaLanding from "./locales/ja/landing.json"
-import jaNotification from "./locales/ja/notification.json"
-import jaReports from "./locales/ja/reports.json"
-import jaValidation from "./locales/ja/validation.json"
-import koCommon from "./locales/ko/common.json"
-import koCommunity from "./locales/ko/community.json"
-import koDashboard from "./locales/ko/dashboard.json"
-import koErrors from "./locales/ko/errors.json"
-import koLanding from "./locales/ko/landing.json"
-import koNotification from "./locales/ko/notification.json"
-import koReports from "./locales/ko/reports.json"
-import koValidation from "./locales/ko/validation.json"
+import jaCommon from "./locales/ja/common.json" with { type: "json" }
+import jaCommunity from "./locales/ja/community.json" with { type: "json" }
+import jaDashboard from "./locales/ja/dashboard.json" with { type: "json" }
+import jaErrors from "./locales/ja/errors.json" with { type: "json" }
+import jaLanding from "./locales/ja/landing.json" with { type: "json" }
+import jaNotification from "./locales/ja/notification.json" with { type: "json" }
+import jaReports from "./locales/ja/reports.json" with { type: "json" }
+import jaValidation from "./locales/ja/validation.json" with { type: "json" }
+import koCommon from "./locales/ko/common.json" with { type: "json" }
+import koCommunity from "./locales/ko/community.json" with { type: "json" }
+import koDashboard from "./locales/ko/dashboard.json" with { type: "json" }
+import koErrors from "./locales/ko/errors.json" with { type: "json" }
+import koLanding from "./locales/ko/landing.json" with { type: "json" }
+import koNotification from "./locales/ko/notification.json" with { type: "json" }
+import koReports from "./locales/ko/reports.json" with { type: "json" }
+import koValidation from "./locales/ko/validation.json" with { type: "json" }
 
 const storageKey = "tsunagu-work.language"
 const defaultLanguage = "ja"

@@ -1,3 +1,5 @@
+import { formatDateTime } from "../../../lib/formatDateTime.js"
+
 // Java Long identifiers must never be rounded by JavaScript's Number conversion.
 const LONG_MAX = 9223372036854775807n
 
@@ -144,17 +146,7 @@ export function createNotificationApi(client) {
   }
 }
 
-const formatters = new Map()
-
 // Notification timestamps are UTC instants shown in JST for every UI language.
 export function formatNotificationTime(timestamp, language) {
-  const locale = language === "ko" ? "ko-KR" : "ja-JP"
-  if (!formatters.has(locale)) {
-    formatters.set(locale, new Intl.DateTimeFormat(locale, {
-      timeZone: "Asia/Tokyo",
-      dateStyle: "medium",
-      timeStyle: "short",
-    }))
-  }
-  return formatters.get(locale).format(new Date(timestamp))
+  return formatDateTime(timestamp, language, "Asia/Tokyo")
 }

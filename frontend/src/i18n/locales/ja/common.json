@@ -13,7 +13,9 @@
     "empty": {
       "title": "データがありません",
       "description": "表示できるデータはまだありません。"
-    }
+    },
+    "dateUnavailable": "日時不明",
+    "unknownStatus": "不明なステータス"
   },
   "layout": {
     "home": "Tsunagu-Work ホーム",
@@ -381,7 +383,18 @@
     "reject": "差し戻し",
     "approveConfirm": "この報告書を承認しますか？",
     "rejectConfirm": "この報告書を差し戻しますか？",
-    "reviewSuccess": "報告書の確認が完了しました。"
+    "reviewSuccess": "報告書の確認が完了しました。",
+    "search": "検索",
+    "history": "報告履歴",
+    "detail": "報告書詳細",
+    "status": "ステータス",
+    "revision": "第{{revision}}版",
+    "submittedAt": "提出日時",
+    "previous": "$t(organization.pagination.previous)",
+    "next": "$t(organization.pagination.next)",
+    "SUBMITTED": "提出済み",
+    "APPROVED": "$t(reportFlow.assignmentStatus.APPROVED)",
+    "REJECTED": "$t(reportFlow.assignmentStatus.REJECTED)"
   },
   "task": {
     "menu": "業務管理",
@@ -403,7 +416,8 @@
       "invalidBranch": "無効または非アクティブな支店が含まれています。",
       "duplicateBranch": "同じ支店が重複しています。",
       "pageMismatch": "要求したページと応答が一致しません。",
-      "invalidCreate": "業務タイトル・期限を入力し、文字数を確認してください。"
+      "invalidCreate": "業務タイトル・期限を入力し、文字数を確認してください。",
+      "invalidBranchIds": "有効な店舗IDを重複なくカンマで区切って入力してください。"
     },
     "write": {
       "conflict": "他の利用者の変更または状態変更により操作が拒否されました。最新情報を取得してから再入力してください。",
@@ -445,6 +459,54 @@
         "TRN_RATE_LIMITED": "翻訳の回数が上限に達しました。しばらくしてから再度お試しください。",
         "TRN_PROVIDER_UNAVAILABLE": "現在、翻訳サービスを利用できません。"
       }
+    },
+    "list": "業務一覧",
+    "backToList": "業務一覧へ",
+    "listDescription": "会社の業務を確認・管理します。",
+    "empty": "業務がありません。",
+    "noCompany": "先に会社を選択してください。",
+    "statusLabel": "ステータス",
+    "allStatuses": "すべて",
+    "detail": "業務詳細",
+    "id": "業務ID",
+    "loading": "業務を読み込み中…",
+    "create": "業務作成",
+    "createDescription": "新しい業務を登録します。",
+    "title": "業務タイトル",
+    "content": "業務内容",
+    "titlePlaceholder": "業務タイトルを入力",
+    "contentPlaceholder": "業務内容を入力",
+    "saving": "保存中…",
+    "save": "変更を保存",
+    "cancel": "キャンセル",
+    "publishHeading": "業務公開",
+    "publish": "公開する",
+    "publishing": "公開中…",
+    "publishBranches": "公開先の店舗ID（カンマ区切り）",
+    "branchExample": "例：1, 2, 3",
+    "cancelTask": "業務を取り消す",
+    "cancelling": "取消中…",
+    "cancelConfirm": "この業務を取り消しますか？",
+    "status": {
+      "DRAFT": "下書き",
+      "PUBLISHED": "公開済み",
+      "CANCELLED": "取消済み"
+    },
+    "assignment": {
+      "listDescription": "店舗に割り当てられた業務を確認します。",
+      "list": "割当業務一覧",
+      "empty": "割当業務がありません。",
+      "detail": "割当業務詳細",
+      "viewDetail": "詳細を見る",
+      "id": "割当ID",
+      "loading": "割当業務を読み込み中…",
+      "notFound": "割当業務が見つかりません。",
+      "overdue": "期限超過",
+      "changeAssignee": "担当者を変更",
+      "assigneeId": "担当者のメンバーシップID",
+      "assigneePlaceholder": "メンバーシップIDを入力（空欄で担当者を解除）",
+      "invalidAssignee": "有効なメンバーシップIDを入力してください。",
+      "historyLink": "報告履歴を見る"
     }
   }
 }

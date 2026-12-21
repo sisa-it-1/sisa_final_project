@@ -30,13 +30,13 @@ export default function ReportPage() {
       {assignmentId ? (
         <>
           <ReportAssignmentPanel
-            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId])}
+            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId, "submission"])}
             scope={scope}
             context={context}
             assignmentId={assignmentId}
           />
           <ReportHistory
-            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId])}
+            key={JSON.stringify([scope.userId, scope.tenantId, assignmentId, "history"])}
             scope={scope}
             assignmentId={assignmentId}
           />

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
+import { reportStatusLabel } from "../lib/reportStatusLabel.js"
 import { Card, CardContent } from "@/components/ui/card"
 import { LoadingState } from "@/components/common/LoadingState"
 import {
@@ -55,7 +57,7 @@ export default function ReportDetail({
   reportId,
   renderActions,
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   const query = useQuery({
     queryKey: scope.detailKey(reportId),
@@ -83,16 +85,16 @@ export default function ReportDetail({
         </h2>
 
         <p>
-          {t("reports.status")} — {t(`reports.${report.status}`)}
+          {t("reports.status")} — {reportStatusLabel(t, report.status)}
         </p>
 
         <p>
-          {t("reports.revision")} — {report.revisionNo}
+          {t("reports.revision", { revision: report.revisionNo })}
         </p>
 
         <p>
           {t("reports.submittedAt")} —{" "}
-          {new Date(report.submittedAt).toLocaleString()}
+          {formatDateTime(report.submittedAt, i18n.resolvedLanguage) ?? t("common.dateUnavailable")}
         </p>
 
         <p className="whitespace-pre-wrap break-words">
@@ -103,7 +105,7 @@ export default function ReportDetail({
         {report.rejectionReason && (
           <div className="rounded-md border border-destructive p-3">
             <p className="font-semibold text-destructive">
-              {t("reports.rejectionReason")}
+              {t("reportFlow.translation.rejectionReason")}
             </p>
             <p className="whitespace-pre-wrap break-words">
               {report.rejectionReason}

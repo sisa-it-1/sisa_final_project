@@ -1,7 +1,7 @@
 {
   "reportFlow": {
     "noAssignment": "업무 보고는 할당된 업무에서 작성합니다. 할당 목록에서 업무를 선택해 주세요.",
-    "toAssignments": "할당 목록으로",
+    "toAssignments": "할당 업무 목록으로",
     "toAssignmentDetail": "할당 상세 보기",
     "yes": "예",
     "no": "아니요",
@@ -16,8 +16,8 @@
     "assignmentStatus": {
       "ASSIGNED": "할당됨",
       "IN_REVIEW": "검토 중",
-      "APPROVED": "승인됨",
-      "REJECTED": "반려됨",
+      "APPROVED": "승인 완료",
+      "REJECTED": "반려",
       "CANCELLED": "취소됨"
     },
     "mode": {

@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
+import { reportStatusLabel } from "../lib/reportStatusLabel.js"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/common/EmptyState"
@@ -13,7 +15,7 @@ export default function ReportHistory({
   scope,
   assignmentId = "",
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   // 조회할 배정 ID는 URL의 값으로 고정하고 페이지 번호만 관리한다
   const [page, setPage] = useState(0)
@@ -71,14 +73,14 @@ export default function ReportHistory({
                       <div className="flex justify-between">
                         <strong>#{report.id}</strong>
                         <span>
-                          {t(`reports.${report.status}`)}
+                          {reportStatusLabel(t, report.status)}
                         </span>
                       </div>
 
                       <div className="text-sm text-muted-foreground">
-                        {t("reports.revision")} {report.revisionNo}
+                        {t("reports.revision", { revision: report.revisionNo })}
                         {" · "}
-                        {new Date(report.submittedAt).toLocaleString()}
+                        {formatDateTime(report.submittedAt, i18n.resolvedLanguage) ?? t("common.dateUnavailable")}
                       </div>
                     </button>
                   ))}

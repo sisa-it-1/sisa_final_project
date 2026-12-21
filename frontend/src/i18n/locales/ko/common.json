@@ -13,7 +13,9 @@
     "empty": {
       "title": "데이터가 없습니다",
       "description": "아직 표시할 데이터가 없습니다."
-    }
+    },
+    "dateUnavailable": "일시 알 수 없음",
+    "unknownStatus": "알 수 없는 상태"
   },
   "layout": {
     "home": "Tsunagu-Work 홈",
@@ -381,7 +383,18 @@
     "reject": "반려",
     "approveConfirm": "이 보고서를 승인하시겠습니까?",
     "rejectConfirm": "이 보고서를 반려하시겠습니까?",
-    "reviewSuccess": "보고서 검토가 완료되었습니다."
+    "reviewSuccess": "보고서 검토가 완료되었습니다.",
+    "search": "검색",
+    "history": "보고 이력",
+    "detail": "보고서 상세",
+    "status": "상태",
+    "revision": "{{revision}}차 보고",
+    "submittedAt": "제출 일시",
+    "previous": "$t(organization.pagination.previous)",
+    "next": "$t(organization.pagination.next)",
+    "SUBMITTED": "제출 완료",
+    "APPROVED": "$t(reportFlow.assignmentStatus.APPROVED)",
+    "REJECTED": "$t(reportFlow.assignmentStatus.REJECTED)"
   },
   "task": {
     "menu": "업무 관리",
@@ -403,7 +416,8 @@
       "invalidBranch": "유효하지 않거나 비활성 상태인 지점입니다.",
       "duplicateBranch": "같은 지점이 중복되었습니다.",
       "pageMismatch": "요청한 페이지와 응답이 일치하지 않습니다.",
-      "invalidCreate": "업무 제목과 마감일을 입력하고 글자 수를 확인해 주세요."
+      "invalidCreate": "업무 제목과 마감일을 입력하고 글자 수를 확인해 주세요.",
+      "invalidBranchIds": "올바른 지점 ID를 중복 없이 쉼표로 구분해 입력해 주세요."
     },
     "write": {
       "conflict": "다른 사용자의 변경 또는 상태 변경으로 요청이 거절되었습니다. 최신 정보를 확인한 뒤 다시 입력해 주세요.",
@@ -445,6 +459,54 @@
         "TRN_RATE_LIMITED": "번역 횟수가 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
         "TRN_PROVIDER_UNAVAILABLE": "지금은 번역 서비스를 사용할 수 없습니다."
       }
+    },
+    "list": "업무 목록",
+    "backToList": "업무 목록으로",
+    "listDescription": "회사의 업무를 조회하고 관리합니다.",
+    "empty": "업무가 없습니다.",
+    "noCompany": "먼저 회사를 선택해 주세요.",
+    "statusLabel": "상태",
+    "allStatuses": "전체",
+    "detail": "업무 상세",
+    "id": "업무 ID",
+    "loading": "업무를 불러오는 중…",
+    "create": "업무 생성",
+    "createDescription": "새로운 업무를 등록합니다.",
+    "title": "업무 제목",
+    "content": "업무 내용",
+    "titlePlaceholder": "업무 제목을 입력하세요",
+    "contentPlaceholder": "업무 내용을 입력하세요",
+    "saving": "저장 중…",
+    "save": "수정 저장",
+    "cancel": "취소",
+    "publishHeading": "업무 게시",
+    "publish": "게시",
+    "publishing": "게시 중…",
+    "publishBranches": "게시할 지점 ID (쉼표로 구분)",
+    "branchExample": "예: 1, 2, 3",
+    "cancelTask": "업무 취소",
+    "cancelling": "취소 중…",
+    "cancelConfirm": "이 업무를 취소하시겠습니까?",
+    "status": {
+      "DRAFT": "임시저장",
+      "PUBLISHED": "게시됨",
+      "CANCELLED": "취소됨"
+    },
+    "assignment": {
+      "listDescription": "지점에 할당된 업무를 조회합니다.",
+      "list": "할당 업무 목록",
+      "empty": "할당된 업무가 없습니다.",
+      "detail": "할당 업무 상세",
+      "viewDetail": "상세 보기",
+      "id": "할당 ID",
+      "loading": "할당 업무를 불러오는 중…",
+      "notFound": "할당 업무를 찾을 수 없습니다.",
+      "overdue": "기한 초과",
+      "changeAssignee": "담당자 변경",
+      "assigneeId": "담당자 멤버십 ID",
+      "assigneePlaceholder": "멤버십 ID 입력 (빈 값은 담당자 해제)",
+      "invalidAssignee": "올바른 멤버십 ID를 입력해 주세요.",
+      "historyLink": "보고 이력 보기"
     }
   }
 }

@@ -1,19 +1,10 @@
 import { MessageSquare } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Link } from "react-router"
 
-// 時刻は日本時間（JST）で表示する
-const dateFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-})
-
 export function PostList({ posts }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   return (
     <ul className="divide-y rounded-lg border bg-card">
@@ -28,7 +19,7 @@ export function PostList({ posts }) {
                 <span className="sr-only">{t("community.posts.commentCount")}</span>
                 {post.commentCount}
               </span>
-              <time dateTime={post.createdAt}>{dateFormat.format(new Date(post.createdAt))}</time>
+              <time dateTime={post.createdAt}>{formatDateTime(post.createdAt, i18n.resolvedLanguage, "Asia/Tokyo") ?? t("common.dateUnavailable")}</time>
             </span>
           </Link>
         </li>

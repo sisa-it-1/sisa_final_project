@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/common/LoadingState"
@@ -31,7 +32,7 @@ export default function ReportAssignmentPanel({
   context,
   assignmentId,
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const query = useAssignment(context, assignmentId)
   const [message, setMessage] = useState("")
 
@@ -70,12 +71,12 @@ export default function ReportAssignmentPanel({
 
           <p className="text-sm">
             {t("reportFlow.assignment.status")} —{" "}
-            {t(`reportFlow.assignmentStatus.${assignment.status}`)}
+            {t([`reportFlow.assignmentStatus.${assignment.status}`, "common.unknownStatus"])}
           </p>
 
           <p className="text-sm">
             {t("reportFlow.assignment.dueAt")} —{" "}
-            {assignment.dueAt ?? t("reportFlow.assignment.noDueAt")}
+            {formatDateTime(assignment.dueAt, i18n.resolvedLanguage) ?? t("reportFlow.assignment.noDueAt")}
           </p>
 
           <p className="text-sm">
