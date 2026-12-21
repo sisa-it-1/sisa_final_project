@@ -6,6 +6,8 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { protectedApi } from "@/api/protectedApi"
 import { activeBranchOptions } from "@/features/organization/api/organizationQueries"
+import { myTenantsQueryOptions } from "@/features/organization/api/myTenantsQuery"
+import { reviewableBranchMode } from "@/lib/workStatus.js"
 import { LoadingState } from "@/components/common/LoadingState"
 import { EmptyState } from "@/components/common/EmptyState"
 import { getReviewQueue } from "../api/reportApi"
@@ -24,10 +26,15 @@ export default function ReportReviewQueue({ scope, context }) {
   const [selectedId, setSelectedId] = useState(null)
   const [message, setMessage] = useState("")
 
-  // 선택 가능한 지점은 기존 지점 목록 API(GET /branches)를 사용한다.
-  // 본사 관리자는 회사의 모든 지점, 그 외에는 소속 지점만 반환된다. 실제 검토 권한은 서버가 다시 확인한다
-  const branches = useQuery(activeBranchOptions(protectedApi, context))
-  const branchList = branches.data ?? []
+  // 지점별 검토 권한은 GET /tenants/me의 회사 역할로만 판단한다.
+  // 서버 정책상 본사 관리자(HQ_ADMIN)는 회사의 모든 활성 지점을 검토할 수 있다.
+  // 그 외(MEMBER)는 지점별 MANAGER/STAFF를 기존 API로 확인할 수 없으므로 개별 지점을 선택지로 내지 않고,
+  // 서버가 담당 지점으로 범위를 정하는 branchId 미지정 조회만 제공한다. 실제 권한은 서버가 다시 확인한다
+  const tenants = useQuery(myTenantsQueryOptions(protectedApi, context?.userId))
+  const reviewAllBranches = reviewableBranchMode(tenants.data, context?.tenantId) === "all"
+  const branchOptions = activeBranchOptions(protectedApi, context)
+  const branches = useQuery({ ...branchOptions, enabled: branchOptions.enabled && reviewAllBranches })
+  const branchList = reviewAllBranches ? branches.data ?? [] : []
   const inputBranchId = pickedBranchId ?? (branchList.length === 1 ? branchList[0].id : "")
   const branchName = id => branchList.find(branch => branch.id === id)?.name ?? null
 
@@ -105,7 +112,7 @@ export default function ReportReviewQueue({ scope, context }) {
               <select
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm"
                 value={inputBranchId}
-                disabled={branches.isPending && branches.fetchStatus === "fetching"}
+                disabled={reviewAllBranches && branches.isPending && branches.fetchStatus === "fetching"}
                 onChange={e => setPickedBranchId(e.target.value)}
               >
                 <option value="">{t("reports.allBranches")}</option>
@@ -120,8 +127,13 @@ export default function ReportReviewQueue({ scope, context }) {
             </Button>
           </form>
 
+          {/* 지점별 검토 권한을 확인할 수 없는 사용자에게는 담당 지점 전체 조회만 안내한다 */}
+          {tenants.isSuccess && !reviewAllBranches && (
+            <p className="text-sm text-muted-foreground">{t("reports.branchScopeNotice")}</p>
+          )}
+
           {/* 지점 목록을 불러오지 못해도 지점을 지정하지 않는 조회는 할 수 있다 */}
-          {branches.isError && (
+          {reviewAllBranches && branches.isError && (
             <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span>{t("reports.branchLoadFailed")}</span>
               <Button
@@ -135,7 +147,7 @@ export default function ReportReviewQueue({ scope, context }) {
               </Button>
             </div>
           )}
-          {branches.isSuccess && branchList.length === 0 && (
+          {reviewAllBranches && branches.isSuccess && branchList.length === 0 && (
             <p role="status" className="text-sm text-muted-foreground">{t("reports.noBranches")}</p>
           )}
 

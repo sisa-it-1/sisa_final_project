@@ -395,8 +395,8 @@
     "SUBMITTED": "提出済み",
     "APPROVED": "$t(reportFlow.assignmentStatus.APPROVED)",
     "REJECTED": "$t(reportFlow.assignmentStatus.REJECTED)",
-    "latest": "最新の報告",
-    "latestBadge": "最新",
+    "latest": "閲覧可能な最新の報告",
+    "latestBadge": "閲覧可能な最新",
     "noReports": "まだ報告はありません。",
     "reviewedAt": "確認日時",
     "revisionLabel": "報告の版",
@@ -405,7 +405,8 @@
     "allBranches": "担当するすべての店舗",
     "branchLoadFailed": "店舗一覧を取得できませんでした。担当するすべての店舗を対象に検索できます。",
     "noBranches": "選択できる店舗がありません。",
-    "showingBranch": "表示中の店舗："
+    "showingBranch": "表示中の店舗：",
+    "branchScopeNotice": "店舗ごとの承認権限を確認できないため、担当するすべての店舗を対象に検索します。"
   },
   "task": {
     "menu": "業務管理",

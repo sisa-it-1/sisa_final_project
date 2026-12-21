@@ -38,7 +38,8 @@ export default function ReportHistory({
     gcTime: 0,
   })
 
-  // 이력은 revisionNo 내림차순(RPT-API-05). 최신 보고는 1페이지에서만 표시한다
+  // 이력은 revisionNo 내림차순(RPT-API-05). 최신 보고는 1페이지에서만 표시한다.
+  // 열람 범위(ALL / OWN_ONLY)로 좁혀진 결과이므로 "열람 가능한 최신"으로 표시한다
   const latestId = query.isSuccess ? latestReportId(page, query.data.items) : null
 
   // 페이지 이동 시 선택된 상세 보고서 초기화

@@ -77,7 +77,8 @@ export function sortAssignmentsForPage(items) {
 }
 
 // 報告履歴は revisionNo の降順（RPT-API-05）。最新は 1 ページ目の最大 revision のみ。
-// 2 ページ目以降には最新の報告は含まれない
+// 2 ページ目以降には最新の報告は含まれない。
+// 履歴は閲覧範囲（ALL / OWN_ONLY）で絞られるため、これは「閲覧可能な最新」であり割当全体の最新とは限らない
 export function latestReportId(page, items) {
   if (page !== 0 || !Array.isArray(items) || items.length === 0) return null
   let latest = null
@@ -86,4 +87,13 @@ export function latestReportId(page, items) {
     if (latest === null || item.revisionNo > latest.revisionNo) latest = item
   }
   return latest?.id ?? null
+}
+
+// 承認待ち一覧で店舗を個別に選べるかを、GET /tenants/me の現在の会社の役割だけで決める。
+// HQ_ADMIN はサーバー上すべての有効店舗を検討できる（"all"）。
+// それ以外・不明・取得前は店舗ごとの検討権限を確認できないため個別選択を出さない（"unscoped"）
+export function reviewableBranchMode(myTenants, tenantId) {
+  if (!Array.isArray(myTenants) || tenantId == null) return "unscoped"
+  const current = myTenants.find(tenant => tenant?.tenantId === String(tenantId))
+  return current?.role === "HQ_ADMIN" ? "all" : "unscoped"
 }

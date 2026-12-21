@@ -10,13 +10,14 @@ import { I18nextProvider } from "react-i18next"
 import { transformWithOxc } from "vite"
 import { formatDateTime } from "../src/lib/formatDateTime.js"
 import {
-  assignmentDeadline, DUE_SOON_HOURS, latestReportId, sortAssignmentsForPage, statusBadgeModel,
+  assignmentDeadline, DUE_SOON_HOURS, latestReportId, reviewableBranchMode, sortAssignmentsForPage, statusBadgeModel,
 } from "../src/lib/workStatus.js"
 import { taskQueryScope } from "../src/features/task/lib/taskQueryScope.js"
 import { INITIAL_TASK_LIST, taskListParams } from "../src/features/task/lib/taskListState.js"
 import { ASSIGNMENT_STATUSES, TASK_STATUSES } from "../src/features/task/lib/taskApiContract.js"
 import { reportQueryScope } from "../src/features/reports/lib/reportQueryScope.js"
 import { activeBranchOptions } from "../src/features/organization/api/organizationQueries.js"
+import { myTenantsQueryOptions } from "../src/features/organization/api/myTenantsQuery.js"
 
 globalThis.document = { documentElement: {} }
 Object.defineProperty(globalThis, "localStorage", {
@@ -71,6 +72,7 @@ const context = { userId: "3", tenantId: "7" }
 const taskScope = taskQueryScope(context)
 const reportScope = reportQueryScope(context)
 const branchKey = context => activeBranchOptions(null, context).queryKey
+const myTenantsKey = myTenantsQueryOptions(null, context.userId).queryKey
 const HOUR = 60 * 60 * 1000
 
 // API の LocalDateTime（オフセットなし）を基準時刻からの相対時間で作る
@@ -269,12 +271,12 @@ for (const language of ["ja", "ko"]) {
       })
       assert.ok(html.includes("新宿店"))
       assert.ok(html.includes("1行目\n2行目"), "業務内容の改行を保つ")
-      assert.ok(html.includes(ja ? "最新の報告" : "최신 보고"))
+      assert.ok(html.includes(ja ? "閲覧可能な最新の報告" : "열람 가능한 최신 보고"))
       assert.ok(html.includes("報告 원문"))
       assert.ok(html.includes(formatDateTime(latest.reviewedAt, language)))
       assert.ok(html.includes(ja ? "報告履歴" : "보고 이력"))
       // 履歴では最新（第2版）にだけ「最新」を付け、過去の差し戻し（第1版）も残す
-      assert.equal(html.match(new RegExp(`>${ja ? "最新" : "최신"}</span>`, "g")).length, 1)
+      assert.equal(html.match(new RegExp(`>${ja ? "閲覧可能な最新" : "열람 가능한 최신"}</span>`, "g")).length, 1)
       assert.ok(html.includes(ja ? "第1版" : "1차 보고"))
       assert.ok(html.includes(ja ? "差し戻し" : "반려"))
       // 承認済みは提出・担当変更を出さない（既存の判定のまま）
@@ -347,8 +349,22 @@ for (const language of ["ja", "ko"]) {
       assert.ok(page0.includes(ja ? "提出済み" : "제출 완료"))
       assert.ok(page0.includes("1 / 2"))
       assert.ok(page0.includes('aria-expanded="false"'))
-      assert.ok(page0.includes(ja ? ">最新</span>" : ">최신</span>"))
+      assert.ok(page0.includes(ja ? ">閲覧可能な最新</span>" : ">열람 가능한 최신</span>"))
       assert.ok(!page0.includes("#40"), "内部の報告 ID を見出しに出さない")
+    })
+
+    test("OWN_ONLY の履歴（本人の報告だけ）でも割当全体の最新とは表示せず「閲覧可能な最新」とする", async () => {
+      await i18n.changeLanguage(language)
+      // 他の提出者の第2版はサーバーが返さない。本人の第1版だけが閲覧範囲の最新になる
+      const html = render(h(ReportHistory, { scope: reportScope, assignmentId: "10" }), {
+        seed: client => client.setQueryData(reportScope.historyKey("10", 0), {
+          items: [{ id: "31", revisionNo: 1, status: "REJECTED", submittedAt: "2026-12-21T05:15:00Z" }],
+          page: 0, size: 10, totalElements: 1, totalPages: 1,
+        }),
+      })
+      assert.ok(html.includes(ja ? ">閲覧可能な最新</span>" : ">열람 가능한 최신</span>"))
+      assert.doesNotMatch(html, ja ? />最新<\/span>/ : />최신<\/span>/)
+      assert.ok(html.includes(ja ? "第1版" : "1차 보고"))
     })
   })
 
@@ -358,46 +374,122 @@ for (const language of ["ja", "ko"]) {
       return render(h(ReportReviewQueue, { scope, context: outlet }), { seed, outlet })
     }
     const branch = (id, name) => ({ id, name, address: null, status: "ACTIVE" })
+    const allOption = `<option value="" selected="">${ja ? "担当するすべての店舗" : "담당하는 모든 지점"}</option>`
+    const scopeNotice = ja ? "店舗ごとの承認権限を確認できないため" : "지점별 승인 권한을 확인할 수 없어"
+    const seedRole = (client, role, tenantId = "7") => client.setQueryData(myTenantsKey, [
+      { tenantId, name: "会社", membershipId: "50", role },
+      { tenantId: tenantId === "7" ? "8" : "7", name: "別会社", membershipId: "51", role: role === "HQ_ADMIN" ? "MEMBER" : "HQ_ADMIN" },
+    ])
 
-    test("担当店舗が 1 件なら初期選択し、店舗 ID の入力欄を出さない", async () => {
+    test("HQ_ADMIN で店舗が 1 件なら初期選択し、店舗 ID の入力欄を出さない", async () => {
       await i18n.changeLanguage(language)
-      const html = queue(client => client.setQueryData(branchKey(context), [branch("21", "新宿店")]))
+      const html = queue(client => {
+        seedRole(client, "HQ_ADMIN")
+        client.setQueryData(branchKey(context), [branch("21", "新宿店")])
+      })
       assert.ok(html.includes('<option value="21" selected="">新宿店</option>'))
       assert.doesNotMatch(html, /inputMode|<input/)
       assert.ok(html.includes(ja ? "検索" : "검색"))
+      assert.ok(!html.includes(scopeNotice))
     })
 
-    test("複数店舗では「すべての担当店舗」を初期値にし、店舗名で選べる", async () => {
+    test("HQ_ADMIN で複数店舗なら「すべての担当店舗」を初期値にし、店舗名で選べる", async () => {
       await i18n.changeLanguage(language)
-      const html = queue(client => client.setQueryData(branchKey(context), [branch("21", "新宿店"), branch("22", "渋谷店")]))
-      assert.ok(html.includes(`<option value="" selected="">${ja ? "担当するすべての店舗" : "담당하는 모든 지점"}</option>`))
+      const html = queue(client => {
+        seedRole(client, "HQ_ADMIN")
+        client.setQueryData(branchKey(context), [branch("21", "新宿店"), branch("22", "渋谷店")])
+      })
+      assert.ok(html.includes(allOption))
       assert.ok(html.includes('<option value="22">渋谷店</option>'))
     })
 
-    test("店舗がない・取得に失敗した場合は案内し、店舗を指定しない検索は残す", async () => {
+    // GET /branches は MEMBER の所属店舗（MANAGER・STAFF の両方）を返すが、店舗ごとの役割は返さない。
+    // MANAGER と STAFF を併せ持つ利用者も含め、個別の店舗を選択肢に出さず branchId なしの検索だけにする
+    test("MEMBER（店舗 MANAGER・STAFF・両方）には個別の店舗を出さず、branchId なしの検索だけを案内する", async () => {
       await i18n.changeLanguage(language)
-      const empty = queue(client => client.setQueryData(branchKey(context), []))
-      assert.ok(empty.includes(ja ? "選択できる店舗がありません。" : "선택할 수 있는 지점이 없습니다."))
-      const failed = queue(client => seedError(client, branchKey(context), 500))
-      assert.ok(failed.includes(ja ? "店舗一覧を取得できませんでした。" : "지점 목록을 불러오지 못했습니다."))
-      for (const html of [empty, failed]) assert.ok(html.includes('<option value="" selected="">'))
+      const html = queue(client => {
+        seedRole(client, "MEMBER")
+        client.setQueryData(branchKey(context), [branch("21", "MANAGERの店舗"), branch("22", "STAFFの店舗")])
+      })
+      assert.ok(!html.includes("MANAGERの店舗"))
+      assert.ok(!html.includes("STAFFの店舗"))
+      assert.equal(html.match(/<option /g).length, 1)
+      assert.ok(html.includes(allOption))
+      assert.ok(html.includes(scopeNotice))
+      assert.ok(html.includes(ja ? "検索" : "검색"), "承認待ちの検索自体は使える")
     })
 
-    test("別の会社の店舗一覧は表示しない", async () => {
+    test("役割の取得前・取得失敗では個別の店舗を出さない", async () => {
+      await i18n.changeLanguage(language)
+      const pending = queue(client => client.setQueryData(branchKey(context), [branch("21", "新宿店")]))
+      const failed = queue(client => {
+        seedError(client, myTenantsKey, 500)
+        client.setQueryData(branchKey(context), [branch("21", "新宿店")])
+      })
+      for (const html of [pending, failed]) {
+        assert.ok(!html.includes("新宿店"))
+        assert.ok(html.includes(allOption))
+      }
+    })
+
+    test("HQ_ADMIN で店舗がない・取得に失敗した場合は案内し、店舗を指定しない検索は残す", async () => {
+      await i18n.changeLanguage(language)
+      const empty = queue(client => {
+        seedRole(client, "HQ_ADMIN")
+        client.setQueryData(branchKey(context), [])
+      })
+      assert.ok(empty.includes(ja ? "選択できる店舗がありません。" : "선택할 수 있는 지점이 없습니다."))
+      const failed = queue(client => {
+        seedRole(client, "HQ_ADMIN")
+        seedError(client, branchKey(context), 500)
+      })
+      assert.ok(failed.includes(ja ? "店舗一覧を取得できませんでした。" : "지점 목록을 불러오지 못했습니다."))
+      for (const html of [empty, failed]) assert.ok(html.includes(allOption))
+    })
+
+    test("会社を切り替えた後は、前の会社の役割と店舗一覧を使わない", async () => {
       await i18n.changeLanguage(language)
       const other = { userId: "3", tenantId: "8" }
-      const html = queue(client => client.setQueryData(branchKey(context), [branch("21", "新宿店")]), other)
+      // 会社 7 では HQ_ADMIN、会社 8 では MEMBER
+      const html = queue(client => {
+        seedRole(client, "HQ_ADMIN")
+        client.setQueryData(branchKey(context), [branch("21", "新宿店")])
+      }, other)
       assert.ok(!html.includes("新宿店"))
+      assert.ok(html.includes(scopeNotice))
+      // 会社 8 で HQ_ADMIN でも、会社 7 の店舗一覧は表示しない
+      const hq = queue(client => {
+        seedRole(client, "HQ_ADMIN", "8")
+        client.setQueryData(branchKey(context), [branch("21", "新宿店")])
+      }, other)
+      assert.ok(!hq.includes("新宿店"))
     })
   })
 }
+
+describe("承認待ちで店舗を個別に選べる役割", () => {
+  test("現在の会社が HQ_ADMIN のときだけ all、それ以外・不明は unscoped", () => {
+    const tenants = [{ tenantId: "7", role: "HQ_ADMIN" }, { tenantId: "8", role: "MEMBER" }]
+    assert.equal(reviewableBranchMode(tenants, "7"), "all")
+    assert.equal(reviewableBranchMode(tenants, 7), "all")
+    assert.equal(reviewableBranchMode(tenants, "8"), "unscoped")
+    assert.equal(reviewableBranchMode(tenants, "9"), "unscoped")
+    for (const invalid of [undefined, null, {}, "HQ_ADMIN"]) assert.equal(reviewableBranchMode(invalid, "7"), "unscoped")
+    assert.equal(reviewableBranchMode(tenants, null), "unscoped")
+  })
+})
 
 describe("既存の契約を保つ", () => {
   test("承認待ち一覧は既存の branchId 送信・検索ボタン・ページ初期化を使い、店舗一覧は会社ごとのキーで取得する", () => {
     const queue = read("features/reports/components/ReportReviewQueue.jsx")
     assert.match(queue, /branchId: branchId \|\| undefined,/)
     assert.match(queue, /setBranchId\(inputBranchId\)\s*\n\s*setPage\(0\)/)
-    assert.match(queue, /useQuery\(activeBranchOptions\(protectedApi, context\)\)/)
+    assert.match(queue, /const branchOptions = activeBranchOptions\(protectedApi, context\)/)
+    // 店舗一覧は HQ_ADMIN と確認できたときだけ取得する
+    assert.match(queue, /enabled: branchOptions\.enabled && reviewAllBranches/)
+    assert.match(queue, /useQuery\(myTenantsQueryOptions\(protectedApi, context\?\.userId\)\)/)
+    // 店舗ごとの権限を探るための /memberships 呼び出しや JWT の解析をしない
+    assert.doesNotMatch(queue, /memberships|jwt|atob|accessToken/i)
     // 一覧にない店舗 ID は送らない
     assert.match(queue, /branchName\(inputBranchId\) === null/)
     assert.deepEqual(branchKey(context), ["organization", "branchOptions", "3", "7"])
