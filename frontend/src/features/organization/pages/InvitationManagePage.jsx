@@ -5,6 +5,7 @@ import { useOutletContext } from "react-router"
 import { getApiErrorKey } from "@/api/errorMessages"
 import { protectedApi } from "@/api/protectedApi"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { EmptyState } from "@/components/common/EmptyState"
 import { Button } from "@/components/ui/button"
@@ -46,12 +47,6 @@ export default function InvitationManagePage() {
   }))
   const visibleInvitations = list.data?.items ?? []
   const inviteAllowed = list.isSuccess && role.isSuccess && branches.isSuccess
-
-  const dateFormatter = new Intl.DateTimeFormat(i18n.language, {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  })
 
   async function change(operation) {
     if (inFlight.current || uncertain) return { ok: false }
@@ -218,6 +213,7 @@ export default function InvitationManagePage() {
       {list.isSuccess && visibleInvitations.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {visibleInvitations.map(invitation => {
+            const expiry = formatDateTime(invitation.expiresAt, i18n.resolvedLanguage, "UTC")
             const displayStatus = invitation.status === "PENDING" && invitation.expired ? "EXPIRED" : invitation.status
             const canRevoke = invitation.status === "PENDING"
             const isConfirming = revokeTargetId === invitation.id
@@ -261,8 +257,7 @@ export default function InvitationManagePage() {
                       </p>
 
                       <p className="text-sm wrap-anywhere">
-                        {dateFormatter.format(new Date(invitation.expiresAt))}{" "}
-                        UTC
+                        {expiry ? `${expiry} UTC` : t("common.dateUnavailable")}
                       </p>
                     </div>
                   </div>

@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,7 +13,7 @@ import ReportReviewActions from "./ReportReviewActions"
 import ReportQueryFallback from "./ReportQueryFallback"
 
 export default function ReportReviewQueue({ scope, context }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   const [inputBranchId, setInputBranchId] = useState("")
   const [branchId, setBranchId] = useState("")
@@ -140,7 +141,7 @@ export default function ReportReviewQueue({ scope, context }) {
                       </p>
 
                       <p className="text-sm">
-                        {new Date(report.submittedAt).toLocaleString()}
+                        {formatDateTime(report.submittedAt, i18n.resolvedLanguage) ?? t("common.dateUnavailable")}
                       </p>
                     </button>
                   ))}

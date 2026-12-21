@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 import { Link, useParams, useOutletContext } from "react-router"
 import { useTaskWriteFlow } from "../hooks/useTaskWriteFlow.js"
 import { TaskWriteFeedback } from "../components/TaskWriteFeedback"
@@ -22,18 +23,20 @@ export default function TaskDetailPage() {
 }
 
 function TaskDetailRoute({ context, taskId }) {
+  const { t } = useTranslation()
   const query = useTask(context, taskId)
-  if (!context?.tenantId) return <p>테넌트 정보가 없습니다. 작업 목록에서 다시 접근해 주세요.</p>
-  if (query.isPending || (query.isFetching && !query.isFetchedAfterMount)) return <p>작업 정보를 불러오는 중입니다...</p>
+  if (!context?.tenantId) return <p>{t("task.noCompany")}</p>
+  if (query.isPending || (query.isFetching && !query.isFetchedAfterMount)) return <p>{t("task.loading")}</p>
   if (!query.data && query.isError) {
     return <TaskQueryState query={query} />
   }
-  if (!query.data) return <p>작업을 찾을 수 없습니다.</p>
+  if (!query.data) return <p>{t("task.errors.notFound")}</p>
 
   return <TaskDetailSession query={query} context={context} taskId={taskId} />
 }
 
 function TaskDetailSession({ query, context, taskId }) {
+  const { t } = useTranslation()
   const { flow, state } = useTaskWriteFlow(query.data)
   const blocked = state.phase !== "ready" || query.isError || query.isFetching || state.hidden
   const hidden = state.hidden || isTaskAccessDenied(query.error)
@@ -45,12 +48,13 @@ function TaskDetailSession({ query, context, taskId }) {
       {/* 翻訳は保存済みの原文（state.detail）が対象。再読み込みで version が一致すれば結果を引き継ぐ */}
       {!hidden && <TaskTranslation kind="task" context={context} detail={state.detail}
         onReload={() => flow.reload(query.refetch)} reloading={state.phase === "reloading" || query.isFetching} />}
-      {hidden && <Link className="underline" to="/tasks">작업 목록으로</Link>}
+      {hidden && <Link className="underline" to="/tasks">{t("task.backToList")}</Link>}
     </div>
   )
 }
 
 function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
+  const { t } = useTranslation()
   const [title, setTitle] = useState(task.title ?? "")
   const [content, setContent] = useState(task.content ?? "")
   const [dueAt, setDueAt] = useState(task.dueAt?.slice(0, 16) ?? "")
@@ -80,14 +84,14 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
       if (!ids.length || new Set(ids).size !== ids.length) throw new TypeError("Invalid branches")
       ids.forEach(id => taskLongId(id, "branchId"))
     } catch {
-      window.alert("올바른 지점 ID를 중복 없이 쉼표로 구분해 입력해 주세요.")
+      window.alert(t("task.errors.invalidBranchIds"))
       return
     }
     await submit(() => publishTask.mutateAsync({ version: task.version, branchIds: ids }))
   }
 
   async function handleCancel() {
-    if (blocked || !isDraft || !window.confirm("이 작업을 취소하시겠습니까?")) return
+    if (blocked || !isDraft || !window.confirm(t("task.cancelConfirm"))) return
     await submit(() => cancelTask.mutateAsync({ version: task.version }))
   }
 
@@ -95,31 +99,31 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
     <main className="mx-auto w-full max-w-3xl space-y-6 p-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">작업 상세</h1>
-          <p className="text-sm text-muted-foreground">작업 ID: {task.id}</p>
+          <h1 className="text-2xl font-bold">{t("task.detail")}</h1>
+          <p className="text-sm text-muted-foreground">{t("task.id")} — {task.id}</p>
         </div>
-        <Link className="underline" to="/tasks">목록으로</Link>
+        <Link className="underline" to="/tasks">{t("task.backToList")}</Link>
       </div>
 
-      <p>상태: {task.status}</p>
+      <p>{t("task.statusLabel")} — {t([`task.status.${task.status}`, "common.unknownStatus"])}</p>
 
       <form onSubmit={handleUpdate} className="space-y-4">
         <label className="block space-y-1">
-          <span>제목</span>
+          <span>{t("task.title")}</span>
           <input className="w-full rounded-md border p-2" value={title}
             onChange={(event) => setTitle(event.target.value)}
             maxLength={200} required disabled={blocked || !isDraft} />
         </label>
 
         <label className="block space-y-1">
-          <span>내용</span>
+          <span>{t("task.content")}</span>
           <textarea className="w-full rounded-md border p-2" value={content}
             onChange={(event) => setContent(event.target.value)}
             maxLength={10000} rows={6} disabled={blocked || !isDraft} />
         </label>
 
         <label className="block space-y-1">
-          <span>마감 일시</span>
+          <span>{t("reportFlow.assignment.dueAt")}</span>
           <input className="w-full rounded-md border p-2" type="datetime-local"
             value={dueAt} onChange={(event) => setDueAt(event.target.value)}
             required disabled={blocked || !isDraft} />
@@ -128,23 +132,23 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
         {isDraft && (
           <button className="rounded-md bg-primary px-4 py-2 text-primary-foreground"
             type="submit" disabled={blocked || updateTask.isPending}>
-            {updateTask.isPending ? "저장 중..." : "수정 저장"}
+            {t(updateTask.isPending ? "task.saving" : "task.save")}
           </button>
         )}
       </form>
 
       {isDraft && (
         <section className="space-y-3 border-t pt-4">
-          <h2 className="font-semibold">작업 게시</h2>
+          <h2 className="font-semibold">{t("task.publishHeading")}</h2>
           <label className="block space-y-1">
-            <span>게시할 지점 ID (쉼표로 구분)</span>
+            <span>{t("task.publishBranches")}</span>
             <input className="w-full rounded-md border p-2" value={branchIds}
               onChange={(event) => setBranchIds(event.target.value)}
-              placeholder="예: 1, 2, 3" disabled={blocked} />
+              placeholder={t("task.branchExample")} disabled={blocked} />
           </label>
           <button type="button" onClick={handlePublish} disabled={blocked || publishTask.isPending}
             className="rounded-md bg-primary px-4 py-2 text-primary-foreground">
-            {publishTask.isPending ? "게시 중..." : "게시"}
+            {t(publishTask.isPending ? "task.publishing" : "task.publish")}
           </button>
         </section>
       )}
@@ -153,7 +157,7 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
         <section className="border-t pt-4">
           <button type="button" onClick={handleCancel} disabled={blocked || cancelTask.isPending}
             className="rounded-md border px-4 py-2">
-            {cancelTask.isPending ? "취소 중..." : "작업 취소"}
+            {t(cancelTask.isPending ? "task.cancelling" : "task.cancelTask")}
           </button>
         </section>
       )}

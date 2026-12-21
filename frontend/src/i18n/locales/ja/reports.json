@@ -1,7 +1,7 @@
 {
   "reportFlow": {
     "noAssignment": "業務報告は割り当てられた業務から作成します。割当一覧から業務を選択してください。",
-    "toAssignments": "割当一覧へ",
+    "toAssignments": "割当業務一覧へ",
     "toAssignmentDetail": "割当詳細を見る",
     "yes": "はい",
     "no": "いいえ",
@@ -18,7 +18,7 @@
       "IN_REVIEW": "確認中",
       "APPROVED": "承認済み",
       "REJECTED": "差し戻し",
-      "CANCELLED": "取消"
+      "CANCELLED": "取消済み"
     },
     "mode": {
       "submitTitle": "報告の作成",

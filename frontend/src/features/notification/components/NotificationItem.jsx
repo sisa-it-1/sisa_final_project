@@ -29,12 +29,12 @@ export function NotificationItem({ item, flow, busy, onMarkRead }) {
       <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <div className="flex gap-1">
           <dt>{t("notification.createdAt")}</dt>
-          <dd><time dateTime={item.createdAt}>{formatNotificationTime(item.createdAt, i18n.language)}</time></dd>
+          <dd><time dateTime={item.createdAt}>{formatNotificationTime(item.createdAt, i18n.resolvedLanguage) ?? t("common.dateUnavailable")}</time></dd>
         </div>
         {item.readAt !== null && (
           <div className="flex gap-1">
             <dt>{t("notification.readAt")}</dt>
-            <dd><time dateTime={item.readAt}>{formatNotificationTime(item.readAt, i18n.language)}</time></dd>
+            <dd><time dateTime={item.readAt}>{formatNotificationTime(item.readAt, i18n.resolvedLanguage) ?? t("common.dateUnavailable")}</time></dd>
           </div>
         )}
       </dl>

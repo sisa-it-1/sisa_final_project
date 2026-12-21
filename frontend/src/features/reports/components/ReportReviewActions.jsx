@@ -191,7 +191,7 @@ export default function ReportReviewActions({
   return (
     <div className="space-y-4 border-t pt-4">
       <label className="block space-y-2">
-        <span>{t("reports.rejectionReason")}</span>
+        <span>{t("reportFlow.translation.rejectionReason")}</span>
 
         <Textarea
           value={reason}

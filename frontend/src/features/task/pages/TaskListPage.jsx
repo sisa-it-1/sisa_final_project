@@ -1,4 +1,6 @@
 ﻿import { useState } from "react"
+import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Link, useOutletContext } from "react-router"
 import { Plus } from "lucide-react"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -8,6 +10,7 @@ import { useTasks } from "../hooks/useTaskQueries"
 import { TaskPagination } from "../components/TaskPagination"
 import { TaskQueryState } from "../components/TaskQueryState"
 import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
+import { TASK_STATUSES } from "../lib/taskApiContract.js"
 import { taskQueryScope } from "../lib/taskQueryScope.js"
 
 export default function TaskListPage() {
@@ -16,6 +19,7 @@ export default function TaskListPage() {
 }
 
 function TaskListSession({ context }) {
+  const { t, i18n } = useTranslation()
   const { ready } = taskQueryScope(context)
   const [list, setList] = useState(INITIAL_TASK_LIST)
   const tasksQuery = useTasks(context, taskListParams(list))
@@ -26,12 +30,12 @@ function TaskListSession({ context }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="작업 관리"
-        description="테넌트의 작업을 조회하고 관리합니다."
+        title={t("task.menu")}
+        description={t("task.listDescription")}
         actions={
           <Button asChild>
             <Link to="/tasks/new">
-              <Plus className="size-4" /> 작업 생성
+              <Plus className="size-4" /> {t("task.create")}
             </Link>
           </Button>
         }
@@ -39,22 +43,22 @@ function TaskListSession({ context }) {
 
       <div className="flex flex-wrap gap-3">
         <select
-          aria-label="작업 상태"
+          aria-label={t("task.statusLabel")}
           className="h-10 rounded-md border bg-background px-3 text-sm"
           value={list.status}
           onChange={event => setList(current => selectTaskStatus(current, event.target.value))}
         >
-          <option value="">전체 상태</option>
-          <option value="DRAFT">임시저장</option>
-          <option value="PUBLISHED">발행</option>
-          <option value="CANCELLED">취소</option>
+          <option value="">{t("task.allStatuses")}</option>
+          {TASK_STATUSES.map(status => (
+            <option key={status} value={status}>{t(`task.status.${status}`)}</option>
+          ))}
         </select>
       </div>
 
-      {!ready && <EmptyState title="테넌트 정보가 없습니다." />}
+      {!ready && <EmptyState title={t("task.noCompany")} />}
       {ready && <TaskQueryState query={tasksQuery} pageMismatch={visible && navigation === null} />}
 
-      {showItems && tasksQuery.data.items.length === 0 && <EmptyState title="작업이 없습니다." />}
+      {showItems && tasksQuery.data.items.length === 0 && <EmptyState title={t("task.empty")} />}
 
       {showItems && tasksQuery.data.items.length > 0 && (
           <div className="overflow-hidden rounded-xl border bg-card">
@@ -68,11 +72,11 @@ function TaskListSession({ context }) {
                     <div className="min-w-0">
                       <p className="font-semibold wrap-anywhere">{task.title}</p>
                       <p className="mt-1 text-sm text-muted-foreground">
-                        마감: {task.dueAt ? new Date(task.dueAt).toLocaleString() : "-"}
+                        {t("reportFlow.assignment.dueAt")} — {formatDateTime(task.dueAt, i18n.resolvedLanguage) ?? t("reportFlow.assignment.noDueAt")}
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-xs">
-                      {task.status}
+                      {t([`task.status.${task.status}`, "common.unknownStatus"])}
                     </span>
                   </Link>
                 </li>
@@ -82,7 +86,7 @@ function TaskListSession({ context }) {
         )}
       {navigation && <TaskPagination navigation={navigation} disabled={tasksQuery.isFetching}
         onPage={page => setList(current => ({ ...current, page }))} />}
-      <Link className="underline" to="/assignments">할당 업무 목록</Link>
+      <Link className="underline" to="/assignments">{t("task.assignment.list")}</Link>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 // COM-04 投稿詳細（コメント・翻訳は次に追加する）
 import { ChevronLeft, PenLine, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { formatDateTime } from "@/lib/formatDateTime.js"
 import { Link, useNavigate, useParams } from "react-router"
 import { toast } from "sonner"
 import { getCommunityErrorKey } from "@/features/community/lib/communityErrors"
@@ -14,14 +15,8 @@ import { CommentSection } from "@/features/community/components/CommentSection"
 import { PostTranslation } from "@/features/community/components/PostTranslation"
 import { useDeletePost, usePost } from "@/features/community/hooks/useCommunityQueries"
 
-const dateFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  dateStyle: "medium",
-  timeStyle: "short",
-})
-
 export default function PostDetailPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { postId } = useParams()
   const { user } = useAuth()
   const post = usePost(postId)
@@ -60,7 +55,7 @@ export default function PostDetailPage() {
       </Link>
       <PageHeader
         title={title}
-        description={`${author.displayName} · ${dateFormat.format(new Date(createdAt))}`}
+        description={`${author.displayName} · ${formatDateTime(createdAt, i18n.resolvedLanguage, "Asia/Tokyo") ?? t("common.dateUnavailable")}`}
         className="mb-6"
         actions={mine && (
           <div className="flex gap-2">

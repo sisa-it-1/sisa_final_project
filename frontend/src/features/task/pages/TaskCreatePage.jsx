@@ -23,17 +23,17 @@ function TaskCreateSession({ context }) {
   const [title, setTitle] = useState("")
   const [content, setContent] = useState("")
   const [dueAt, setDueAt] = useState("")
-  const [errorMessage, setErrorMessage] = useState("")
+  const [errorKey, setErrorKey] = useState("")
 
   const createMutation = useCreateTask(context)
 
   async function handleSubmit(event) {
     event.preventDefault()
     if (blocked) return
-    setErrorMessage("")
+    setErrorKey("")
 
     if (!ready || !title.trim() || !dueAt || title.trim().length > 200 || content.length > 10000) {
-      setErrorMessage(t("task.errors.invalidCreate"))
+      setErrorKey("task.errors.invalidCreate")
       return
     }
 
@@ -46,11 +46,11 @@ function TaskCreateSession({ context }) {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <PageHeader title="작업 생성" description="새로운 작업을 등록합니다." />
+      <PageHeader title={t("task.create")} description={t("task.createDescription")} />
 
       <form onSubmit={handleSubmit} className="space-y-5 rounded-xl border bg-card p-5">
         <div className="space-y-2">
-          <label htmlFor="task-title" className="text-sm font-medium">작업 제목</label>
+          <label htmlFor="task-title" className="text-sm font-medium">{t("task.title")}</label>
           <Input
             id="task-title"
             disabled={blocked}
@@ -58,12 +58,12 @@ function TaskCreateSession({ context }) {
             onChange={event => setTitle(event.target.value)}
             maxLength={200}
             required
-            placeholder="작업 제목을 입력하세요"
+            placeholder={t("task.titlePlaceholder")}
           />
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="task-content" className="text-sm font-medium">작업 내용</label>
+          <label htmlFor="task-content" className="text-sm font-medium">{t("task.content")}</label>
           <Textarea
             id="task-content"
             disabled={blocked}
@@ -71,12 +71,12 @@ function TaskCreateSession({ context }) {
             onChange={event => setContent(event.target.value)}
             maxLength={10000}
             rows={6}
-            placeholder="작업 내용을 입력하세요"
+            placeholder={t("task.contentPlaceholder")}
           />
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="task-due" className="text-sm font-medium">마감일</label>
+          <label htmlFor="task-due" className="text-sm font-medium">{t("reportFlow.assignment.dueAt")}</label>
           <Input
             id="task-due"
             disabled={blocked}
@@ -87,8 +87,8 @@ function TaskCreateSession({ context }) {
           />
         </div>
 
-        {errorMessage && (
-          <p role="alert" className="text-sm text-destructive">{errorMessage}</p>
+        {errorKey && (
+          <p role="alert" className="text-sm text-destructive">{t(errorKey)}</p>
         )}
 
         {state.errorKey && <p role="alert" className="text-sm text-destructive">{t(state.errorKey)}</p>}
@@ -98,10 +98,10 @@ function TaskCreateSession({ context }) {
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => navigate("/tasks")}>
-            취소
+            {t("task.cancel")}
           </Button>
           <Button type="submit" disabled={blocked || createMutation.isPending}>
-            {createMutation.isPending ? "저장 중..." : "작업 생성"}
+            {t(createMutation.isPending ? "task.saving" : "task.create")}
           </Button>
         </div>
       </form>
