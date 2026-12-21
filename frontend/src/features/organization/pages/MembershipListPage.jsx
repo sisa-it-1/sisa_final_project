@@ -10,6 +10,7 @@ import { membershipListOptions } from "../api/organizationQueries"
 import { OrganizationPagination, OrganizationQueryState } from "../components/OrganizationPageControls"
 import { useActiveBranches } from "../hooks/useActiveBranches"
 import { useOrganizationRole } from "../hooks/useOrganizationRole"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 export default function MembershipListPage() {
   const { t } = useTranslation()
@@ -36,7 +37,7 @@ export default function MembershipListPage() {
       <OrganizationQueryState query={role} />
       <OrganizationQueryState query={branches} />
 
-      <div className="grid max-w-xs gap-2">
+      <div className="grid min-w-0 max-w-xs gap-2">
         <label
           htmlFor="membership-branch-filter"
           className="text-sm font-medium"
@@ -49,7 +50,7 @@ export default function MembershipListPage() {
           value={selectedBranchId}
           onChange={event => { setSelectedBranchId(event.target.value); setPage(0) }}
           disabled={!branches.isSuccess}
-          className="h-11 rounded-md border bg-background px-3 text-sm disabled:opacity-50"
+          className={nativeSelectClassName}
         >
           <option value="">
             {t(role.role === "HQ_ADMIN" ? "organization.members.filter.allBranches" : "organization.members.edit.selectBranch")}
@@ -66,7 +67,7 @@ export default function MembershipListPage() {
       <label className="grid max-w-xs gap-2 text-sm font-medium">
         {t("organization.members.edit.status")}
         <select value={status} onChange={event => { setStatus(event.target.value); setPage(0) }}
-          className="h-11 rounded-md border bg-background px-3">
+          className={nativeSelectClassName}>
           {['ACTIVE', 'INACTIVE'].map(value => <option key={value} value={value}>{t(`organization.members.status.${value}`)}</option>)}
         </select>
       </label>

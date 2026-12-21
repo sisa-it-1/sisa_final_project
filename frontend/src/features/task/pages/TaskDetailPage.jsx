@@ -96,9 +96,9 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-6 p-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
+    <div className="mx-auto w-full max-w-3xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold">{t("task.detail")}</h1>
           <p className="text-sm text-muted-foreground">{t("task.id")} — {task.id}</p>
         </div>
@@ -161,6 +161,6 @@ function TaskDetailEditor({ task, context, taskId, blocked, submit }) {
           </button>
         </section>
       )}
-    </main>
+    </div>
   )
 }

@@ -14,6 +14,7 @@ import { getReviewQueue } from "../api/reportApi"
 import ReportDetail from "./ReportDetail"
 import ReportReviewActions from "./ReportReviewActions"
 import ReportQueryFallback from "./ReportQueryFallback"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 export default function ReportReviewQueue({ scope, context, reviewRequest = null }) {
   const { t, i18n } = useTranslation()
@@ -123,10 +124,10 @@ export default function ReportReviewQueue({ scope, context, reviewRequest = null
             onSubmit={handleSearch}
             className="flex flex-wrap items-end gap-2"
           >
-            <label className="min-w-48 flex-1 space-y-1">
+            <label className="min-w-0 flex-1 basis-48 space-y-1">
               <span className="block text-sm font-medium">{t("reports.branch")}</span>
               <select
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                className={nativeSelectClassName}
                 value={inputBranchId}
                 disabled={reviewAllBranches && branches.isPending && branches.fetchStatus === "fetching"}
                 onChange={e => setPickedBranchId(e.target.value)}

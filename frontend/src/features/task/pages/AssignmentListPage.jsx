@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/common/EmptyState"
 import { DeadlineBadge, StatusBadge } from "@/components/common/StatusBadge"
 import { assignmentDeadline, sortAssignmentsForPage } from "@/lib/workStatus.js"
 import { cn } from "@/lib/utils"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 export default function AssignmentListPage() {
   const context = useOutletContext()
@@ -44,16 +45,16 @@ function AssignmentListSession({ context }) {
   const clearBranch = () => setList(current => selectTaskBranch(current, ""))
 
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-5xl space-y-6">
       <header>
         <h1 className="text-2xl font-bold">{t("task.assignmentMenu")}</h1>
         <p className="text-sm text-muted-foreground">{t("task.assignment.listDescription")}</p>
       </header>
 
       <div className="flex flex-wrap items-end gap-3">
-        <label className="space-y-1">
+        <label className="w-full space-y-1 sm:w-auto">
           <span className="block text-sm font-medium">{t("task.statusLabel")}</span>
-          <select className="h-10 rounded-md border bg-background px-3 text-sm" value={list.status} disabled={invalidFilter}
+          <select className={`${nativeSelectClassName} sm:w-auto`} value={list.status} disabled={invalidFilter}
             onChange={event => setList(current => selectTaskStatus(current, event.target.value))}>
             <option value="">{t("task.allStatuses")}</option>
             {ASSIGNMENT_STATUSES.map(status => (
@@ -121,7 +122,7 @@ function AssignmentListSession({ context }) {
                 <li key={assignment.id}>
                   <article className={cn("rounded-lg border bg-card p-4",
                     deadline === "overdue" && "border-red-300", assignment.status === "APPROVED" && "bg-muted/40")}>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge domain="assignment" status={assignment.status} />
@@ -145,7 +146,7 @@ function AssignmentListSession({ context }) {
                           </div>
                         </dl>
                       </div>
-                      <Button asChild variant="outline" className="shrink-0">
+                      <Button asChild variant="outline" className="self-start">
                         <Link to={`/assignments/${assignment.id}`}>{t("task.assignment.viewDetail")}</Link>
                       </Button>
                     </div>
@@ -162,6 +163,6 @@ function AssignmentListSession({ context }) {
       <nav className="flex gap-3 border-t pt-4">
         <Link className="underline" to="/tasks">{t("task.list")}</Link>
       </nav>
-    </main>
+    </div>
   )
 }

@@ -13,6 +13,7 @@ import { OrganizationQueryState } from "../components/OrganizationPageControls"
 import { useOrganizationRole } from "../hooks/useOrganizationRole"
 import { useActiveBranches } from "../hooks/useActiveBranches"
 import { isTenantCreationUnconfirmed as isUnconfirmed } from "../api/createTenantMutation"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 export default function MembershipEditPage() {
   const { membershipId } = useParams()
@@ -158,7 +159,7 @@ function MembershipEditor({ membershipId, branchId }) {
               setSelectedBranchId(event.target.value)
               setSaved(false)
             }}
-            className="h-11 rounded-md border bg-background px-3 text-sm"
+            className={nativeSelectClassName}
           >
             <option value="">
               {t("organization.members.edit.selectBranch")}

@@ -18,6 +18,7 @@ import { OrganizationPagination, OrganizationQueryState } from "../components/Or
 import { useActiveBranches } from "../hooks/useActiveBranches"
 import { useOrganizationRole } from "../hooks/useOrganizationRole"
 import { isTenantCreationUnconfirmed as isUnconfirmed } from "../api/createTenantMutation"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 import {
   copyToClipboard,
   invitationBranchChoice,
@@ -202,7 +203,7 @@ export default function InvitationManagePage() {
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="grid gap-2">
+        <div className="grid min-w-0 gap-2">
           <label
             htmlFor="invitation-status-filter"
             className="text-sm font-medium"
@@ -218,7 +219,7 @@ export default function InvitationManagePage() {
               setPage(0)
               setRevokeTargetId(null)
             }}
-            className="h-11 rounded-md border bg-background px-3 text-sm"
+            className={nativeSelectClassName}
           >
             <option value="">
               {t("organization.invitations.filter.allStatuses")}
@@ -232,7 +233,7 @@ export default function InvitationManagePage() {
           </select>
         </div>
 
-        <div className="grid gap-2">
+        <div className="grid min-w-0 gap-2">
           <label
             htmlFor="invitation-branch-filter"
             className="text-sm font-medium"
@@ -248,7 +249,7 @@ export default function InvitationManagePage() {
               setPage(0)
               setRevokeTargetId(null)
             }}
-            className="h-11 rounded-md border bg-background px-3 text-sm"
+            className={nativeSelectClassName}
           >
             <option value="">
               {t("organization.invitations.filter.allBranches")}
@@ -282,14 +283,14 @@ export default function InvitationManagePage() {
                     <Mail aria-hidden="true" className="size-5" />
                   </div>
 
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h2 className="font-semibold wrap-anywhere">
+                  {/* 幅が足りないときは状態バッジをメールアドレスの下に回し、アドレスを細かく折り返さない */}
+                  <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                    <h2 className="min-w-0 grow basis-48 font-semibold wrap-anywhere">
                       {invitation.email}
                     </h2>
 
+                    <StatusBadge domain="invitation" status={displayStatus} />
                   </div>
-
-                  <StatusBadge domain="invitation" status={displayStatus} />
                 </div>
 
                 <div className="space-y-3 border-t pt-4">

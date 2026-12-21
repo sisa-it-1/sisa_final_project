@@ -86,7 +86,7 @@ function AssignmentEditor({ assignment, context, assignmentId, blocked, submit, 
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-3xl space-y-6">
       <header className="space-y-3">
         <p className="text-sm font-medium text-muted-foreground">{t("task.assignment.detail")}</p>
         <h1 className="text-2xl font-bold wrap-anywhere">{assignment.title}</h1>
@@ -158,6 +158,6 @@ function AssignmentEditor({ assignment, context, assignmentId, blocked, submit, 
       <Link className="underline" to="/assignments">
         {t("reportFlow.toAssignments")}
       </Link>
-    </main>
+    </div>
   )
 }

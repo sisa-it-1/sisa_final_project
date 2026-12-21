@@ -7,6 +7,7 @@ import { FieldError } from "@/components/common/FieldError"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { invitationSchema } from "../schemas/invitationSchema"
+import { nativeSelectClassName } from "@/components/ui/nativeSelect"
 
 const invitationErrorKeys = {
   DUPLICATE_PENDING: "organization.invitations.form.errors.duplicate",
@@ -92,8 +93,7 @@ export default function InvitationForm({
     }
   }
 
-  const selectClassName =
-    "h-11 w-full rounded-md border bg-background px-3 text-sm"
+  const selectClassName = nativeSelectClassName
 
   return (
     <form noValidate onSubmit={submit} className="grid gap-5">
