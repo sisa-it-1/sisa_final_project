@@ -12,6 +12,7 @@ import { TaskQueryState } from "../components/TaskQueryState"
 import { INITIAL_TASK_LIST, selectTaskStatus, taskListParams, taskPageNavigation } from "../lib/taskListState.js"
 import { TASK_STATUSES } from "../lib/taskApiContract.js"
 import { taskQueryScope } from "../lib/taskQueryScope.js"
+import { StatusBadge } from "@/components/common/StatusBadge"
 
 export default function TaskListPage() {
   const context = useOutletContext()
@@ -75,9 +76,7 @@ function TaskListSession({ context }) {
                         {t("reportFlow.assignment.dueAt")} — {formatDateTime(task.dueAt, i18n.resolvedLanguage) ?? t("reportFlow.assignment.noDueAt")}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-xs">
-                      {t([`task.status.${task.status}`, "common.unknownStatus"])}
-                    </span>
+                    <StatusBadge domain="task" status={task.status} />
                   </Link>
                 </li>
               ))}
